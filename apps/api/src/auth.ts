@@ -22,6 +22,7 @@ import { forwardedIp, type Limits } from './limits.ts'
 import { describeDevice, ipHint } from './device.ts'
 import type { Logger } from './log.ts'
 import { aboutOneAddress } from './mail-watch.ts'
+import { notTodayMail, signInMail } from './account-words.ts'
 import { accountMail } from './notice-email.ts'
 import { isReviewLogin } from './review-ids.ts'
 import { REVIEW_PATH, reviewPlugin, type ReviewSignIn } from './review.ts'
@@ -171,27 +172,14 @@ export function createAuth(deps: {
           if (!known && deps.limits && !deps.limits.signUpAllowed(forwardedIp(ctx?.request?.headers))) {
             await deliver({
               to: email,
-              ...accountMail(deps, {
-                subject: 'We could not start your account today',
-                headline: ['Not today.', 'Try again tomorrow.'],
-                intro: TOO_MANY_SIGNUPS_TEXT,
-                paragraphs: ['A different network also works, for example mobile data instead of Wi-Fi.', 'If you did not ask for this, ignore this email.'],
-                why: 'You get this because somebody asked to sign in with this address.',
-              }),
+              ...accountMail(deps, notTodayMail(TOO_MANY_SIGNUPS_TEXT)),
             })
             log.warn('sign-up rate limited: a notice was sent instead of a link')
             return
           }
           const sent = await deliver({
             to: email,
-            ...accountMail(deps, {
-              subject: 'Your sign-in link',
-              headline: ['Come on in.', 'This link signs you in once.'],
-              intro: `It works for ${LINK_MINUTES} minutes and only once.`,
-              paragraphs: ['If you did not ask for it, ignore this email and nothing happens.'],
-              button: { label: 'Sign in', url: signInLink(url, env.appUrl) },
-              why: 'You get this because somebody asked to sign in with this address.',
-            }),
+            ...accountMail(deps, signInMail({ url: signInLink(url, env.appUrl), minutes: LINK_MINUTES })),
           })
           if (sent) log.info('magic link sent')
         },

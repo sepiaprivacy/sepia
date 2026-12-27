@@ -15,6 +15,7 @@ import { ShareTokenInput, VIEW_LINK_DAYS, type SharedView } from '@sepia/contrac
 import type { Hono } from 'hono'
 import { HTTPException } from 'hono/http-exception'
 import { allowAgainByPerson, stopByPerson } from './authorization.ts'
+import { viewLinkMail } from './account-words.ts'
 import { accountMail } from './notice-email.ts'
 import { noticeAccountChange } from './notices.ts'
 import type { Vars } from './tenancy.ts'
@@ -33,18 +34,7 @@ export async function sendViewLink(deps: Deps, p: { profileId: string; createdBy
   const manager = await store.getCustomer(p.createdBy)
   await deps.mail.send({
     to: p.email,
-    ...accountMail(deps, {
-      subject: 'What is done in your name',
-      headline: ['What is done in your name.', 'You can stop it.'],
-      intro: 'Sepia Privacy asks data brokers to delete your personal data. This private link shows what has been done.',
-      paragraphs: [
-        `${manager?.legalName ?? 'Someone who looks after your affairs'} set this up and says you agreed to it.`,
-        `The link works for ${VIEW_LINK_DAYS} days and needs no account. Anyone who has it can see the same page, so keep it to yourself.`,
-        'If you did not agree to this, open the link and choose "Stop everything", or write to us.',
-      ],
-      button: { label: 'See what was done', url: `${env.appUrl}/shared?token=${encodeURIComponent(token)}` },
-      why: 'You get this because somebody who looks after your affairs gave us this address.',
-    }),
+    ...accountMail(deps, viewLinkMail({ manager: manager?.legalName ?? null, days: VIEW_LINK_DAYS, url: `${env.appUrl}/shared?token=${encodeURIComponent(token)}` })),
   })
   await store.addEvent(p.profileId, { actor: 'user', kind: 'view_link_sent', ref: null, summary: 'A private link to this page of requests was sent to the person it is about.', data: { sentBy: p.createdBy } })
 }

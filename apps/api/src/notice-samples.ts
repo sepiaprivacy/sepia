@@ -4,6 +4,8 @@
 import type { UpdateMessage } from '@sepia/contracts'
 import type { ReplyKind, RequestState } from '@sepia/core'
 import type { ListingRecord, ProgressRecord } from '@sepia/db'
+import * as account from './account-words.ts'
+import type { AccountMail } from './notice-email.ts'
 import { answerDates, factsOf, newsOf } from './notice-facts.ts'
 import * as words from './notice-words.ts'
 import { localTime } from './time-zone.ts'
@@ -67,10 +69,10 @@ export function samples(): { name: string; message: UpdateMessage }[] {
     ['07-note-letters', words.note(moment(2, { counts: { sent: 60, draft: 622 }, pages: 17, news: { letters: 20 } }))],
     ['07-note-answers', words.note(moment(9, { counts: { sent: 200, draft: 482 }, pages: 17, news: { letters: 20, answered: 3 } }))],
     ['07-note-id', words.note(moment(5, { counts: { sent: 100, draft: 582 }, pages: 17, news: { id: 1, letters: 20 } }))],
-    ['08-first-answer', words.firstAnswer(moment(1, { counts: { sent: 40, draft: 642 }, pages: 17 }), 'answered the same day')],
-    ['09-first-deletion', words.firstDeletion(moment(6, { counts: { sent: 119, deleted: 1, draft: 562 }, pages: 17 }))],
-    ['10-first-gone', words.pageGone(moment(12, { counts: { sent: 238, deleted: 2, draft: 442 }, pages: 17, pagesGone: 1 }), { checkedAt: START + 12 * DAY, last: false, picture: true })],
-    ['10-last-gone', words.pageGone(moment(80, { counts: { sent: 400, deleted: 200, draft: 0 }, pages: 17, pagesGone: 17 }), { checkedAt: START + 80 * DAY, last: true, picture: true })],
+    ['08-first-answer', words.firstAnswer(moment(1, { counts: { sent: 40, draft: 642 }, pages: 17, news: { answered: 1 } }, { news: moment(1, { counts: {} }).news }), 'answered the same day', 'sent-0')],
+    ['09-first-deletion', words.firstDeletion(moment(6, { counts: { sent: 119, deleted: 1, draft: 562 }, pages: 17, news: { deleted: 1 } }, { news: moment(6, { counts: {} }).news }), 'deleted-0')],
+    ['10-first-gone', words.pageGone(moment(12, { counts: { sent: 238, deleted: 2, draft: 442 }, pages: 17, pagesGone: 1 }), { checkedAt: START + 12 * DAY, last: false, picture: true, seenAt: START - DAY })],
+    ['10-last-gone', words.pageGone(moment(80, { counts: { sent: 400, deleted: 200, draft: 0 }, pages: 17, pagesGone: 17 }), { checkedAt: START + 80 * DAY, last: true, picture: true, seenAt: START - DAY })],
     ['11-came-back', words.note(moment(50, { counts: { sent: 500, deleted: 60, draft: 122 }, pages: 17, pagesGone: 9, news: { back: 1 } }))],
     ['12-needs-you', words.needsYou({ ...later, cards }, 0, { running: true, auditOnly: false, whose: 'own' })],
     ['12-needs-you-last', words.needsYou({ ...later, cards }, 2, { running: true, auditOnly: false, whose: 'own' })],
@@ -89,4 +91,30 @@ export function samples(): { name: string; message: UpdateMessage }[] {
     ['23-late-answer', words.lateAnswer(moment(60, { counts: { sent: 19, deleted: 21 }, news: { deleted: 1 } }, { removal: false }))],
   ]
   return all.flatMap(([name, message]) => (message ? [{ name, message }] : []))
+}
+
+/** Account email, the same way: signing in, addresses, invitations, security, plans, goodbye. Nobody in it exists. */
+export function accountSamples(appUrl: string): { name: string; mail: AccountMail }[] {
+  const when = 'February 9, 2027 at 10:04 AM (Eastern Time)'
+  const url = `${appUrl}/plan`
+  const record = { written: 682, list: 682, deleted: 208, pages: 17, pagesGone: 13, waiting: 36 }
+  return [
+    { name: '01-sign-in', mail: account.signInMail({ url: `${appUrl}/auth/open?token=made-up`, minutes: 15 }) },
+    { name: '01-confirm-address', mail: account.confirmMail(`${appUrl}/made-up`) },
+    { name: '01-not-today', mail: account.notTodayMail('Too many new accounts were started from your network today.') },
+    { name: '22-plan-renews', mail: account.renewsMail({ day: 'March 15', url }) },
+    { name: '22-plan-ends', mail: account.endsMail({ day: 'March 15', waiting: 36, url }) },
+    { name: '22-plan-cancelled', mail: account.cancelledMail({ day: 'March 15, 2027', url }) },
+    { name: '22-plan-ended', mail: account.endedMail({ moved: false, what: null, record, next: 'To carry on with removal, choose a plan in the app.', button: 'Open your plan', url }) },
+    { name: '22-card-failed', mail: account.cardMail({ fix: 'Update it in the App Store; your plan stays on until 2027-03-15.', until: 'March 15, 2027', url }) },
+    { name: '22-place-ended', mail: account.placeEndedMail({ what: 'The plan that covered you has ended.', then: 'Your agent sends nothing new. Requests already sent keep their place, and what brokers answer is still filed.', url: `${appUrl}/home` }) },
+    { name: '24-invitation', mail: account.invitationMail({ inviter: 'Sam Example', url: `${appUrl}/invite?token=made-up` }) },
+    { name: '24-private-link', mail: account.viewLinkMail({ manager: 'Sam Example', days: 30, url: `${appUrl}/shared?token=made-up` }) },
+    { name: '25-new-sign-in', mail: account.newSignInMail({ device: 'Safari on iPhone', when, appUrl }) },
+    { name: '25-downloaded', mail: account.downloadedMail({ dependent: false, when, appUrl }) },
+    { name: '25-name-changed', mail: account.changedMail({ what: 'name_changed', own: true, when, appUrl }) },
+    { name: '25-stopped-by-person', mail: account.changedMail({ what: 'stopped_by_person', own: false, when, appUrl }) },
+    { name: '26-goodbye', mail: account.goodbyeMail({ backupDays: 35, subscription: null }) },
+    { name: '26-goodbye-subscription', mail: account.goodbyeMail({ backupDays: 35, subscription: { message: 'Your subscription is not canceled by this. Cancel it in the App Store, or it will renew.', url: 'https://apps.apple.com/account/subscriptions' } }) },
+  ]
 }

@@ -28,6 +28,7 @@ import type { SharedLimit } from '@sepia/agent'
 import { SEAT_REPLACEMENTS, type AccessGrantRecord, type AppStore, type EntitlementInput, type EntitlementRecord, type MemberRecord, type OpenSubscription } from '@sepia/db'
 import type { Context, Hono } from 'hono'
 import { listed, type Env } from './env.ts'
+import { cancelledMail, cardMail, endedMail, placeEndedMail } from './account-words.ts'
 import { accountMail, type AccountMail } from './notice-email.ts'
 import { factsOf } from './notice-facts.ts'
 import { isReviewLogin } from './review-ids.ts'
@@ -661,13 +662,7 @@ async function tellUncovered(deps: Deps, had: readonly string[], ended: boolean,
     const what = ended ? 'The plan that covered you has ended.' : 'The plan that covered you now covers fewer people, and you are not one of them.'
     const then = 'Your agent sends nothing new. Requests already sent keep their place, and what brokers answer is still filed.'
     await deps.store.addEvent(id, { actor: 'system', kind: 'plan_ended', ref: null, summary: `${what} ${then}`, data: { plan: 'free', status: 'none' } })
-    await billingEmail(deps, id, {
-      subject: 'Your place on a shared plan has ended',
-      headline: ['Your place on a shared plan has ended.', 'Your record stays yours.'],
-      intro: 'Nothing new is sent from here on.',
-      paragraphs: [`${what} Whoever owns your household manages that plan.`, `${then} Your account and your data stay as they are. You can still run the free audit, and export or delete your data at any time.`],
-      button: { label: 'Open your account', url: `${deps.env.appUrl}/home` },
-    })
+    await billingEmail(deps, id, placeEndedMail({ what, then, url: `${deps.env.appUrl}/home` }))
   }
 }
 
@@ -734,18 +729,7 @@ async function planChanged(deps: Deps, userId: string, before: Before, live: Ent
           ? `To carry on with removal, choose a plan in the app: ${deps.env.appUrl}`
           : `Plans cannot be bought yet. If you have another code, enter it here to carry on with removal: ${deps.env.appUrl}/plan?code=`
     const url = tried ? (tried.managementUrl ?? `${deps.env.appUrl}/plan`) : moved || plansForSale(deps.env) ? `${deps.env.appUrl}/plan` : `${deps.env.appUrl}/plan?code=`
-    await billingEmail(deps, userId, {
-      subject: moved ? 'Your plan was moved' : 'Your plan has ended',
-      headline: [moved ? 'Your plan was moved.' : 'Your plan has ended.', 'Your record stays.'],
-      intro: 'Nothing new is sent from here on.',
-      paragraphs: [
-        ...(what === 'Your plan has ended.' ? [] : [what]),
-        ...(await recordLine(deps, userId)),
-        'No new letters, web forms or opt-outs, and no reminders. Requests that were already sent keep their place, and what brokers answer is still filed, so you can see how each one ended. You can still run the free audit, and export or delete your data at any time.',
-        next,
-      ],
-      button: { label: tried ? 'Update your card' : 'Open your plan', url },
-    })
+    await billingEmail(deps, userId, endedMail({ moved, what: what === 'Your plan has ended.' ? null : what, record: await recordOf(deps, userId), next, button: tried ? 'Update your card' : 'Open your plan', url }))
     await tellUncovered(deps, had, true, now)
     return true
   }
@@ -762,15 +746,12 @@ async function billingEmail(deps: Deps, userId: string, mail: AccountMail): Prom
   const to = deps.env.billingMode === 'live' ? (await deps.store.getUser(userId))?.email : null
   if (!to) return
   const { discreet } = await deps.store.getNoticeState(userId)
-  await deps.mail.send({ to, ...accountMail(deps, { why: 'This email is about your plan, so it always comes.', ...mail }, !!discreet) }).catch((err) => deps.log.warn('billing email not sent', { err }))
+  await deps.mail.send({ to, ...accountMail(deps, mail, !!discreet) }).catch((err) => deps.log.warn('billing email not sent', { err }))
 }
 
-/** What was done until now, counted from the requests. Nothing when nothing was ever sent. */
-async function recordLine(deps: Deps, userId: string): Promise<string[]> {
-  const { standing: s } = factsOf(await deps.store.progressRecord(userId), await deps.store.listListings(userId), Date.now())
-  if (!s.written) return []
-  const parts = [`${s.written} ${s.written === 1 ? 'company was' : 'companies were'} written to`, ...(s.deleted ? [`${s.deleted} ${s.deleted === 1 ? 'says it' : 'say they'} deleted you`] : []), ...(s.pagesGone ? [`${s.pagesGone} ${s.pagesGone === 1 ? 'page is' : 'pages are'} gone`] : []), ...(s.waiting ? [`${s.waiting} ${s.waiting === 1 ? 'answer is' : 'answers are'} still due`] : [])]
-  return [`${parts.join(', ')}.`]
+/** What was done until now, by the numbers every update is written from. */
+async function recordOf(deps: Deps, userId: string) {
+  return factsOf(await deps.store.progressRecord(userId), await deps.store.listListings(userId), Date.now()).standing
 }
 
 /** Save a new state of what the account bought, and act on what changed (`planChanged`). */
@@ -794,22 +775,10 @@ export async function applyEntitlement(deps: Deps, userId: string, prev: Entitle
     // The email carries the address, also for a plan bought on the web: the phone apps may not link there and point to it.
     const fix = `Update it ${storeAt(saved.source ?? 'other')}${until ? `; your plan stays on until ${new Date(until).toISOString().slice(0, 10)}` : ''}.`
     await add(`A payment for your plan failed. ${fix}`, 'plan_billing_issue')
-    await billingEmail(deps, userId, {
-      subject: 'There is a problem with your plan',
-      headline: ['Your card was not accepted.', until ? `The work carries on until ${dayOf(until)}.` : 'It is being tried again.'],
-      intro: `The charge for your plan did not go through. ${fix}`,
-      paragraphs: ['If it does not go through, the plan ends and your agent stops sending anything new. Requests already sent keep their place.'],
-      button: { label: 'Update your card', url: saved.managementUrl ?? `${deps.env.appUrl}/plan` },
-    })
+    await billingEmail(deps, userId, cardMail({ fix, until: until ? dayOf(until) : null, url: saved.managementUrl ?? `${deps.env.appUrl}/plan` }))
   } else if (saved.status === 'cancelled' && prev?.status !== 'cancelled' && saved.expiresAt) {
     await add(`Your plan will not renew. It stays on until ${new Date(saved.expiresAt).toISOString().slice(0, 10)}.`, 'plan_cancelled')
-    await billingEmail(deps, userId, {
-      subject: 'Your plan will not renew',
-      headline: ['Your plan will not renew.', `It runs until ${dayOf(saved.expiresAt)}.`],
-      intro: 'We keep working until then.',
-      paragraphs: ['After that nothing new is sent, and replies that still arrive are filed for you. Everything stays yours to read and download.'],
-      button: { label: 'Open your plan', url: `${deps.env.appUrl}/plan` },
-    })
+    await billingEmail(deps, userId, cancelledMail({ day: dayOf(saved.expiresAt), url: `${deps.env.appUrl}/plan` }))
   }
   return saved
 }

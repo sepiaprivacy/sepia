@@ -23,6 +23,7 @@ import type { Context, Hono } from 'hono'
 import { deleteProfileEverywhere } from './account.ts'
 import { entitlementOf, householdPlanFor, withoutPlace } from './billing.ts'
 import { ATTESTATION_VERSION, clientIp, recordAttestation } from './identity.ts'
+import { invitationMail } from './account-words.ts'
 import { accountMail } from './notice-email.ts'
 import { canAddPeople, canInviteAs, canRemove, INVITE_TTL_MS, INVITES_PER_DAY, visibility, type Vars } from './tenancy.ts'
 import { sendViewLink, VIEW_LINKS_PER_DAY } from './shared-view.ts'
@@ -162,19 +163,7 @@ export function householdRoutes(app: Hono<Vars>, deps: Deps, input: Input) {
     const link = `${env.appUrl}/invite?token=${encodeURIComponent(token)}`
     await deps.mail.send({
       to: address,
-      ...accountMail(deps, {
-        // Who asks is not in the subject or the first line: those show on a locked phone.
-        subject: 'You have an invitation',
-        headline: ['You have an invitation.', 'Nothing starts without you.'],
-        intro: 'There is a place for you on a Sepia Privacy plan. Sepia writes to data brokers and asks them to delete what they hold about you.',
-        paragraphs: [
-          `${inviter?.name || 'Somebody you know'} asked us to send you this.`,
-          `Your letters, replies and pages stay yours. ${inviter?.name || 'Whoever invited you'} sees totals only.`,
-          'You can sign in or make an account with any email address. The link works once, for 7 days. If you do not know who asked, ignore this email.',
-        ],
-        button: { label: 'Read the invitation', url: link },
-        why: 'You get this because somebody gave us this address to invite you.',
-      }),
+      ...accountMail(deps, invitationMail({ inviter: inviter?.name || null, url: link })),
     })
     await store.addEvent(userId, { actor: 'user', kind: 'household_invite_sent', ref: null, summary: 'You invited someone to your household.' })
     deps.log.info('household invite sent', { householdId: actor.householdId, role })

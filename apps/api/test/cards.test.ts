@@ -295,6 +295,8 @@ describe.skipIf(!DATABASE_URL)('cards, mailbox and notices', () => {
     const needsYou = () => mailTo('jordan@example.com', /needs you|need you/)
     const before = needsYou().length
     const eight = whenIts(8, 1)
+    // The audit of this account ran a moment ago. Whether its result is still news at eight depends on the hour the tests run.
+    await h.deps.store.claimKeys(jordan, ['audit-ready'])
     for (const kind of ['question', 'confirm_listing'] as const) await addCard(jordan, eight - 3_600_000, kind)
     expect(await sendUpdates(h.deps, eight, jordan)).toMatchObject({ sent: 1 })
     expect(await sendUpdates(h.deps, eight + 3_600_000, jordan)).toMatchObject({ sent: 0 })

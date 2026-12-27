@@ -12,6 +12,7 @@ import type { Customer } from '@sepia/db'
 import { AUDIT_ONLY_REFUSAL } from './audit-only.ts'
 import { removalAccess } from './billing.ts'
 import { awaitsApproval, scanMayUseAi, startScan, wakeAgentIfDue } from './people-search.ts'
+import { confirmMail } from './account-words.ts'
 import { accountMail } from './notice-email.ts'
 import { BROKERS, brokerSite, onboardingStep } from './views.ts'
 import type { Deps } from './wiring.ts'
@@ -140,14 +141,7 @@ export async function sendEmailConfirmation(deps: Deps, userId: string, address:
   const link = `${deps.env.publicUrl}/api/emails/confirm?token=${encodeURIComponent(token)}`
   try {
     await deps.mail.send({
-      ...accountMail(deps, {
-        subject: 'Confirm this address',
-        headline: ['Is this yours?', 'Confirm this address.'],
-        intro: 'One press, and we know it is you.',
-        paragraphs: ['Data brokers may know you by this address. Once you confirm it, letters can ask them to delete it too.', 'If you did not ask for this, ignore this email.'],
-        button: { label: 'Confirm', url: link },
-        why: 'You get this because somebody added this address to their account.',
-      }),
+      ...accountMail(deps, confirmMail(link)),
       // self: the person's own mailbox is the only address the driver may send from (there is no notify domain).
       ...(self ? { from: `Sepia Privacy <${self}>` } : {}),
       to: address,

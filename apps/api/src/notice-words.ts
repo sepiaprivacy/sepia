@@ -53,7 +53,8 @@ export interface Scene extends Dates {
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`
 const say = (text: string): UpdateLine => ({ n: null, text })
 const dayOf = (at: number, d: Dates) => dayName(localTime(at, d.tz).day, d.today)
-const section = (title: string, lines: UpdateLine[]): UpdateSection[] => (lines.length ? [{ title, lines }] : [])
+const section = (title: string, lines: UpdateLine[], look?: UpdateSection['look']): UpdateSection[] => (lines.length ? [{ title, lines, ...(look ? { look } : {}) }] : [])
+const labeled = (label: string, text: string): UpdateLine => ({ n: null, label, text })
 export const downOf = (n: Pick<News, 'gone' | 'deleted'>) => n.gone.length + n.deleted.length
 
 function message(kind: UpdateKind, subject: string, headline: [string, string], intro: string, rest: Partial<Omit<UpdateMessage, 'kind' | 'subject' | 'headline' | 'intro'>> = {}): UpdateMessage {
@@ -65,7 +66,7 @@ function message(kind: UpdateKind, subject: string, headline: [string, string], 
 /** The next day somebody has to answer by. Always the last thing in a message about the work. */
 function nextDate(s: Scene): UpdateSection[] {
   const d = s.dates[0]
-  return d ? section('The next date', [say(`${dayName(d.day, s.today)}: ${plural(d.count, 'company', 'companies')} should have answered by then.`)]) : []
+  return d ? section('The next date', [labeled(dayName(d.day, s.today), `${plural(d.count, 'company', 'companies')} should have answered by then.`)], 'dates') : []
 }
 
 function othersSections(others: readonly Other[], d: Dates): UpdateSection[] {
@@ -73,7 +74,7 @@ function othersSections(others: readonly Other[], d: Dates): UpdateSection[] {
     const lines = newsLines(o.news, 'them')
     const next = o.dates[0]
     if (!lines.length && !next) return []
-    return [{ title: `Someone you manage, ${o.added}`, lines: [...lines, ...(next ? [say(`Next date: ${dayName(next.day, d.today)}`)] : [])] }]
+    return [{ title: `Someone you manage, ${o.added}`, lines: [...lines, ...(next ? [labeled('Next date', dayName(next.day, d.today))] : [])] }]
   })
 }
 
@@ -163,30 +164,41 @@ export const halfWay = (step: SetupStep): UpdateMessage =>
 
 export function auditReady(a: { searched: number; turnedAway: number; pages: number; possible: number; pictures: boolean; nothingSent: boolean }): UpdateMessage {
   const paragraphs: string[] = []
+  const found: UpdateLine[] = [
+    ...(a.pages ? [{ n: a.pages, text: a.pages === 1 ? 'page looks like you' : 'pages look like you' }] : []),
+    ...(a.possible ? [{ n: a.possible, text: `${a.possible === 1 ? 'page' : 'pages'} might be you, or somebody with the same name` }] : []),
+  ]
   if (!a.searched) paragraphs.push('No site let us finish a search this time, so this says nothing about whether you are listed.')
-  else if (a.pages || a.possible) {
-    const might = a.possible ? ` ${a.pages ? 'and ' : ''}${plural(a.possible, 'page')} might be you or somebody with the same name` : ''
-    const look = a.pages ? ` ${plural(a.pages, 'page')} ${a.pages === 1 ? 'looks' : 'look'} like you` : ''
-    paragraphs.push(`We searched ${plural(a.searched, 'site')}.${look}${might}. Tell us which are yours.${a.nothingSent ? ' Nothing has been sent to anybody yet.' : ''}`)
-  } else paragraphs.push(`We searched ${plural(a.searched, 'site')} and found no page that looks like you. That is good news about ${a.searched === 1 ? 'that site' : 'those sites'} only. Data brokers do not show the public what they hold, so this does not mean they hold nothing.`)
+  else if (found.length) paragraphs.push(`Tell us which are yours.${a.nothingSent ? ' Nothing has been sent to anybody yet.' : ''}`)
+  else paragraphs.push(`We searched ${plural(a.searched, 'site')} and found no page that looks like you. That is good news about ${a.searched === 1 ? 'that site' : 'those sites'} only. Data brokers do not show the public what they hold, so this does not mean they hold nothing.`)
   if (a.turnedAway) paragraphs.push(`${plural(a.turnedAway, 'site')} did not let us search. The report names ${a.turnedAway === 1 ? 'it' : 'them'}.`)
-  return message('audit_ready', 'Your audit is ready', ['Your audit is ready.', 'See what we found.'], `The search is finished and the full report is in your account${a.pictures ? ', with a picture of every page we found' : ''}.`, { paragraphs, button: { label: 'Open the report', path: '/people-search' } })
+  const sections = a.searched ? section('What we found', [...found, ...(found.length ? [{ n: a.searched, text: `${a.searched === 1 ? 'site' : 'sites'} searched` }] : [])], 'figure') : []
+  return message('audit_ready', 'Your audit is ready', ['Your audit is ready.', 'See what we found.'], `The search is finished and the full report is in your account${a.pictures ? ', with a picture of every page we found' : ''}.`, { paragraphs, sections, button: { label: 'Open the report', path: '/people-search' } })
 }
 
 export function dayOne(s: Scene, o: { sent: number; accepted: number; perDay: number; byLetter: number; signedAt: number | null }): UpdateMessage {
   const last = o.byLetter && o.perDay ? addDays(s.today, Math.ceil(o.byLetter / o.perDay)) : null
+  const sentAt = s.facts.record.letters.at(-1)?.at ?? null
   return message('day_one', 'Your first letters are out', ['Your first letters are out.', o.sent === 1 ? 'One company, one letter.' : `${o.sent} companies, one letter each.`], 'Each one asks the company to delete what it holds about you and to say so in writing.', {
     paragraphs: [
+      o.accepted ? 'Accepted means delivered. It does not mean read, and nothing is deleted yet.' : 'Nothing is deleted yet. Now they have to answer.',
       'You can read every letter, word for word.',
-      ...(o.accepted ? [`${o.accepted} ${o.accepted === 1 ? 'has' : 'have'} been accepted by the company's mail server so far. That means delivered. It does not mean read, and nothing is deleted yet.`] : ['Nothing is deleted yet. Now they have to answer.']),
       ...(o.signedAt != null ? [`You signed the authorization for this on ${dayOf(o.signedAt, s)}. You can read or withdraw it in Settings.`] : []),
     ],
-    sections: section('The next dates', [
-      { n: o.sent, text: `${o.sent === 1 ? 'letter' : 'letters'} so far` },
-      ...(o.byLetter ? [{ n: o.byLetter, text: `still to write to, about ${o.perDay} a day` }] : []),
-      ...(last ? [say(`Around ${dayName(last, s.today)}: the last first letter goes.`)] : []),
-      ...(s.dates[0] ? [say(`${dayName(s.dates[0].day, s.today)}: the first answers are due.`)] : []),
-    ]),
+    sections: [
+      ...section('What went out', [
+        labeled('Letters', o.sent === 1 ? 'One, to one company' : `${o.sent}, one to each company`),
+        ...(sentAt != null ? [labeled('Sent', dayOf(sentAt, s))] : []),
+        ...(o.accepted ? [labeled('Accepted', `${o.accepted} of ${o.sent} so far, by their mail servers`)] : []),
+        labeled('Asks for', 'Deletion, confirmed in writing'),
+        ...(s.dates[0] ? [labeled('Answer by', dayName(s.dates[0].day, s.today))] : []),
+      ], 'receipt'),
+      ...section('How far along', o.byLetter ? [{ n: s.facts.standing.written, of: s.facts.standing.list, text: `written to. About ${o.perDay} more each day.` }] : []),
+      ...section('The next dates', [
+        ...(last ? [labeled(`Around ${dayName(last, s.today)}`, 'the last first letter goes.')] : []),
+        ...(s.dates[0] ? [labeled(dayName(s.dates[0].day, s.today), 'the first answers are due.')] : []),
+      ], 'dates'),
+    ],
     button: { label: 'Read your letters', path: PROGRESS_PATH },
     marks: s.facts.marks,
   })
@@ -212,22 +224,32 @@ export function note(s: Scene): UpdateMessage | null {
 }
 
 /** The four things that do not wait for the morning. `s.news` holds the rest of the day when it is folded in. */
-export function firstAnswer(s: Scene, did: string): UpdateMessage {
+export function firstAnswer(s: Scene, did: string, ref?: string): UpdateMessage {
   const st = s.facts.standing
+  const when = ref ? asked(s, ref, (r) => r.kind !== 'auto_reply') : null
   return message('first_answer', 'The first answer is in', ['The first answer is in.', 'You can read it.'], 'A company on your list has written back to your private mailbox.', {
     paragraphs: [`We read it and ${did}.`, ...(st.waiting ? [`${plural(st.waiting, 'other')} still ${st.waiting === 1 ? 'has' : 'have'} time.${s.dates[0] ? ` The next answers are due by ${dayName(s.dates[0].day, s.today)}.` : ''}`] : [])],
-    sections: [...section('Also since we last wrote', newsLines(s.news, 'you')), ...othersSections(s.others, s)],
+    sections: [...(when ? section('Letter and answer', [labeled(when.letter, 'Our letter went out.'), labeled(when.reply, 'They wrote back.')], 'change') : []), ...section('Also since we last wrote', newsLines(s.news, 'you')), ...othersSections(s.others, s)],
     button: { label: 'Read the answer', path: PROGRESS_PATH },
     marks: s.facts.marks,
   })
 }
 
-export function firstDeletion(s: Scene): UpdateMessage {
+/** When the letter to one company went, and when its first reply of that kind came. null: one of the two is not on file. */
+function asked(s: Scene, ref: string, which: (r: Facts['record']['replies'][number]) => boolean): { letter: string; reply: string } | null {
+  const letter = s.facts.record.letters.find((l) => l.ref === ref)?.at
+  const reply = s.facts.record.replies.find((r) => r.ref === ref && which(r))?.receivedAt
+  return letter != null && reply != null && letter <= reply ? { letter: dayOf(letter, s), reply: dayOf(reply, s) } : null
+}
+
+export function firstDeletion(s: Scene, ref?: string): UpdateMessage {
   const st = s.facts.standing
+  const when = ref ? asked(s, ref, (r) => r.kind === 'deleted') : null
   return message('first_deletion', 'One down', ['One down.', 'We have it in writing.'], 'This is the first one, and you can read it yourself.', {
     paragraphs: ["A data broker on your list has written back to say it deleted your data. That is the company's word. We keep the letter and the reply together, so you can hold them to it."],
     sections: [
-      ...section('So far', [{ n: st.written, text: 'written to' }, { n: st.answered, text: 'answered' }, ...(st.waiting ? [{ n: st.waiting, text: st.waiting === 1 ? 'still has time to answer' : 'still have time to answer' }] : [])]),
+      ...(when ? section('Letter and reply', [labeled(when.letter, 'We asked them to delete you.'), labeled(when.reply, 'They wrote that they did.')], 'change') : []),
+      ...section('So far', [{ n: st.written, of: st.list, text: 'written to' }, { n: st.answered, ...(st.answered <= st.written ? { of: st.written } : {}), text: 'answered' }, ...(st.waiting ? [{ n: st.waiting, text: st.waiting === 1 ? 'still has time to answer' : 'still have time to answer' }] : [])]),
       ...section('Also since we last wrote', newsLines(s.news, 'you')),
       ...othersSections(s.others, s),
     ],
@@ -236,14 +258,18 @@ export function firstDeletion(s: Scene): UpdateMessage {
   })
 }
 
-export function pageGone(s: Scene, o: { checkedAt: number; last: boolean; picture: boolean }): UpdateMessage {
+export function pageGone(s: Scene, o: { checkedAt: number; last: boolean; picture: boolean; seenAt?: number }): UpdateMessage {
   const st = s.facts.standing
   const paragraphs = [`A people-search site was showing a page about you. We asked for it to come down, and on ${dayOf(o.checkedAt, s)} we opened that page again. You are no longer on it.`]
   if (o.last) paragraphs.push(`That was the last open page on the sites we can search.${s.removal ? ' Pages do come back, so we look again in turns.' : ''}`)
   else paragraphs.push(`${st.pagesGone} of ${plural(st.pages, 'page')} ${st.pagesGone === 1 ? 'is' : 'are'} gone. ${st.pagesUp} ${st.pagesUp === 1 ? 'is' : 'are'} still up${s.removal ? ', and we keep at them' : ''}.`)
   return message(o.last ? 'last_gone' : 'first_gone', 'We looked again. It is gone.', ['We looked again.', 'It is gone.'], "This is one we checked ourselves, so you do not have to take anybody's word for it.", {
     paragraphs,
-    sections: [...section('Also since we last wrote', newsLines(s.news, 'you')), ...othersSections(s.others, s)],
+    sections: [
+      ...(o.seenAt != null && o.seenAt < o.checkedAt ? section('Before and after', [labeled(dayOf(o.seenAt, s), 'The page showed you.'), labeled(dayOf(o.checkedAt, s), 'You are not on it.')], 'change') : []),
+      ...section('Also since we last wrote', newsLines(s.news, 'you')),
+      ...othersSections(s.others, s),
+    ],
     button: { label: o.picture ? 'See the page we found' : 'See which one', path: PROGRESS_PATH },
     marks: s.facts.marks,
   })
@@ -287,8 +313,8 @@ export function week(s: Scene, form: WeekForm): UpdateMessage | null {
     return message('week', 'The first answer dates are here', [`Time is up for ${n}.`, 'We have written again.'], 'They did not answer by the date we gave them.', {
       ...common,
       marks: null,
-      paragraphs: [`${plural(n, 'company', 'companies')} ${n === 1 ? 'has' : 'have'} a reminder now, with a new date.${s.dates[0] ? ` The next answers are due by ${dayName(s.dates[0].day, s.today)}.` : ''}`, `${st.answered} of ${st.written} have answered so far.`, ...paragraphs],
-      sections: [...section('This week', newsLines(s.news, 'you')), ...cardsSection(s), ...stands, ...othersSections(s.others, s)],
+      paragraphs: [`${plural(n, 'company', 'companies')} ${n === 1 ? 'has' : 'have'} a reminder now, with a new date.`, `${st.answered} of ${st.written} have answered so far.`, ...paragraphs],
+      sections: [...nextDate(s), ...section('This week', newsLines(s.news, 'you')), ...cardsSection(s), ...stands, ...othersSections(s.others, s)],
       button: { label: 'Read the reminder', path: PROGRESS_PATH },
     })
   }
@@ -323,7 +349,7 @@ export function week(s: Scene, form: WeekForm): UpdateMessage | null {
     ...common,
     marks: null,
     sections: [
-      ...section('Answers due', ahead.map((d) => say(`${dayName(d.day, s.today)}: ${plural(d.count, 'answer')} due`))),
+      ...section('Answers due', ahead.map((d) => labeled(dayName(d.day, s.today), `${plural(d.count, 'answer')} due`)), 'dates'),
       ...(ahead.length ? [] : section('Next', [...(lastScan && seen ? [say(`The last search was on ${dayOf(lastScan.finishedAt!, s)}, across ${plural(seen, 'site')}.`)] : []), ...(next != null ? [say(`The next one is planned around ${dayOf(next, s)}.`)] : [])])),
       ...cardsSection(s),
       ...othersSections(s.others, s),
@@ -411,7 +437,7 @@ export function ninetyDays(s: Scene, monthly = false): UpdateMessage {
   const last = s.dates.at(-1)
   const none = !span.deleted && !st.pagesGone
   const next = s.dates[0]
-  const day = (label: string, now: number) => say(`${label}: 0, now ${now}`)
+  const day = (text: string, n: number, was = 0): UpdateLine => ({ n, was, text })
   return message('ninety_days', 'Your first 90 days', ['90 days.', none ? 'No deletion confirmed yet.' : 'Here is all of it.'], none ? 'That is not what we want to write.' : 'Every number below opens the letters and replies behind it.', {
     paragraphs: [
       ...(none ? [`${st.written} were asked, ${st.answered} answered.${next ? ` The next ${plural(next.count, 'answer')} ${next.count === 1 ? 'is' : 'are'} due by ${dayName(next.day, s.today)}.` : ''}`] : []),
@@ -419,7 +445,7 @@ export function ninetyDays(s: Scene, monthly = false): UpdateMessage {
       ...(s.removal && monthly ? ['From here we write once a month, and sooner when there is a result.'] : []),
     ],
     sections: [
-      ...section('Day one and today', [say(`Companies on your list: ${st.list}`), day('Written to', st.written), day('Answered', st.answered), day('Say they deleted you', span.deleted), ...(early ? [say(`Pages showing you: ${early}, now ${st.pagesUp}`)] : [])]),
+      ...section('Day one and today', [day('Written to', st.written), day('Answered', st.answered), day('Say they deleted you', span.deleted), ...(early ? [day('Pages showing you', st.pagesUp, early)] : [])]),
       ...section('What did not work', [
         ...(st.noRecord ? [{ n: st.noRecord, text: `${st.noRecord === 1 ? 'says it' : 'say they'} found no record of you. We do not count that as a removal.` }] : []),
         ...(st.refused ? [{ n: st.refused, text: 'refused or stayed silent' }] : []),

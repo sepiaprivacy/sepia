@@ -138,7 +138,7 @@ describe.skipIf(!DATABASE_URL)('updates', { timeout: 60_000 }, () => {
     // A result at night waits for the morning; here it is still daytime.
     expect(await run(p, t + HOUR + 600_000, t + 2 * HOUR, morning(0))).toEqual(['Your audit is ready'])
     const audit = inbox(p).at(-1)!
-    expect(audit.text).toContain('We searched 2 sites. 1 page looks like you and 1 page might be you or somebody with the same name. Tell us which are yours. Nothing has been sent to anybody yet.')
+    expect(audit.text).toMatch(/1 {2}page looks like you\n +1 {2}page might be you, or somebody with the same name\n +2 {2}sites searched\n\nTell us which are yours\. Nothing has been sent to anybody yet\./)
     expect(audit.text).toContain('1 site did not let us search.')
 
     for (const ref of p.refs.slice(0, 20)) await letter(p, ref, DAY_ONE)
@@ -149,7 +149,7 @@ describe.skipIf(!DATABASE_URL)('updates', { timeout: 60_000 }, () => {
     expect(await run(p, DAY_ONE + 10 * 60_000, DAY_ONE + HOUR)).toEqual(['Your first letters are out'])
     const first = inbox(p).at(-1)!
     expect(first.text).toContain('20 companies, one letter each.')
-    expect(first.text).toContain('6 have been accepted by the company\'s mail server so far.')
+    expect(first.text).toContain('Accepted: 6 of 20 so far, by their mail servers')
     expect(first.text).toContain('Around February 4: the last first letter goes.')
     expect(first.text).toContain('March 20: the first answers are due.')
   })
@@ -701,7 +701,7 @@ describe.skipIf(!DATABASE_URL)('updates', { timeout: 60_000 }, () => {
     await past.saveRequest(p.id, { ...(await past.getRequest(p.id, p.refs[0]!))!, state: 'sent', sentAt: clock, dueAt: clock + 45 * DAY })
     const r = (await h.callAs<ProgressReport>(p.token, 'GET', '/api/progress/report/ninety_days')).json
     expect(r.confirmations).toEqual([{ ref: p.refs[0], company: list[0]!.name, at: start + 10 * DAY, quote: 'We have removed Robin Vale.' }])
-    expect(JSON.stringify(r.message)).toContain('Say they deleted you: 0, now 1')
+    expect(r.message.sections[0]!.lines).toContainEqual({ n: 1, was: 0, text: 'Say they deleted you' })
     expect(JSON.stringify(r.message)).not.toMatch(PRIVATE) // the copy "to show somebody" is the message alone
     expect(r.months.reduce((n, m) => n + m.letters, 0)).toBe(5)
     expect((await h.callAs(p.token, 'GET', '/api/progress/report/year')).status).toBe(409)

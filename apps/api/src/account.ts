@@ -30,6 +30,7 @@ import { subscriptionNotice } from './billing.ts'
 import type { Vars } from './tenancy.ts'
 import { billingStatus } from './billing.ts'
 import { marketingExport } from './marketing.ts'
+import { goodbyeMail } from './account-words.ts'
 import { accountMail } from './notice-email.ts'
 import { noticeExport } from './notices.ts'
 import { isReviewProfile } from './review-ids.ts'
@@ -571,22 +572,7 @@ export function accountRoutes(app: Hono<Vars>, deps: Deps, input: Input, hooks: 
       await deps.mail
         .send({
           to: login.email,
-          ...accountMail(
-            deps,
-            {
-              subject: subscription ? 'Your account is deleted. Your subscription still needs canceling' : 'Your account is deleted',
-              headline: ['You are gone from here too.', 'As it should be.'],
-              intro: 'Your account and everything in it is deleted.',
-              paragraphs: [
-                `Backups that still hold a copy are overwritten within ${backupRetentionDays(deps)} days.`,
-                'Companies that were written to may still act on those letters. We can no longer see their answers.',
-                ...(subscription ? [subscription.message, 'We no longer hold your details, so we cannot cancel it for you.'] : []),
-              ],
-              button: subscription?.managementUrl ? { label: 'Cancel the subscription', url: subscription.managementUrl } : null,
-              why: 'This is the last email you get from us.',
-            },
-            discreet && !subscription,
-          ),
+          ...accountMail(deps, goodbyeMail({ backupDays: backupRetentionDays(deps), subscription: subscription ? { message: subscription.message, url: subscription.managementUrl ?? null } : null }), discreet && !subscription),
         })
         .catch((err) => deps.log.warn('goodbye email not sent', { err }))
     }

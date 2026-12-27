@@ -186,9 +186,10 @@ export function newsLines(n: News, who: 'you' | 'them'): UpdateLine[] {
 export function standingLines(s: ProgressStanding, who: 'you' | 'them'): UpdateLine[] {
   const you = who === 'you' ? 'you' : 'them'
   return [
-    { n: null, text: `${s.written} of ${s.list} written to` },
-    ...line(s.deleted, `says it deleted ${you}`, `say they deleted ${you}`),
-    ...line(s.pagesGone, 'page we checked is gone', 'pages we checked are gone'),
+    { n: s.written, of: s.list, text: 'written to' },
+    // A deletion can be on file for a company we never wrote to (the person said so): then it is no part of those.
+    ...(s.deleted ? [{ n: s.deleted, ...(s.deleted <= s.written ? { of: s.written } : {}), text: s.deleted === 1 ? `says it deleted ${you}` : `say they deleted ${you}` }] : []),
+    ...(s.pages && s.pagesGone ? [{ n: s.pagesGone, of: s.pages, text: s.pagesGone === 1 ? 'page we checked is gone' : 'pages we checked are gone' }] : []),
     ...line(s.waiting, 'still has time to answer', 'still have time to answer'),
     ...line(s.overdue, 'is past the date we gave', 'are past the date we gave'),
     ...line(s.unable, 'we could not finish, and that is ours to fix', 'we could not finish, and that is ours to fix'),

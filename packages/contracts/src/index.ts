@@ -919,11 +919,22 @@ export type UpdateKind =
 export interface UpdateLine {
   n: number | null
   text: string
+  /** What `n` is part of: drawn as a line that fills up. */
+  of?: number
+  /** The same count on day one, beside `n` today. */
+  was?: number
+  /** A day, or what the line of a receipt is about. Stands in front of the text. */
+  label?: string
 }
 
 export interface UpdateSection {
   title: string
   lines: UpdateLine[]
+  /**
+   * How it is set, when it is more than a list. `receipt`: what went out, line by line with labels. `change`: two dated
+   * moments, before and after. `dates`: days somebody has to answer by. `figure`: the first line's number, set large.
+   */
+  look?: 'receipt' | 'change' | 'dates' | 'figure'
 }
 
 /**

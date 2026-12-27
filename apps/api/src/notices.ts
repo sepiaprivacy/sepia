@@ -27,8 +27,10 @@ import { entitlementOf, isEntitled, removalAccess } from './billing.ts'
 import { describeDevice } from './device.ts'
 import { listed } from './env.ts'
 import { mailRefused, mailRoom } from './mail-watch.ts'
-import { accountMail, discreetText, DISCREET, renderUpdate, senderOf, SUPPORT, type AccountMail } from './notice-email.ts'
+import { changedMail, downloadedMail, endsMail, newSignInMail, renewsMail, type AccountChange } from './account-words.ts'
+import { accountMail, discreetText, DISCREET, renderUpdate, senderOf, type AccountMail } from './notice-email.ts'
 import { answerDates, cardCounts, factsOf, isBigNews, isNews, newsOf, sitesSeen, toldAll, type Facts, type News } from './notice-facts.ts'
+import { drawingsFor } from './notice-picture.ts'
 import * as words from './notice-words.ts'
 import { OUTBOUND_PAUSED_KEY } from './ops.ts'
 import { nextFullScanAt } from './people-search.ts'
@@ -422,7 +424,7 @@ function single(s: Situation, morning: Regular | null): Due | null {
   if (gone.length && ((lastPage && !s.keys.has('last-gone')) || (!s.keys.has('first-gone') && !saidBefore('gone')))) {
     const token = lastPage ? gone.at(-1)! : gone[0]!
     const page = facts.pages.find((l) => l.id === refOf(token))
-    const message = (scene: words.Scene) => words.pageGone(scene, { checkedAt: timeOf(token), last: lastPage, picture: page?.screenshotKey != null })
+    const message = (scene: words.Scene) => words.pageGone(scene, { checkedAt: timeOf(token), last: lastPage, picture: page?.screenshotKey != null, seenAt: page?.firstSeenAt })
     // More than one went at once: that is a number, and the regular message says it.
     if (gone.length === 1) return due(lastPage ? 'last-gone' : 'first-gone', { gone: [token] }, message)
   }
@@ -431,12 +433,12 @@ function single(s: Situation, morning: Regular | null): Due | null {
     const token = written[0]!
     // The reply that says so is this message's subject too: it is not counted as one more answer the next morning.
     const answered = news.answered.filter((a) => refOf(a) === refOf(token))
-    const d = due('first-deletion', { deleted: [token], answered }, words.firstDeletion)
+    const d = due('first-deletion', { deleted: [token], answered }, (scene) => words.firstDeletion(scene, refOf(token)))
     return { ...d, keys: [...d.keys, ...(s.keys.has('first-answer') ? [] : ['first-answer'])] }
   }
   const first = facts.record.replies.find((r) => r.kind !== 'auto_reply')
   if (first && first.kind !== 'deleted' && !s.keys.has('first-answer') && first.at > s.now - FRESH_MS && news.answered.includes(`${first.ref}@${first.at}`)) {
-    return due('first-answer', { answered: [`${first.ref}@${first.at}`] }, (scene) => words.firstAnswer(scene, whatWeDid(s, first)))
+    return due('first-answer', { answered: [`${first.ref}@${first.at}`] }, (scene) => words.firstAnswer(scene, whatWeDid(s, first), first.ref))
   }
   return null
 }
@@ -582,13 +584,14 @@ function waitAfterFailures(ledger: readonly LedgerRow[], now: number): boolean {
 }
 
 /** The email of one update, as it would leave. Also what the preview command prints. */
-export function emailOf(deps: Pick<Deps, 'env'>, s: Pick<Situation, 'loginId' | 'state'>, message: UpdateMessage) {
+export async function emailOf(deps: Pick<Deps, 'env'> & Partial<Pick<Deps, 'log'>>, s: Pick<Situation, 'loginId' | 'state'>, message: UpdateMessage) {
   const stop = stopUrl(deps, s.loginId)
   if (s.state.discreet) {
     const kind = message.kind === 'needs_you' ? 'needs' : 'update'
     return { from: senderOf(deps, DISCREET.sender), subject: DISCREET[kind].subject, text: discreetText(kind), unsubscribeUrl: stop, stream: 'updates' as const }
   }
-  return { from: senderOf(deps), ...renderUpdate(message, { appUrl: deps.env.appUrl, stopUrl: stop }), unsubscribeUrl: stop, stream: 'updates' as const }
+  const drawings = await drawingsFor(message, (err) => deps.log?.warn('the drawing in an update could not be made; it goes without', { err }))
+  return { from: senderOf(deps), ...renderUpdate(message, { appUrl: deps.env.appUrl, stopUrl: stop, drawings }), unsubscribeUrl: stop, stream: 'updates' as const }
 }
 
 const RESULTS: ReadonlySet<UpdateMessage['kind']> = new Set(['audit_ready', 'first_deletion', 'first_gone', 'last_gone'])
@@ -607,13 +610,14 @@ export async function deliver(deps: UpdateDeps, s: Situation, due: Due): Promise
     return 'kept'
   }
   try {
+    const mail = await emailOf(deps, s, due.message)
     // Read once more, right before it leaves: they may have paused, switched this off or begun to delete the account.
     const [customer, state] = await Promise.all([store.getCustomer(s.loginId), store.getNoticeState(s.loginId)])
     if (!customer || customer.status === 'deleting' || (customer.status === 'paused') !== s.own.paused || state.emailOff || state.pace !== s.state.pace || !!state.discreet !== !!s.state.discreet) {
       await store.finishUpdate(id, 'failed')
       return 'taken'
     }
-    await deps.mail.send({ to: s.email!, ...emailOf(deps, s, due.message) })
+    await deps.mail.send({ to: s.email!, ...mail })
   } catch (err) {
     if ((err as { deadRecipient?: boolean }).deadRecipient) {
       // Nothing we send there arrives. The app says so, and the messages go on being kept there.
@@ -724,15 +728,8 @@ async function noticePlanDate(deps: UpdateDeps, s: Situation): Promise<boolean> 
   if (s.keys.has(key) || !(await deps.store.claimKeys(s.loginId, [key]))) return false
   const day = dayName(localTime(endsAt, s.tz).day, s.local.day)
   const waiting = s.own.facts.standing.waiting
-  const mail: AccountMail = renews
-    ? { subject: `Your plan renews on ${day}`, headline: [`Your plan renews on ${day}.`, 'The work carries on as it is.'], intro: 'If you want to stop, turn renewal off before then.', button: { label: 'Open your plan', url: `${deps.env.appUrl}/plan` } }
-    : {
-        subject: `Your plan ends on ${day}`,
-        headline: [`Your plan ends on ${day}.`, waiting ? `${waiting} ${waiting === 1 ? 'answer is' : 'answers are'} still due.` : 'Your record stays yours.'],
-        intro: 'We keep working until then.',
-        paragraphs: ['After that nothing new is sent. Replies that still arrive are filed for you, and everything stays yours to read and download.'],
-        button: { label: 'Open your plan', url: `${deps.env.appUrl}/plan` },
-      }
+  const url = `${deps.env.appUrl}/plan`
+  const mail = renews ? renewsMail({ day, url }) : endsMail({ day, waiting, url })
   try {
     await deps.mail.send({ to: s.email, ...accountMail(deps, mail, !!s.state.discreet) })
     return true
@@ -768,9 +765,6 @@ async function sendSecurity(deps: MailDeps, loginId: string, now: number, make: 
   }
 }
 
-const settingsButton = (deps: Pick<Deps, 'env'>) => ({ label: 'Open settings', url: `${deps.env.appUrl}/settings` })
-const IF_NOT = `If it was not you: open Settings, choose "Sign out everywhere else", then write to ${SUPPORT}.`
-
 /**
  * A session was created. Mails the account unless this is plainly the person's own device signing in again: a live
  * session with the same browser string from the same network address. The browser string alone proves nothing
@@ -788,44 +782,15 @@ export async function noticeSignIn(deps: MailDeps, s: { id: string; userId: stri
   const device = describeDevice(s.userAgent ?? null)
   await deps.store.addEvent(s.userId, { actor: 'user', kind: 'signed_in', ref: null, summary: `New sign-in: ${device}.` })
   if (s.ipAddress && others.some((x) => (x.userAgent ?? '') === (s.userAgent ?? '') && x.ip === s.ipAddress)) return false
-  return sendSecurity(deps, s.userId, now, (tz) => ({
-    subject: 'New sign-in to your account',
-    headline: ['A new sign-in.', 'Was this you?'],
-    intro: `${device}, ${clockTime(now, tz)}.`,
-    paragraphs: ['If it was you, there is nothing to do.', IF_NOT],
-    button: settingsButton(deps),
-    why: 'This email is about the security of your account, so it always comes.',
-  }))
+  return sendSecurity(deps, s.userId, now, (tz) => newSignInMail({ device, when: clockTime(now, tz), appUrl: deps.env.appUrl }))
 }
 
 export async function noticeExport(deps: MailDeps, loginId: string, dependent: boolean, now = Date.now()): Promise<boolean> {
-  return sendSecurity(deps, loginId, now, (tz) => ({
-    subject: 'Your data was downloaded',
-    headline: ['Your data was downloaded.', 'Was this you?'],
-    intro: `${clockTime(now, tz)}.`,
-    paragraphs: [`It was a copy of ${dependent ? 'the data Sepia holds for someone you manage' : 'everything Sepia holds for you'}.`, 'If it was you, there is nothing to do.', IF_NOT],
-    button: settingsButton(deps),
-    why: 'This email is about the security of your account, so it always comes.',
-  }))
+  return sendSecurity(deps, loginId, now, (tz) => downloadedMail({ dependent, when: clockTime(now, tz), appUrl: deps.env.appUrl }))
 }
 
-export async function noticeAccountChange(deps: MailDeps, profileId: string, what: 'authorization_revoked' | 'name_changed' | 'stopped_by_person' | 'allowed_by_person', now = Date.now()): Promise<void> {
-  const text = {
-    authorization_revoked: ['An authorization was withdrawn', 'Nothing new is sent.', 'Nothing more is sent or submitted until a new one is signed in Settings.'],
-    name_changed: ['A name was changed', 'Letters use the new one.', 'It is the legal name letters are written in. Letters sent from now on use the new one.'],
-    stopped_by_person: ['Work was stopped for someone you manage', 'They asked for it.', 'They used their private link to stop everything done in their name. The authorization signed for them is withdrawn and nothing more is sent. It cannot be signed again or resumed until they allow it themselves, from their own link.'],
-    allowed_by_person: ['Someone you manage allowed the work again', 'It needs a new signature.', 'They used their private link. Nothing is sent until the authorization is signed for them again in Settings.'],
-  }[what]
-  for (const loginId of await loginsFor(deps, profileId)) {
-    await sendSecurity(deps, loginId, now, (tz) => ({
-      subject: text[0]!,
-      headline: [`${text[0]}.`, text[1]!],
-      intro: `${clockTime(now, tz)}${loginId === profileId ? '' : ', for someone you manage'}.`,
-      paragraphs: [text[2]!, IF_NOT],
-      button: settingsButton(deps),
-      why: 'This email is about the security of your account, so it always comes.',
-    }))
-  }
+export async function noticeAccountChange(deps: MailDeps, profileId: string, what: AccountChange, now = Date.now()): Promise<void> {
+  for (const loginId of await loginsFor(deps, profileId)) await sendSecurity(deps, loginId, now, (tz) => changedMail({ what, own: loginId === profileId, when: clockTime(now, tz), appUrl: deps.env.appUrl }))
 }
 
 /**
@@ -879,9 +844,9 @@ export async function preview(deps: UpdateDeps, loginId: string, now = Date.now(
     ['audit-ready', seen && words.auditReady({ ...seen, pages, possible: facts.possible.length, pictures: false, nothingSent: first == null })],
     ['day-one', sent ? words.dayOne(scene, { sent, accepted: new Set(facts.record.delivered.map((d) => d.ref)).size, perDay: s.perDay, byLetter: facts.record.requests.filter((r) => r.state === 'draft' && r.channel === 'email').length, signedAt: s.customer.authorization?.signedAt ?? null }) : null],
     ['note', first != null ? words.note(scene) : null],
-    ['first-answer', answer && words.firstAnswer(scene, whatWeDid(s, answer))],
-    ['first-deletion', facts.inWriting.size ? words.firstDeletion(scene) : null],
-    ['page-gone', page && words.pageGone(scene, { checkedAt: page.removedAt!, last: facts.standing.pagesUp === 0, picture: page.screenshotKey != null })],
+    ['first-answer', answer && words.firstAnswer(scene, whatWeDid(s, answer), answer.ref)],
+    ['first-deletion', facts.inWriting.size ? words.firstDeletion(scene, [...facts.inWriting][0]) : null],
+    ['page-gone', page && words.pageGone(scene, { checkedAt: page.removedAt!, last: facts.standing.pagesUp === 0, picture: page.screenshotKey != null, seenAt: page.firstSeenAt })],
     ['needs-you', s.cards.length ? needsYouMessage(s, 0) : null],
     ['week', first != null ? words.week(scene, weekForm(s)) : null],
     ['month', first != null ? words.month(scene, regular(s)[0]?.at ?? first, first) : null],

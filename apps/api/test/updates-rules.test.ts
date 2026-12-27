@@ -2,10 +2,10 @@
 // counted, and what the words may say. docs/customer-updates.md.
 
 import { describe, expect, it } from 'vitest'
-import type { UpdatePace } from '@sepia/contracts'
+import type { UpdateLine, UpdatePace } from '@sepia/contracts'
 import type { ListingRecord, ProgressRecord } from '@sepia/db'
 import { color } from '../../../packages/brand/src/tokens.ts'
-import { C, discreetText, drawing, marksText, renderUpdate } from '../src/notice-email.ts'
+import { C, discreetText, drawing, lineText, marksText, renderUpdate } from '../src/notice-email.ts'
 import { answerDates, factsOf, newsLines, newsOf, sitesSeen, toldAll } from '../src/notice-facts.ts'
 import { samples } from '../src/notice-samples.ts'
 import * as words from '../src/notice-words.ts'
@@ -179,7 +179,7 @@ const scene = (r: ProgressRecord, listings: ListingRecord[] = [], over: Partial<
   const facts = factsOf(r, listings, NOW)
   return { now: NOW, today: '2027-03-10', tz: 'America/New_York', facts, news: newsOf(facts, [], 0, NOW), dates: answerDates(facts, NOW, 'America/New_York'), others: [], cards: null, held: false, removal: true, nextSearchAt: null, before: true, ...over }
 }
-const all = (m: { subject: string; headline: string[]; intro: string; paragraphs: string[]; sections: { title: string; lines: { n: number | null; text: string }[] }[] } | null) => (m ? [m.subject, ...m.headline, m.intro, ...m.paragraphs, ...m.sections.flatMap((s) => [s.title, ...s.lines.map((l) => `${l.n ?? ''} ${l.text}`)])].join('\n') : '')
+const all = (m: { subject: string; headline: string[]; intro: string; paragraphs: string[]; sections: { title: string; lines: UpdateLine[] }[] } | null) => (m ? [m.subject, ...m.headline, m.intro, ...m.paragraphs, ...m.sections.flatMap((s) => [s.title, ...s.lines.map(lineText)])].join('\n') : '')
 
 describe('what is said', () => {
   const sent = (n: number, state = 'sent', over = {}) => Array.from({ length: n }, (_, i) => request(`r${state}${i}`, state, { dueAt: NOW + (5 + i) * DAY, ...over }))
@@ -201,7 +201,7 @@ describe('what is said', () => {
     const base = { searched: 12, turnedAway: 0, pages: 0, possible: 0, pictures: false, nothingSent: true }
     expect(all(words.auditReady(base))).toMatch(/found no page that looks like you\. That is good news about those sites only\./)
     expect(all(words.auditReady({ ...base, searched: 0, turnedAway: 12 }))).not.toMatch(/good news|found no page/)
-    expect(all(words.auditReady({ ...base, pages: 2, possible: 1 }))).toContain('2 pages look like you and 1 page might be you or somebody with the same name')
+    expect(all(words.auditReady({ ...base, pages: 2, possible: 1 }))).toMatch(/2 {2}pages look like you\n +1 {2}page might be you, or somebody with the same name\n +12 {2}sites searched/)
     expect(all(words.auditReady({ ...base, pages: 1, nothingSent: false }))).not.toMatch(/Nothing has been sent/)
     // Never a price or an offer.
     expect(all(words.auditReady({ ...base, pages: 3 }))).not.toMatch(/plan|price|\$|upgrade/i)
@@ -228,7 +228,7 @@ describe('what is said', () => {
   it('bad news has its line on the best day', () => {
     const m = words.note(scene(record({ requests: [request('d', 'deleted', { closedAt: NOW - DAY })], back: [{ id: 'e', listingId: 'l2', at: NOW - DAY }] }), [listing('l2', { status: 'reappeared' })]))!
     expect(m.subject).toBe('1 more down')
-    expect(all(m)).toMatch(/1 page came back[\s\S]*Asking again is next|Asking again is next[\s\S]*1 page came back/)
+    expect(all(m)).toMatch(/1 {2}page came back[\s\S]*Asking again is next|Asking again is next[\s\S]*1 {2}page came back/)
   })
   it('ninety days without a result says so first', () => {
     const letters = [{ ref: 'rsent0', at: NOW - 90 * DAY, letter: 'request' as const }]
@@ -275,8 +275,8 @@ describe('how it leaves', () => {
   const mail = renderUpdate(m, o)
 
   it('nothing in it loads from a server or reports back', () => {
-    expect(mail.html.match(/src="[^"]*"/g)).toEqual(['src="cid:sepia-logo"'])
-    expect(mail.inline.map((i) => i.contentId)).toEqual(['sepia-logo'])
+    expect(mail.html.match(/src="[^"]*"/g)).toEqual(['src="cid:sepia-logo"', 'src="cid:sepia-logo-light"', 'src="cid:sepia-edge"'])
+    expect(mail.inline.map((i) => i.contentId)).toEqual(['sepia-logo', 'sepia-logo-light', 'sepia-edge'])
     expect(mail.html).not.toMatch(/url\(|<link|<script|@import|@font-face/i)
     // Every address in it is the app, or the link that stops updates. None carries a mark of who followed it.
     const links = [...mail.html.matchAll(/href="([^"]*)"/g)].map((x) => x[1])
