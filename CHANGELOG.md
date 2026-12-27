@@ -153,6 +153,7 @@ How to update: [docs/self-host.md](docs/self-host.md#updating).
 
 ### Fixed
 
+- **An update shows at once.** Browsers could keep an old copy of the web app after an update, until a forced reload.
 - **An adult who accepted an invitation can finish setup.** Setup told them that removal needs a plan and asked for a code, although the
   household's plan covered them. It now says that removal is on for them.
 - **A button in an email leads to its page.** Opened where nobody had signed in before, it led to "Create your account", and after signing in
