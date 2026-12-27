@@ -7,7 +7,7 @@ import PlanGrid from '../components/PlanGrid.astro'
 import Compare from '../components/Compare.astro'
 import Edge from '../components/Edge.astro'
 import Cta from '../components/Cta.astro'
-import { SITE_URL, FOR_SALE, offersOf, WAITLIST } from '../lib/site'
+import { SITE_URL, FOR_SALE, NO_SALES, offersOf, WAITLIST } from '../lib/site'
 import { coverage } from '../lib/registry'
 import { audit, weeksToWriteAll } from '../lib/audit'
 
@@ -43,7 +43,7 @@ const jsonLd = [{
       <div class="notes">
         <div>
           <h3>Billed yearly</h3>
-          <p>{PRICE_LINE} {NO_EXTRAS.replace(/ It renews .*$/, '')} The plan is paid once a year because this is slow work: the first letters alone take about {weeksToWriteAll} weeks, a broker may take 45 days or more to answer, and a people-search site is searched again about every three months. It renews each year at the same price until you cancel. A plan bought here can be refunded in full within 14 days, and so can the price of somebody you add later.</p>
+          <p>{NO_SALES && 'Once plans can be bought: '}{PRICE_LINE} {NO_EXTRAS.replace(/ It renews .*$/, '')} The plan is paid once a year because this is slow work: the first letters alone take about {weeksToWriteAll} weeks, a broker may take 45 days or more to answer, and a people-search site is searched again about every three months. It renews each year at the same price until you cancel. A plan bought here can be refunded in full within 14 days, and so can the price of somebody you add later.</p>
         </div>
         <div>
           <h3>Adding people</h3>

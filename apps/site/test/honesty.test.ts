@@ -304,7 +304,7 @@ describe('claims the product cannot keep are not made anywhere', () => {
   it('says "we email you when something needs you" only while that email is really sent', () => {
     // Also while the rest of the updates are switched off (CUSTOMER_UPDATES), and from the job that really runs.
     const notices = read('apps/api/src/notices.ts')
-    const sent = /switchedOn\(deps, s\.email\) \? dueNow\(s\) : questionsOnly\(s\)/.test(notices) && /updatesTick: async \(\) => \{\s+const report = await sendUpdates\(deps\)/.test(read('apps/api/src/runtime.ts'))
+    const sent = /updatesOnFor\(deps\.env, s\.email\) \? dueNow\(s\) : questionsOnly\(s\)/.test(notices) && /updatesTick: async \(\) => \{\s+const report = await sendUpdates\(deps\)/.test(read('apps/api/src/runtime.ts'))
     expect(sent).toBe(true)
     if (sent) return
     for (const path of COPY) expect(read(path), path).not.toMatch(/we.ll email you when something needs you|we email you when something needs you/i)

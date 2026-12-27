@@ -10,15 +10,17 @@ import { audit } from '../lib/audit'
 import { REF, broker } from '../lib/sample'
 
 const total = coverage.us
-const answered = 214
+const removed = 148
+// The app's own groups and words (apps/app/src/lib/format.ts GROUPS). "No record of you" is no removal, so it is counted apart.
 const groups = [
-  { key: 'removed', label: 'Deleted or nothing held', n: answered },
-  { key: 'waiting', label: 'Waiting on broker', n: 297 },
+  { key: 'removed', label: 'Removed', n: removed },
+  { key: 'waiting', label: 'Waiting', n: 297 },
+  { key: 'working', label: 'With Sepia', n: 19 },
   { key: 'needs', label: 'Needs you', n: 1 },
-  { key: 'escalating', label: 'Following up', n: 19 },
+  { key: 'closed', label: 'Closed, no record found', n: 66 },
 ]
-const queued = total - groups.reduce((s, g) => s + g.n, 0)
-const all = [...groups, { key: 'queued', label: 'Queued', n: queued }]
+const written = groups.reduce((s, g) => s + g.n, 0)
+const all = [...groups, { key: 'queued', label: 'Queued', n: total - written }]
 
 const feed = [
   { t: '13:05', what: 'Litware Marketing passed its deadline. Reminder sent', ref: 'req-b71a92d3' },
@@ -31,7 +33,7 @@ const feed = [
 ]
 ---
 
-<div class="ui" role="img" aria-label={`An example of the Sepia Privacy dashboard with made-up numbers: ${answered} of ${total} brokers answered, 297 waiting, one question for you, and a log of what the agent did today.`}>
+<div class="ui" role="img" aria-label={`An example of the Sepia Privacy dashboard with made-up numbers: ${removed} companies say they deleted the data, out of ${written} written to, 297 waiting, one question for you, and a log of what the agent did today.`}>
   <div class="ui__bar" aria-hidden="true">
     <span class="ui__brand"><Mark size={22} /> Sepia Privacy</span>
     <span class="label ui__url">Example</span>
@@ -40,7 +42,7 @@ const feed = [
   <div class="ui__body" aria-hidden="true">
     <div class="ui__main">
       <div class="ui__part">
-        <p class="ui__big"><span class="num">{answered}</span> of {total} brokers answered</p>
+        <p class="ui__big"><span class="num">{removed}</span> companies say they deleted Jordan’s data, <span class="ui__of">out of {written} written to so far.</span></p>
         <div class="seg">{all.map((g) => <span class={`seg--${g.key}`} style={`flex:${g.n}`} />)}</div>
         <ul class="legend">
           {all.map((g) => <li><span class={`sw seg--${g.key}`} />{g.label}<b class="mono num">{g.n}</b></li>)}
@@ -82,12 +84,14 @@ const feed = [
   .ui__l { color: var(--faint); }
   .ui__big { font-weight: 500; letter-spacing: -0.01em; }
   .ui__big .num { font-size: 3.25rem; line-height: 1; letter-spacing: -0.045em; margin-right: 4px; }
+  .ui__of { color: var(--muted); }
   .seg { display: flex; gap: 2px; height: 10px; margin-top: 20px; }
   .seg span { min-width: 3px; }
   .seg--removed { background: var(--ink); }
   .seg--waiting { background: color-mix(in srgb, var(--ink) 45%, var(--paper)); }
   .seg--needs { background: var(--sepia); }
-  .seg--escalating { background: var(--muted); }
+  .seg--working { background: var(--muted); }
+  .seg--closed { background: color-mix(in srgb, var(--ink) 25%, var(--paper)); }
   .seg--queued { background: var(--paper-3); }
   .legend { list-style: none; margin-top: 18px; color: var(--muted); font-size: 0.875rem; }
   .legend li { display: flex; align-items: center; gap: 10px; padding: 5px 0; }

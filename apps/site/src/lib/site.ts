@@ -38,6 +38,8 @@ export const LINK_HELP = 'https://support.link.com/topics/sold-through-link'
 export const BY_CODE = !WAITLIST && !FOR_SALE
 /** Nobody can buy a plan anywhere: not here, and there are no phone apps that sell one. */
 export const NO_SALES = BY_CODE && PHONE_APPS === 'none'
+/** Where a plan bought on the web is canceled, in the app's own words (apps/app/app/plan.tsx). One path on every page. */
+export const CANCEL_PATH = 'Settings, Your plan, Manage or cancel subscription'
 /**
  * The operator holds every letter (docs/deploy.md "Open sign-ups"). PUBLIC_LETTERS_HELD=true adds one sentence wherever
  * the site says how fast letters go out. The build cannot ask the server, so it is set and cleared with the hold.
