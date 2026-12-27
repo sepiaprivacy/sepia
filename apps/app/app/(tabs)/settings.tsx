@@ -245,7 +245,7 @@ export default function Settings() {
           <Row label="What we do with your information" detail="Every piece of information Sepia may ask for, what it is used for and who receives it." value="Read" onPress={() => router.push('/your-information')} />
           <Row
             label={viewingName ? `Everything Sepia holds for ${viewingName}` : 'Everything Sepia holds for you'}
-            detail={`One archive with a README: ${viewingName ? 'the' : 'your sign-in and devices, the'} profile, emails, the authorization as signed, every request with its history, every letter and reply, every screenshot, the people-search results, tasks and activity. Up to 3 times an hour.${hosted && !viewingName ? ' We email you each time it is downloaded.' : ''}`}
+            detail={`One archive with a README: ${viewingName ? 'the' : 'your sign-in and devices, the'} profile, emails, the authorization as signed, every request with its history, every letter and reply, every screenshot, the people-search results, tasks, activity and every update we wrote. Up to 3 times an hour.${hosted && !viewingName ? ' We email you each time it is downloaded.' : ''}`}
           >
             <Button label={viewingName ? `Download ${viewingName}'s data` : 'Download my data'} variant="secondary" size="sm" loading={exporter.pending} onPress={exporter.run} style={{ alignSelf: 'flex-start' }} />
             {exporter.note ? <Notice tone={exporter.note.tone}>{exporter.note.text}</Notice> : null}

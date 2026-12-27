@@ -39,9 +39,13 @@ final class Capture: XCTestCase {
     see("Letters and replies")
     shoot("letter")
 
-    go("family")
+    go("progress")
+    see("say they deleted")
+    shoot("progress")
+
+    go("people")
     see("Maya Kim")
-    shoot("family")
+    shoot("people")
   }
 
   /// What a reviewer checks for guideline 5.1.1(v): the account goes for good, from inside the app, and the demo is new again.
@@ -130,6 +134,13 @@ final class Capture: XCTestCase {
   private func shoot(_ name: String) {
     // Fades and pictures from the server come in within a moment.
     Thread.sleep(forTimeInterval: 2.5)
+    // A new simulator greets its owner with a notice over whatever is open. It does not belong into the picture.
+    let notice = XCUIApplication(bundleIdentifier: "com.apple.springboard").otherElements["NotificationShortLookView"]
+    if notice.exists {
+      notice.swipeUp()
+      XCTAssertTrue(notice.waitForNonExistence(timeout: 20), "a notice lies over the app")
+      Thread.sleep(forTimeInterval: 1)
+    }
     let png = XCUIScreen.main.screenshot().pngRepresentation
     try? FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
     XCTAssertNoThrow(try png.write(to: out.appendingPathComponent("\(name).png")))

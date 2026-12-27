@@ -13,7 +13,6 @@ import { Text } from '../src/components/Text'
 import { Disclosure } from '../src/components/Disclosure'
 import { Actions, Button, Checkbox, ErrorState, Field, Loading, Notice, Row, Rows, Section, Segmented } from '../src/components/ui'
 import { MemberIdentity, TotalsLine } from '../src/family/components'
-import { Sepia } from '../src/guide/Sepia'
 import { familiesEnabled } from '../src/lib/config'
 import { changedElsewhere, MOST_PEOPLE } from '../src/billing/offer'
 import { rules } from '../src/billing/rules'
@@ -92,12 +91,7 @@ function CreateHousehold({ autoFocus }: { autoFocus: boolean }) {
   return (
     <>
       <Section title="One plan, several people">
-        <View style={{ flexDirection: 'row', gap: space.lg, alignItems: 'flex-start' }}>
-          <Text tone="muted" style={{ flex: 1 }}>
-            Each person gets their own agent, mailbox and letters. Adults join with their own login; children and people you care for are managed by you.
-          </Text>
-          <Sepia pose="shield" size={80} />
-        </View>
+        <Text tone="muted">Each person gets their own agent, mailbox and letters. Adults join with their own login; children and people you care for are managed by you.</Text>
         {needsPlaces ? (
           <>
             <Text tone="muted">
@@ -433,7 +427,7 @@ function InviteAdult({ onDone }: { onDone: (h: Household) => void }) {
           ]}
         />
         <Text variant="caption" tone="muted">
-          {role === 'admin' ? 'Admins can invite people and manage dependents.' : 'Members have their own protection and can leave at any time.'}
+          {role === 'admin' ? 'Admins can invite people and manage dependents.' : 'Members have their own agent and can leave at any time.'}
         </Text>
       </View>
       {sentTo ? (

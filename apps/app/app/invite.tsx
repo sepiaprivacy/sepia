@@ -6,6 +6,7 @@ import { AcceptInviteInput } from '@sepia/contracts'
 import { api, ApiError, queryKeys } from '../src/api'
 import { AuthForm } from '../src/auth/AuthForm'
 import { AuthShell } from '../src/auth/AuthShell'
+import { billingKeys } from '../src/billing/useBilling'
 import { memory } from '../src/auth/memory'
 import { useSession } from '../src/auth/session'
 import { Text } from '../src/components/Text'
@@ -43,6 +44,8 @@ export default function Invite() {
       await memory.setReturnTo(null)
       await switchTo(null)
       qc.setQueryData(queryKeys.household, h)
+      // Setup asks for the plan next, and it is on now.
+      await qc.invalidateQueries({ queryKey: billingKeys.status })
       router.replace({ pathname: '/people', params: { joined: '1' } })
     },
   })
@@ -87,7 +90,7 @@ export default function Invite() {
         mode={mode}
         title="Join a household"
         quiet="on Sepia Privacy."
-        lead={mode === 'register' ? 'Create your account to accept. You get your own agent and your own private dashboard.' : 'Sign in to accept the invite.'}
+        lead={mode === 'register' ? 'There is a place for you on their plan. Create your account to accept: you get your own agent and your own private dashboard.' : 'Sign in to accept the invite.'}
         note={<Privacy />}
         next={path}
         onSwitchMode={() => setMode(mode === 'register' ? 'signIn' : 'register')}
@@ -101,7 +104,7 @@ export default function Invite() {
     <AuthShell
       title="Join"
       quiet="the household?"
-      lead={`You're signed in as ${session.email}. Accept to join the household that invited you. Its plan then covers you.`}
+      lead={`You're signed in as ${session.email}. Accept to join the household that invited you. You then have a place on its plan.`}
       footer={
         <>
           <Button label="Accept and join" size="lg" loading={accept.isPending} onPress={() => accept.mutate()} />

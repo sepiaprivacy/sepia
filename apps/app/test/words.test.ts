@@ -82,14 +82,14 @@ describe('listings', () => {
 })
 
 describe('the people on a plan', () => {
-  it('counts only people who are set up as protected', () => {
+  it('counts only people who are set up as covered', () => {
     const m = (status: 'active' | 'invited', onboardingStep: string | null) => ({ status, onboardingStep }) as never
-    expect(householdLine([m('active', 'done'), m('active', 'done'), m('active', 'authorize'), m('invited', null)])).toBe('2 protected · 1 setting up · 1 invite pending')
+    expect(householdLine([m('active', 'done'), m('active', 'done'), m('active', 'authorize'), m('invited', null)])).toBe('2 covered · 1 setting up · 1 invite pending')
     // What a plain member gets: their own step, and nothing about how far the others are.
     expect(householdLine([m('active', 'done'), m('active', null), m('active', null), m('invited', null)])).toBe('3 members · 1 invite pending')
-    // A smaller plan than there are people: whoever has no place is not called protected.
+    // A smaller plan than there are people: whoever has no place is not called covered.
     const out = { status: 'active', onboardingStep: 'done', covered: false } as never
-    expect(householdLine([m('active', 'done'), m('active', 'done'), out])).toBe('2 protected · 1 without a place')
+    expect(householdLine([m('active', 'done'), m('active', 'done'), out])).toBe('2 covered · 1 without a place')
   })
 })
 

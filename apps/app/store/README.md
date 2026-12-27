@@ -28,7 +28,7 @@ when a screen in the listing changes, look at every picture, and commit them.
 
 - `ios/1320x2868` is the 6.9-inch iPhone, `ios/1206x2622` the size Apple requires
   ([sizes](https://developer.apple.com/help/app-store-connect/reference/app-information/screenshot-specifications/)). Apple scales them for the others.
-- **`android/1080x2340` are drafts, not for upload.** They are the iPhone's screens without the clock. Google wants the app as it is on Android: take the six
+- **`android/1080x2340` are drafts, not for upload.** They are the iPhone's screens without the clock. Google wants the app as it is on Android: take the
   screens of `frame.mjs` on an emulator with the demo account (`adb exec-out screencap -p > home.png`, and so on), then `shots.sh --android <folder>`.
 - `android/feature-graphic.png` (1024 x 500) and `android/icon-512.png` are drawn from the logo by `node apps/app/store/screenshots/graphics.mjs`.
 - `capture.sh <simulator> <folder> testDeleteTheAccount` deletes the demo account from inside the app and signs in to the new one.

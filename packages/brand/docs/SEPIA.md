@@ -103,7 +103,7 @@ centered, transparent background.
 
 | File | Where it's used | Pose modifier |
 |---|---|---|
-| `sepia-neutral` | Default, settings, empty states | neutral friendly expression, small smile, tentacles relaxed at sides, floating upright |
+| `sepia-neutral` | Nowhere at present | neutral friendly expression, small smile, tentacles relaxed at sides, floating upright |
 | `sepia-waving` | Nowhere at present | waving hello with one tentacle raised, open happy smile, eyes squinted with joy |
 | `sepia-writing` | Empty list of requests | writing a letter with a quill pen held in one tentacle, nib dipped in sepia ink, focused determined face, a small sealed envelope beside it |
 | `sepia-thinking` | Nowhere at present | thinking pose, one tentacle tip on its chin, eyes looking up, one brow raised, contemplative |
@@ -111,7 +111,7 @@ centered, transparent background.
 | `sepia-proud` | Nowhere at present | proud confident pose, one tentacle giving a thumbs-up gesture, other on its side, confident smirk, one eye winking |
 | `sepia-celebrating` | Nowhere at present | celebrating, both tentacles raised high, huge open grin, sparkly eyes, small ink-splash confetti |
 | `sepia-camouflage` | Empty dashboard | turning nearly invisible: mantle blending to pale see-through with dotted chromatophore pattern, outline faded, only the big happy eyes and smile fully visible, playful |
-| `sepia-shield` | People page | holding a small round shield with a green check mark in one tentacle, steady protective expression |
+| `sepia-shield` | Nowhere at present | holding a small round shield with a green check mark in one tentacle, steady protective expression |
 | `sepia-envelope` | Empty mailbox | holding up a sealed envelope with a green wax seal, cheerful, presenting it to the viewer |
 | `sepia-sleeping` | Agent idle, nothing to do | sleeping peacefully, eyes closed as curved lines, small "zzz", arms curled, floating slightly tilted |
 | `sepia-determined` | Escalations, complaints | determined serious face, brows down, puffing up slightly bigger, inking a stern letter, tiny ink cloud behind |

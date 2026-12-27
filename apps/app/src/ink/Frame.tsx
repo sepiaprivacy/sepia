@@ -248,6 +248,8 @@ function Split({ scene, read, children, footer, onInk, page }: FrameProps) {
       <KeyboardSafe>
         <PageScroll key={page} onLayout={onLayout} onContentSizeChange={onContentSizeChange} style={[{ flex: 1 }, footer ? CLEAR : null]} contentContainerStyle={{ flexGrow: 1, justifyContent: 'center', paddingTop: space.xxxl, paddingBottom: footer ? 0 : space.xxxl }}>
           <Page>{children}</Page>
+          {/* At the end of a long page its last words do not touch the line over the buttons. */}
+          {footer ? <View style={{ height: space.lg }} /> : null}
           {NATIVE ? null : foot}
         </PageScroll>
         {NATIVE ? foot : null}

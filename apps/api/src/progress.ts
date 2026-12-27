@@ -81,7 +81,8 @@ export async function progressView(deps: Deps, userId: string, profileId: string
     nextFullScanAt(deps, profileId),
   ])
   const today = localTime(now, tz).day
-  const since = state.progressSeenAt ?? now - 7 * DAY
+  // A first visit looks back a week, and never to before there was an account.
+  const since = state.progressSeenAt ?? Math.max(now - 7 * DAY, customer?.createdAt ?? 0)
   const config = readConfig(env.raw)
   const perDay = access.period === 'monthly' ? config.lettersPerDayMonthly : config.lettersPerDay
   const left = f.record.requests.filter((r) => STATES[r.state]?.standing === 'queued' && r.channel === 'email').length

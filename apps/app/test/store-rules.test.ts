@@ -6,7 +6,7 @@ import { describe, expect, it, vi } from 'vitest'
 vi.mock('react-native', () => ({ Platform: { OS: 'ios' } }))
 const { rules, rulesFor } = await import('../src/billing/rules')
 const { codePlanLine, NOT_IN_THIS_APP } = await import('../src/lib/words')
-const { billedBy, boughtLine, buys, changedElsewhere, changeNote, leftoverNote, leftOut, manageAt, manages, paymentFailed, planStep, renewsAt, saleTerms, settleNote, stepLabel } = await import('../src/billing/offer')
+const { billedBy, boughtLine, buys, changedElsewhere, changeNote, leftoverNote, leftOut, manageAt, manages, paymentFailed, planOn, planStep, renewsAt, saleTerms, settleNote, stepLabel } = await import('../src/billing/offer')
 
 describe('the rules of each store', () => {
   it('iPhone: no codes, no price but the store’s, no web billing. Android: codes. Web: everything, as before', () => {
@@ -40,6 +40,16 @@ describe('what stands beside a button that sells', () => {
     expect(saleTerms('web')).toMatch(/Sales tax may be added, and you see the total before you confirm\. The plan is sold through Link.*card statement shows LINK\.COM\*/)
     expect(saleTerms('ios')).toMatch(/Apple Account.*24 hours before each renewal.*Subscriptions/)
     expect(saleTerms('android')).toMatch(/Google Play charges.*Payments and subscriptions/)
+  })
+})
+
+describe('setup, for somebody whose plan is on already', () => {
+  it('asks for no plan and no code: also not of an adult who joined a household', () => {
+    const joined = { mode: 'live' as const, plan: 'free' as const, people: 0, coveredBy: 'household' as const }
+    expect(planOn(joined)).toBe('theirs')
+    expect(planOn({ ...joined, coveredBy: null })).toBeNull()
+    expect(planOn({ ...joined, plan: 'sepia', people: 5, coveredBy: 'own' })).toBe('own')
+    expect(planOn({ ...joined, mode: 'beta', coveredBy: 'beta' })).toBeNull()
   })
 })
 

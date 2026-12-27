@@ -8,7 +8,7 @@ import { api, queryKeys, useFirstLetters } from '../../api'
 import { Text } from '../../components/Text'
 import { ArrowLink, Button, Notice } from '../../components/ui'
 import { CodeField } from '../../billing/CodeField'
-import { nameOf, renewsAt, settleNote, toSettle, WEB_CLOSED } from '../../billing/offer'
+import { nameOf, planOn, renewsAt, settleNote, toSettle, WEB_CLOSED } from '../../billing/offer'
 import type { Outcome } from '../../billing/purchase'
 import { PeoplePicker } from '../../billing/PeoplePicker'
 import { rules } from '../../billing/rules'
@@ -176,9 +176,11 @@ export function PlanScreen({ ctl, onAuditOnly }: { ctl: OnboardingController; on
   const offered = [FREE, ...(cannotBuy ? [] : [PLAN])]
   const plan = offered.find((p) => p.id === chosen)
   const read = lettersTo(ctl.data.jurisdiction)
-  // A plan is on already: a code used at sign-up or right here, or a plan bought before. Nothing is left to choose.
-  if (status && !beta && status.plan !== 'free') {
-    const name = nameOf(status.people)
+  // A plan is on already: a code used at sign-up or right here, a plan bought before, or the household's they joined.
+  // Nothing is left to choose.
+  const on = status ? planOn(status) : null
+  if (status && on) {
+    const theirs = on === 'theirs'
     return (
       <Step
         scene={COMPANIES}
@@ -189,15 +191,15 @@ export function PlanScreen({ ctl, onAuditOnly }: { ctl: OnboardingController; on
           <Cta
             label="Set up removal"
             onPress={() => {
-              ctl.update({ plan: 'sepia', people: status.people })
+              ctl.update({ plan: 'sepia', people: theirs ? 1 : status.people })
               ctl.next()
             }}
           />
         }
       >
         <Opening>
-          <Headline small text={name} quiet="is on." />
-          <Lead>{status.source === 'code' ? codePlanLine(status, rules.codes) : 'Removal is part of your plan.'}</Lead>
+          <Headline small text={theirs ? 'Removal' : nameOf(status.people)} quiet={theirs ? 'is on for you.' : 'is on.'} />
+          <Lead>{theirs ? "You have a place on your household's plan. There is nothing to pay or to choose here." : status.source === 'code' ? codePlanLine(status, rules.codes) : 'Removal is part of your plan.'}</Lead>
         </Opening>
         <Aside>Next you choose what the letters say and sign that Sepia may send them. Nothing goes out until you approve it.</Aside>
       </Step>

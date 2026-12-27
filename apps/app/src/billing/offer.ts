@@ -120,6 +120,9 @@ export type Standing = Pick<BillingStatus, 'people' | 'period' | 'source' | 'pen
 /** Somebody else's plan covers them. The owner of a plan has it themselves, also when an older API says "household" because a child's profile is open. */
 export const coveredByOthers = (s: Pick<BillingStatus, 'people' | 'coveredBy' | 'bought'>): boolean => s.coveredBy === 'household' && !s.people && !s.bought
 
+/** Whose plan is on where plans are enforced: setup has nothing to choose, to sell or to ask a code for then. */
+export const planOn = (s: Pick<BillingStatus, 'mode' | 'plan' | 'people' | 'coveredBy' | 'bought'>): 'own' | 'theirs' | null => (s.mode !== 'live' ? null : coveredByOthers(s) ? 'theirs' : s.plan !== 'free' ? 'own' : null)
+
 /**
  * The subscription that has to be settled before another one is bought in this app, for somebody who has no plan that was
  * bought. One whose renewal is still being tried stands in the way everywhere, except on an iPhone when it is Apple's own:

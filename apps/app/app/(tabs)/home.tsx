@@ -161,12 +161,9 @@ export default function Home() {
         <Notice>This is an audit. {AUDIT_ONLY_NOTE}</Notice>
       ) : !setupDone && !noPlan ? (
         <Section title="Removal is not set up yet">
-          <View style={{ flexDirection: 'row', alignItems: 'flex-start', gap: space.lg }}>
-            <Text tone="muted" style={{ flex: 1 }}>
-              Your audit is below. To have Sepia ask the brokers to delete {activeId ? 'their' : 'your'} data, finish setup: a few steps, and nothing is sent until you approve it.
-            </Text>
-            <Sepia pose="neutral" size={72} />
-          </View>
+          <Text tone="muted">
+            Your audit is below. To have Sepia ask the brokers to delete {activeId ? 'their' : 'your'} data, finish setup: a few steps, and nothing is sent until you approve it.
+          </Text>
           <Button label="Set up removal" onPress={() => router.push('/onboarding')} style={{ alignSelf: 'flex-start' }} />
         </Section>
       ) : null}

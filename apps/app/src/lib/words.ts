@@ -205,17 +205,17 @@ export function peopleSearchLine(d: PeopleSearchReport, name: string | null, now
 }
 
 /**
- * Protected means set up: letters go out for them. Somebody just added is not protected yet. A plain member is not told
+ * Covered means set up, with a place on the plan: letters go out for them. Somebody just added is not covered yet. A plain member is not told
  * how far the others are (no step at all), so for them the line only counts people.
  */
 export function householdLine(members: readonly Pick<HouseholdMember, 'status' | 'onboardingStep' | 'covered'>[]): string {
   const all = members.filter((m) => m.status === 'active')
-  // The plan covers fewer people than are set up: nothing new is sent for these, so they are not called protected.
+  // The plan covers fewer people than are set up: nothing new is sent for these, so they are not called covered.
   const out = all.filter((m) => m.covered === false).length
   const active = all.filter((m) => m.covered !== false)
   const settingUp = active.filter((m) => m.onboardingStep && m.onboardingStep !== 'done').length
   const invited = members.length - all.length
-  const people = active.some((m) => m.onboardingStep == null) ? [`${active.length} member${active.length === 1 ? '' : 's'}`] : [`${active.length - settingUp} protected`, settingUp ? `${settingUp} setting up` : '']
+  const people = active.some((m) => m.onboardingStep == null) ? [`${active.length} member${active.length === 1 ? '' : 's'}`] : [`${active.length - settingUp} covered`, settingUp ? `${settingUp} setting up` : '']
   return [...people, out ? `${out} without a place` : '', invited ? `${invited} invite${invited === 1 ? '' : 's'} pending` : ''].filter(Boolean).join(' · ')
 }
 

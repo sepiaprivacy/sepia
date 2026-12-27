@@ -19,7 +19,8 @@ export const LINES = [
   ['question', 'With a plan: answer the questions\nonly you can.'],
   ['letter', 'With a plan: read every letter\nand every reply.'],
   ['requests', 'With a plan: follow every company\non one list.'],
-  ['family', 'With a plan: do it for the people\nyou care for.'],
+  ['progress', 'With a plan: see what was done\nand what came of it.'],
+  ['people', 'With a plan: do it for the people\nyou care for.'],
 ]
 
 const PAPER = '#F1EEE7'
