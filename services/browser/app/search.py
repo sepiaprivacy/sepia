@@ -160,11 +160,24 @@ def clean_candidates(reports: list[CandidateReport], base_url: str | None, domai
 	return out
 
 
-def decide_search_outcome(report: SearchReport | None, kept: int, *, captcha_on_page: bool, timed_out: bool, error: str | None, refused: int) -> tuple[SearchOutcome, str]:
+_PAGE_SAYS: dict[str | None, str] = {
+	'none': 'The page says there are no results for this name.',
+	'captcha_failed': 'The page asks for a human check.',
+	'blocked': 'The site refused to show the page.',
+}
+
+
+_NO_LINK = 'People were listed, but none with a link to a listing that can be opened on the site itself.'
+
+
+def decide_search_outcome(report: SearchReport | None, kept: int, *, page: str | None, timed_out: bool, error: str | None, refused: int) -> tuple[SearchOutcome, str]:
+	"""`report` is the agent's (or code's list of people), `page` what code read on the final page itself
+	(`answer.PageAnswer.kind`). `none` only ever comes from the page: a model that saw nobody, or a page that merely
+	shows nobody, proves nothing."""
 	notes: list[str] = []
 	if report is None:
-		outcome: SearchOutcome = 'captcha_failed' if captcha_on_page else 'failed'
-		notes.append('Agent did not finish' + ('; a CAPTCHA is still on the page.' if captcha_on_page else '.'))
+		outcome: SearchOutcome = page or 'failed'  # type: ignore[assignment]
+		notes.append(_PAGE_SAYS.get(page, 'The page could not be read.'))
 	else:
 		outcome = report.outcome
 		if report.notes.strip():
@@ -174,9 +187,22 @@ def decide_search_outcome(report: SearchReport | None, kept: int, *, captcha_on_
 			# People were listed, but every link led to a sign-up, a payment page or another site: that is not "nobody
 			# found", and saying so would tell someone they are clean when they are listed.
 			outcome = 'blocked' if report.candidates else 'none'
-			notes.append('People were listed, but none with a link to a listing that can be opened on the site itself.' if report.candidates else 'No listing was reported.')
+			notes.append(_NO_LINK if report.candidates else 'No listing was reported.')
 		if outcome == 'none' and kept > 0:
 			outcome = 'found'
+		if kept == 0 and not report.candidates:
+			if page == 'none':
+				outcome = 'none'
+			elif outcome == 'none':
+				outcome = page or 'failed'  # type: ignore[assignment]
+				notes.append(_PAGE_SAYS.get(page, 'Not counted as "no results": the page does not say so for this name.'))
+			elif outcome == 'failed' and page:
+				outcome = page  # type: ignore[assignment]
+				notes.append(_PAGE_SAYS[page])
+		if outcome == 'none' and page != 'none':
+			# The model reported somebody and still said "none". It saw a person of that name, and none can be opened.
+			outcome = page or 'blocked'  # type: ignore[assignment]
+			notes.append(_NO_LINK)
 	if timed_out:
 		notes.append('Timed out.')
 	if error:

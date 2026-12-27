@@ -4,14 +4,13 @@ import { router, Stack, useLocalSearchParams } from 'expo-router'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { LISTING_ANSWERS, type ListingNeeds, type ListingStatus } from '@sepia/contracts'
 import { api, queryKeys, useAuditOnly, usePeopleSearch, type PeopleSearchListing, type PeopleSearchReport, type PeopleSearchSiteRow } from '../src/api'
-import { MOCK_SCREENSHOT } from '../src/api/mock'
 import { useBilling } from '../src/billing/useBilling'
 import { useStanding } from '../src/billing/useStanding'
-import { ApiImage } from '../src/components/ApiImage'
 import { Answered } from '../src/components/dashboard'
 import { LinkRow, useOpenLink } from '../src/components/Linked'
 import { config } from '../src/lib/config'
 import { Screen } from '../src/components/Screen'
+import { PageCheck, Shot, SiteProof } from '../src/components/SiteProof'
 import { Text } from '../src/components/Text'
 import { InformationLink } from '../src/components/Disclosure'
 import { Actions, Button, Chip, ErrorState, Loading, Meta, Notice, Section, SectionTitle } from '../src/components/ui'
@@ -20,22 +19,11 @@ import { haptics } from '../src/lib/haptics'
 import { NATIVE } from '../src/lib/platform'
 import { outbox, Undone, useOutbox } from '../src/lib/undo'
 import { relative, shortDate } from '../src/lib/format'
+import { answerCounts, siteResult, sinceThen } from '../src/lib/search-proof'
 import { AUDIT_ONLY_NOTE, auditConfirmedNote, foldListings, listingBadge, listingsNote, optionLabel, optOutNext, siteGone, tooManyMaybes } from '../src/lib/words'
 import { useDependentName } from '../src/profile/ProfileProvider'
 import { useLayout, useTheme } from '../src/theme/ThemeProvider'
-import { radius, space } from '../src/theme/tokens'
-
-const MOCK_IMAGE = require('../assets/mock/form-confirmation.png')
-
-const SITE_STATUS: Record<PeopleSearchSiteRow['status'], { label: string; tone: 'good' | 'warn' | 'bad' | 'neutral' }> = {
-  found: { label: 'Found', tone: 'bad' },
-  possible: { label: 'Possibly you', tone: 'warn' },
-  // Not green: finding nothing does not prove there is nothing.
-  not_found: { label: 'Not found', tone: 'neutral' },
-  error: { label: 'Search failed', tone: 'neutral' },
-  pending: { label: 'Not searched yet', tone: 'neutral' },
-  skipped: { label: 'Not searched', tone: 'neutral' },
-}
+import { space } from '../src/theme/tokens'
 
 const LISTING_STATUS: Record<Exclude<ListingStatus, 'confirmed' | 'reappeared'>, string> = {
   found: 'Waiting for your answer',
@@ -66,7 +54,7 @@ const isAddDetail = (v: unknown): v is AddDetail => v === 'birthYear' || v === '
 
 const DRY_RUN_NOTE = 'Test mode: your agent searches and takes screenshots, but never submits anything to these sites.'
 
-/** The free audit's people-search report: per site, found / possibly / not found, with screenshots and links. */
+/** The free audit's people-search report: per site its result, open to the proof: what was searched, what the page said, the picture. */
 export default function PeopleSearchScreen() {
   const params = useLocalSearchParams<{ add?: string }>()
   const [adding, setAdding] = useState<Adding | null>(isAddDetail(params.add) ? params.add : null)
@@ -92,7 +80,12 @@ export default function PeopleSearchScreen() {
   // All listings found on the site are proven gone: shown apart, with the proof, and not under "where you are listed".
   const goneSites = d?.sites.filter(siteGone) ?? []
   const name = useDependentName()
-  const other = d?.sites.filter((s) => (s.status === 'error' || s.status === 'pending' || s.status === 'skipped') && !siteGone(s)) ?? []
+  // No answer came: a human check, a refusal, a page that did not open or that nobody could read.
+  const silent = d?.sites.filter((s) => s.status === 'error' && !s.ours && !siteGone(s)) ?? []
+  // Our own browser or model was down: the site was never asked.
+  const missed = d?.sites.filter((s) => s.status === 'error' && s.ours && !siteGone(s)) ?? []
+  const counts = d?.scan ? answerCounts(d) : null
+  const other = d?.sites.filter((s) => (s.status === 'pending' || s.status === 'skipped') && !siteGone(s)) ?? []
   // "Sent" is not "gone": an opt-out counts as gone only once a later scan no longer finds the listing.
   const listings = d?.sites.flatMap((s) => s.listings) ?? []
   const sent = listings.filter((l) => l.status === 'submitted' || l.status === 'awaiting_email' || l.status === 'opted_out').length
@@ -130,9 +123,19 @@ export default function PeopleSearchScreen() {
                   <View>
                     <Count label="Found" value={d.totals.found} first />
                     <Count label={`Possibly ${you}`} value={d.totals.possible} />
-                    <Count label="Not found" value={d.totals.notFound} />
+                    <Count label="No clear match" value={d.totals.notFound} />
                     <Count label="Listings sent, checking" value={d.totals.checking ?? sent} />
                     <Count label="Listings checked gone" value={d.totals.removed ?? gone} />
+                  </View>
+                ) : null}
+                {counts ? (
+                  <View style={{ gap: space.md, paddingTop: space.sm }}>
+                    <Text variant="bodyStrong">How the sites answered</Text>
+                    <View>
+                      {counts.map(({ label, value }, i) => (
+                        <Count key={label} label={label} value={value} first={!i} />
+                      ))}
+                    </View>
                   </View>
                 ) : null}
                 {auditOnly || d.mode !== 'auto' ? (
@@ -169,13 +172,25 @@ export default function PeopleSearchScreen() {
               ) : null}
 
               {clean.length ? (
-                <Section title="Not found" note={clean.every((s) => s.note) ? undefined : name ? `No listing we could read is clearly ${name}. ${name} may still be listed.` : 'No listing we could read is clearly you. You may still be listed.'}>
+                <Section title="No clear match" note={clean.every((s) => s.note) ? undefined : name ? `No listing we could read is clearly ${name}. ${name} may still be listed.` : 'No listing we could read is clearly you. You may still be listed.'}>
                   <SiteLines sites={clean} />
                 </Section>
               ) : null}
 
+              {silent.length ? (
+                <Section title="No answer" note={`No answer came from these sites. That says nothing about whether they list ${you}.`}>
+                  <SiteLines sites={silent} />
+                </Section>
+              ) : null}
+
+              {missed.length ? (
+                <Section title="Sepia could not search">
+                  <SiteLines sites={missed} />
+                </Section>
+              ) : null}
+
               {other.length ? (
-                <Section title={d.scan ? 'Not searched' : 'Sites it searches'} note={d.scan ? 'Sites that could not be read this time, are not part of this scan, or need an account to search.' : undefined}>
+                <Section title={d.scan ? 'Not searched' : 'Sites it searches'} note={d.scan ? 'Sites that wait their turn, are not part of this scan, or need an account to search.' : undefined}>
                   <SiteLines sites={other} />
                 </Section>
               ) : null}
@@ -230,34 +245,31 @@ function SiteLines({ sites }: { sites: PeopleSearchSiteRow[] }) {
 function SiteLine({ site, last }: { site: PeopleSearchSiteRow; last: boolean }) {
   const { c } = useTheme()
   const { wide } = useLayout()
-  const st = SITE_STATUS[site.status]
+  const st = siteResult(site, useDependentName())
+  const since = sinceThen(site)
   return (
-    <View style={{ paddingVertical: 10, borderBottomWidth: last ? 0 : 1, borderBottomColor: c.line, gap: space.sm }}>
-      <View style={{ flexDirection: wide ? 'row' : 'column', justifyContent: 'space-between', columnGap: space.lg, rowGap: 2 }}>
-        <Text variant="callout" style={{ flexShrink: 1 }}>
-          {site.name}
-          <Text variant="caption" tone="muted">
-            {'  '}
-            {[site.domain !== site.name && site.domain, site.searchedAt && shortDate(site.searchedAt)].filter(Boolean).join(' · ')}
+    <View style={{ paddingVertical: 10, borderBottomWidth: last ? 0 : 1, borderBottomColor: c.line }}>
+      <SiteProof site={site} says={[`${site.name}, ${st.label}`, since].filter(Boolean).join('. ')}>
+        <View style={{ flexDirection: wide ? 'row' : 'column', justifyContent: 'space-between', columnGap: space.lg, rowGap: 2 }}>
+          <Text variant="callout" style={{ flexShrink: 1 }}>
+            {site.name}
+            <Text variant="caption" tone="muted">
+              {'  '}
+              {[site.domain !== site.name && site.domain, site.searchedAt && shortDate(site.searchedAt)].filter(Boolean).join(' · ')}
+            </Text>
           </Text>
-        </Text>
-        {site.status === 'pending' ? null : (
-          <View style={{ paddingTop: 3 }}>
-            <Chip label={st.label} tone={st.tone} />
-          </View>
-        )}
-      </View>
-      {site.resultsScreenshotUrl ? <Results site={site} /> : null}
-    </View>
-  )
-}
-
-/** A screenshot kept as proof, served by the API behind the session. */
-function Shot({ path, label }: { path: string; label: string }) {
-  const { c } = useTheme()
-  return (
-    <View style={{ borderRadius: radius.md, overflow: 'hidden', borderWidth: 1, borderColor: c.line }}>
-      <ApiImage path={path} fallback={path === MOCK_SCREENSHOT ? MOCK_IMAGE : undefined} style={{ width: '100%', aspectRatio: 16 / 10, backgroundColor: c.sunken }} accessibilityLabel={label} />
+          {site.status === 'pending' ? null : (
+            <View style={{ paddingTop: 3 }}>
+              <Chip label={st.label} tone={st.tone} />
+            </View>
+          )}
+        </View>
+        {since ? (
+          <Text variant="caption" tone="muted" style={{ marginTop: 2 }}>
+            {since}
+          </Text>
+        ) : null}
+      </SiteProof>
     </View>
   )
 }
@@ -268,7 +280,8 @@ function Site({ site, onAdd }: { site: PeopleSearchSiteRow; onAdd: (d: AddDetail
   const name = useDependentName()
   const [open, setOpen] = useState(false)
   const { first, more } = foldListings(site.listings)
-  const st = siteGone(site) ? { label: 'Gone', tone: 'good' as const } : site.status === 'possible' && name ? { ...SITE_STATUS.possible, label: `Possibly ${name}` } : SITE_STATUS[site.status]
+  const st = siteGone(site) ? { label: 'Gone', tone: 'good' as const } : siteResult(site, name)
+  const since = sinceThen(site)
   return (
     <View style={{ gap: space.lg, borderTopWidth: 1, borderTopColor: c.line, paddingVertical: space.lg }}>
       <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', columnGap: space.lg, rowGap: space.xs, flexWrap: 'wrap' }}>
@@ -282,20 +295,12 @@ function Site({ site, onAdd }: { site: PeopleSearchSiteRow; onAdd: (d: AddDetail
         <Listing key={l.id} site={site} listing={l} onAdd={onAdd} />
       ))}
       {more.length ? <Button label={open ? 'Show fewer' : `Show ${more.length} more that may be ${name ?? 'you'}`} size="sm" variant="secondary" aria-expanded={open} onPress={() => setOpen(!open)} style={{ alignSelf: 'flex-start' }} /> : null}
-      {site.resultsScreenshotUrl ? <Results site={site} /> : null}
-    </View>
-  )
-}
-
-/** The results page as the site showed it, on request. */
-function Results({ site }: { site: PeopleSearchSiteRow }) {
-  const [open, setOpen] = useState(false)
-  return (
-    <View style={{ gap: space.sm }}>
-      <Text variant="caption" role="button" aria-expanded={open} accessibilityLabel={`${open ? 'Hide' : 'See'} the results page we got from ${site.name}`} onPress={() => setOpen(!open)} style={{ textDecorationLine: 'underline', alignSelf: 'flex-start', paddingVertical: 13, marginVertical: -space.sm }} suppressHighlighting>
-        {open ? 'Hide the results page' : 'See the results page we got'}
-      </Text>
-      {open ? <Shot path={site.resultsScreenshotUrl!} label={`Screenshot of ${site.name}'s results page for your search`} /> : null}
+      {since ? (
+        <Text variant="caption" tone="muted">
+          {since}
+        </Text>
+      ) : null}
+      <SiteProof site={site} />
     </View>
   )
 }
@@ -370,6 +375,7 @@ function Listing({ site, listing, onAdd }: { site: PeopleSearchSiteRow; listing:
             {listing.optOut.screenshotUrl ? <Shot path={listing.optOut.screenshotUrl} label={`Screenshot of ${site.name} after the opt-out was sent`} /> : null}
           </View>
         ) : null}
+        {listing.check ? <PageCheck check={listing.check} siteName={site.name} /> : null}
         {/* A step Sepia cannot take (a phone call, an account): the site's own page, one tap away. */}
         {(listing.status === 'manual' && !isAddDetail(listing.needs)) || listing.status === 'failed' || (auditOnly && listing.status === 'confirmed') ? (
           site.optOutUrl && /^https:/.test(site.optOutUrl) ? (
@@ -390,8 +396,8 @@ function Listing({ site, listing, onAdd }: { site: PeopleSearchSiteRow; listing:
         ) : null}
       </View>
       {shot ? (
-        <View style={{ flex: wide ? 1 : undefined, alignSelf: wide ? 'flex-start' : undefined, borderRadius: radius.md, overflow: 'hidden', borderWidth: 1, borderColor: c.line }}>
-          <ApiImage path={shot} fallback={shot === MOCK_SCREENSHOT ? MOCK_IMAGE : undefined} style={{ width: '100%', aspectRatio: 16 / 10, backgroundColor: c.sunken }} accessibilityLabel={`Screenshot of the listing on ${site.name} as it was found`} />
+        <View style={{ flex: wide ? 1 : undefined, alignSelf: wide ? 'flex-start' : undefined }}>
+          <Shot path={shot} label={`Screenshot of the listing on ${site.name} as it was found`} />
         </View>
       ) : null}
     </View>

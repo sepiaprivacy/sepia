@@ -293,10 +293,11 @@ export const halfWay = (step: SetupStep): UpdateMessage =>
   })
 
 /** `again`: the day a new search is planned, when one is. */
-export function auditReady(a: { searched: number; turnedAway: number; pages: number; possible: number; pictures: boolean; nothingSent: boolean; again?: string | null }): UpdateMessage {
+export function auditReady(a: { searched: number; turnedAway: number; unread?: number; pages: number; possible: number; pictures: boolean; nothingSent: boolean; again?: string | null }): UpdateMessage {
   const button = { label: 'Open the report', path: '/people-search' }
   if (!a.searched) {
-    const sites = a.turnedAway
+    // "All" only when it was all of them: some may have been opened and not been readable.
+    const sites = a.unread ? 0 : a.turnedAway
     return message('audit_ready', 'Your audit could not finish', ['We could not search today.', !sites ? 'No site gave an answer.' : sites === 1 ? 'The one site turned us away.' : `All ${sites} sites turned us away.`], 'This says nothing about whether you are on them.', {
       paragraphs: [a.again ? `We try again around ${a.again}. You do not need to do anything.` : 'You can start a new search from the report, once a day.'],
       button,
@@ -307,6 +308,7 @@ export function auditReady(a: { searched: number; turnedAway: number; pages: num
     ...(a.possible ? [{ n: a.possible, text: `${a.possible === 1 ? 'page' : 'pages'} might be you, or somebody with the same name` }] : []),
   ]
   const turned = a.turnedAway ? [`${plural(a.turnedAway, 'site')} did not let us search. The report names ${a.turnedAway === 1 ? 'it' : 'them'}.`] : []
+  if (a.unread) turned.push(`${plural(a.unread, 'site')} could not be read. That says nothing about whether ${a.unread === 1 ? 'it lists' : 'they list'} you.`)
   if (!found.length)
     return message('audit_ready', 'Your audit is ready', ['Your audit is ready.', 'No page that looks like you.'], `We searched ${plural(a.searched, 'site')}.`, {
       paragraphs: [`That is good news about ${a.searched === 1 ? 'that site' : 'those sites'} only. Data brokers do not show the public what they hold, so this does not mean they hold nothing.`, ...turned],

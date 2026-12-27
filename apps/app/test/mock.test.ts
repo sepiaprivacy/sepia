@@ -43,6 +43,17 @@ describe('the demo dashboard', () => {
     expect(r.totals.notFound).toBe(r.sites.filter((s) => s.status === 'not_found').length - 1)
   })
 
+  it('every searched site has an outcome and the searches behind it, and the counts add up', async () => {
+    const r = await api.peopleSearch()
+    const searched = r.sites.filter((s) => s.outcome)
+    expect(searched).toHaveLength(r.scan!.sitesTotal)
+    for (const s of searched) expect(s.attempts!.at(-1)!.outcome, s.siteId).toBe(s.outcome)
+    const t = r.totals
+    expect(t.answered! + t.humanCheck! + t.turnedAway! + t.couldNotRead!).toBe(searched.length)
+    expect([t.humanCheck, t.turnedAway]).toEqual([1, 1])
+    for (const s of r.sites.filter((x) => x.status === 'error')) expect(['captcha_failed', 'blocked', 'failed']).toContain(s.outcome)
+  })
+
   it('the audit lists as many sites as it says it searched', async () => {
     const r = await api.peopleSearch()
     expect(r.sites.filter((s) => s.status !== 'skipped' && (s.searchedAt || s.status === 'pending' || s.listings.length))).toHaveLength(r.scan!.sitesTotal)

@@ -53,6 +53,11 @@ export function time(at: number): string {
   return new Date(at).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })
 }
 
+/** A moment as a record states it, with its time zone: "Dec 14, 2026, 3:05:09 PM EST". */
+export function stamp(at: number): string {
+  return new Date(at).toLocaleString('en-US', { month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit', second: '2-digit', timeZoneName: 'short' })
+}
+
 /** Day heading for a feed: "Today", "Yesterday", "Mon, Dec 14". */
 export function dayLabel(at: number, now = Date.now()): string {
   const d = new Date(at)

@@ -157,7 +157,11 @@ tasks.json          Questions and cards the agent put in your "Needs you" queue,
 complaints/         Regulator complaint packets Sepia prepared for you to file, as text files, if there are any.
 people-search.json  People-search sites: every listing found that may be you (site, link, what it showed, phone
                     numbers on it, why it matched, status), every opt-out attempt and its outcome, every scan and
-                    what each site answered, and the details you gave for matching.
+                    what each site answered, and the details you gave for matching. "searches" lists every single
+                    search: the name and place looked for, when it began and ended, the web address it started and
+                    ended on, the title of the page, the sentence that decided the outcome, the browser used, and the
+                    sha256 of the screenshot, so you can check that a picture is the one that was taken.
+                    "listingChecks" is the same for every time a listing's own page was opened to see whether it is gone.
 people-search/      The screenshots: each listing as found (listings/), each site's results page (results/) and
                     each opt-out attempt (opt-outs/). people-search.json names the file for each.
 activity.json       The full activity feed: everything the agent, the system, brokers and you did (${p.counts.events ?? 0}),
@@ -202,6 +206,7 @@ export const EXPORT_COVERAGE: Record<string, string> = {
   people_search_profiles: 'people-search.json (hints)',
   people_search_scans: 'people-search.json (scans)',
   people_search_results: 'people-search.json (siteResults), people-search/results/',
+  people_search_attempts: 'people-search.json (searches), people-search/results/',
   people_search_listings: 'people-search.json (listings), people-search/listings/',
   people_search_opt_outs: 'people-search.json (optOuts), people-search/opt-outs/',
   entitlements: 'account.json (plan)',
@@ -414,6 +419,10 @@ export async function* exportEntries(deps: Deps, profileId: string, dependent: b
   for (const o of optOuts) optOutShot.set(o.id, yield* shot(o.screenshotKey, `people-search/opt-outs/${o.id}.png`, o.at))
   const resultShot = new Map<string, string | null>()
   for (const r of scanHistory.results) resultShot.set(r.id, yield* shot(r.screenshotKey, `people-search/results/${r.id}_${slug(r.siteId)}.png`, r.at))
+  // A result and the search that decided it have one picture between them: it is in the export once.
+  const byKey = new Map(scanHistory.results.filter((r) => r.screenshotKey).map((r) => [r.screenshotKey, resultShot.get(r.id) ?? null]))
+  const searchShot = new Map<string, string | null>()
+  for (const a of scanHistory.attempts) searchShot.set(a.id, byKey.has(a.screenshotKey) ? byKey.get(a.screenshotKey)! : yield* shot(a.screenshotKey, `people-search/results/${a.id}_${slug(a.siteId)}.png`, a.at))
   yield entry(
     'people-search.json',
     json({
@@ -440,6 +449,41 @@ export async function* exportEntries(deps: Deps, profileId: string, dependent: b
       optOuts: optOuts.map((o) => ({ listing: listings.find((l) => l.id === o.listingId)?.listingUrl ?? null, kind: o.kind, outcome: o.outcome, dryRun: o.dryRun, notes: o.notes, finalUrl: o.finalUrl, at: iso(o.at), screenshot: optOutShot.get(o.id) ?? null })),
       scans: scanHistory.scans.map((x) => ({ startedAt: iso(x.startedAt), finishedAt: iso(x.finishedAt), kind: x.trigger, mode: x.mode, status: x.status, sitesSearched: x.sitesSearched, sitesTotal: x.sitesTotal })),
       siteResults: scanHistory.results.map((r) => ({ site: siteName.get(r.siteId) ?? r.siteId, at: iso(r.at), outcome: r.outcome, listingsRead: r.candidates, notes: r.notes, pageOpened: r.finalUrl, screenshot: resultShot.get(r.id) ?? null })),
+      listingChecks: scanHistory.attempts
+        .filter((a) => a.listingId)
+        .map((a) => ({
+          site: siteName.get(a.siteId) ?? a.siteId,
+          listing: a.startUrl,
+          startedAt: iso(a.startedAt),
+          finishedAt: iso(a.finishedAt),
+          endAddress: a.finalUrl,
+          verdict: a.outcome,
+          whatThePageSaid: a.answer,
+          notes: a.notes,
+          screenshot: searchShot.get(a.id) ?? null,
+          screenshotSha256: a.screenshotSha256,
+        })),
+      searches: scanHistory.attempts.filter((a) => !a.listingId).map((a) => ({
+        site: siteName.get(a.siteId) ?? a.siteId,
+        lookedFor: a.label,
+        searchedName: a.searchedName,
+        nameSentToTheSite: a.nameSent ?? null,
+        searchedPlace: a.searchedPlace,
+        startedAt: iso(a.startedAt),
+        finishedAt: iso(a.finishedAt),
+        startAddress: a.startUrl,
+        endAddress: a.finalUrl,
+        pageTitle: a.pageTitle,
+        outcome: a.outcome,
+        whatThePageSaid: a.answer,
+        why: a.why ?? null,
+        httpStatus: a.httpStatus ?? null,
+        browser: a.browser,
+        ourOwnFailure: a.reason,
+        notes: a.notes,
+        screenshot: searchShot.get(a.id) ?? null,
+        screenshotSha256: a.screenshotSha256,
+      })),
     }),
   )
   yield entry('activity.json', json(events.map((e) => ({ at: iso(e.at), actor: e.actor, kind: e.kind, ref: e.ref, summary: e.summary, ...(e.data != null ? { detail: e.data } : {}) }))))

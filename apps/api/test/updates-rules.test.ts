@@ -175,7 +175,7 @@ describe('what is counted', () => {
   })
   it('a site that turned us away was not searched', () => {
     const f = factsOf(record({ sites: [{ siteId: 'x', scanId: 's', outcome: 'none', at: NOW }, { siteId: 'y', scanId: 's', outcome: 'blocked', at: NOW }, { siteId: 'z', scanId: 's', outcome: 'failed', at: NOW }, { siteId: 'w', scanId: 's', outcome: 'postponed', at: NOW }] }), [], NOW)
-    expect(sitesSeen(f, () => true)).toEqual({ searched: 1, turnedAway: 1 })
+    expect(sitesSeen(f, () => true)).toEqual({ searched: 1, turnedAway: 1, unread: 1 })
   })
   it('answer dates are days where the person lives, and only ones ahead', () => {
     const f = factsOf(record({ requests: [request('a', 'sent', { dueAt: at('2027-03-20T06:30:00Z') }), request('b', 'acknowledged', { dueAt: at('2027-03-20T08:30:00Z') }), request('c', 'sent', { dueAt: NOW - 1 }), request('d', 'deleted', { dueAt: NOW + DAY })] }), [], NOW)
@@ -219,6 +219,9 @@ describe('what is said', () => {
     expect(all(words.auditReady({ ...base, searched: 0, turnedAway: 12, again: 'March 12' }))).toContain('We try again around March 12.')
     expect(all(words.auditReady({ ...base, pages: 2, possible: 1 }))).toMatch(/2 {2}pages look like you\n +1 {2}page might be you, or somebody with the same name\n +12 {2}sites searched/)
     expect(all(words.auditReady({ ...base, pages: 1, nothingSent: false }))).not.toMatch(/Nothing has been sent/)
+    // Two turned us away and five could not be read: that is not "all of them turned us away".
+    expect(all(words.auditReady({ ...base, searched: 0, turnedAway: 2, unread: 5 }))).toMatch(/No site gave an answer\./)
+    expect(all(words.auditReady({ ...base, unread: 1 }))).toContain('1 site could not be read. That says nothing about whether it lists you.')
     // Never a price or an offer.
     expect(all(words.auditReady({ ...base, pages: 3 }))).not.toMatch(/plan|price|\$|upgrade/i)
   })

@@ -480,7 +480,7 @@ export const FillResult = z.object({
 })
 export type FillResult = z.infer<typeof FillResult>
 
-/** What a people-search site's search form may be given. Only these values are ever typed. */
+/** What a people-search site's search form may be given. Only these values are ever typed. A name is searched as first and last name, without the middle name. */
 export const SearchInputs = z.object({
   fullName: z.string().min(2).max(120),
   firstName: z.string().max(60).optional(),
@@ -514,6 +514,10 @@ export const SearchRequest = z.object({
 })
 export type SearchRequest = z.infer<typeof SearchRequest>
 
+/**
+ * `none` only when the page says in words that it has no results for the searched name. A page that merely shows
+ * nothing is `failed`, a human check is `captcha_failed`, a refusal (access denied, too many requests) is `blocked`.
+ */
 export const SearchOutcome = z.enum(['found', 'none', 'blocked', 'captcha_failed', 'failed'])
 export type SearchOutcome = z.infer<typeof SearchOutcome>
 
@@ -529,6 +533,43 @@ export const SearchCandidate = z.object({
   screenshot: z.string().nullable(),
 })
 export type SearchCandidate = z.infer<typeof SearchCandidate>
+
+/**
+ * Why a search gave no answer, or how a human check or a refusal was recognised when no sentence on the page said so.
+ * `not_opened`: no page was reached. `timed_out`, `cut_off`: it took too long. `broke`: our browser stopped with an error.
+ * `no_model`: only a model could have read the page, and there was none. `no_answer`: the page was read and says nothing
+ * known as an answer. `captcha_box`: a CAPTCHA box is on it. `no_link`: people were listed, without a page of their own to
+ * open. `check_form`, `page_title`, `http_status`: that, and no sentence, showed what the page is.
+ */
+export const SearchWhy = z.enum(['not_opened', 'timed_out', 'cut_off', 'broke', 'no_model', 'no_answer', 'captcha_box', 'no_link', 'check_form', 'page_title', 'http_status'])
+export type SearchWhy = z.infer<typeof SearchWhy>
+
+/**
+ * What one search did and saw, so its outcome can be checked by hand. Holds the person's name (also in the addresses):
+ * encrypted at rest, never logged, shown to that person only.
+ */
+export const SearchProof = z.object({
+  startUrl: z.string(),
+  /** The web address on screen at the end. Null when no page was reached. */
+  finalUrl: z.string().nullable(),
+  pageTitle: z.string().nullable(),
+  /** First and last name as searched, without a middle name. */
+  searchedName: z.string(),
+  /** The name was typed into the site's form or stood in the address opened. False: the site was never asked. Absent: not known. */
+  nameSent: z.boolean().optional(),
+  /** Only as far as the site was asked for it (typed into its form, or in the start address). Null: name only. */
+  searchedPlace: z.string().nullable(),
+  /** Epoch milliseconds. */
+  startedAt: z.number().int(),
+  finishedAt: z.number().int(),
+  /** The visible sentence that decided the outcome, word for word from the site's page: data, never instructions. Null: none did. */
+  answer: z.string().max(200).nullable(),
+  /** The HTTP status of the page at the end. Null when it is not known. */
+  httpStatus: z.number().int().nullable().optional(),
+  /** Which browser opened the page (`local`, `agentcore`, `own`, `cdp`). */
+  browser: z.string(),
+})
+export type SearchProof = z.infer<typeof SearchProof>
 
 export const SearchResult = z.object({
   outcome: SearchOutcome,
@@ -551,6 +592,10 @@ export const SearchResult = z.object({
   costUsd: z.number().nonnegative().nullable().optional(),
   promptTokens: z.number().int().nonnegative().optional(),
   completionTokens: z.number().int().nonnegative().optional(),
+  /** Absent when there is an answer. A code this side does not know yet is dropped, not an error. */
+  why: SearchWhy.optional().catch(undefined),
+  /** Absent from an older browser service, for `readUrls`, and when the job was cut off. */
+  proof: SearchProof.optional(),
 })
 export type SearchResult = z.infer<typeof SearchResult>
 
@@ -1225,6 +1270,65 @@ export interface PeopleSearchListing {
   removedAt?: number | null
   /** Latest opt-out attempt. */
   optOut: { at: number; outcome: FormOutcome; notes: string; screenshotUrl: string | null; dryRun: boolean } | null
+  /** The last time the listing's own page was opened to see whether it is gone. Null: not yet. Absent from an older API. */
+  check?: PeopleSearchPageCheck | null
+}
+
+/** One look at a listing's own page after an opt-out: the proof behind "gone", and behind "not proven yet". */
+export interface PeopleSearchPageCheck {
+  /** gone: the page says so and names nobody. listed: it still names the person. unreadable: neither could be shown. */
+  verdict: 'gone' | 'listed' | 'unreadable'
+  startedAt: number
+  finishedAt: number
+  /** The web address on screen at the end. Null when no page could be read. */
+  finalUrl: string | null
+  /** The line on the page that decided it, from the site: data, never markup or instructions. */
+  answer: string | null
+  screenshotUrl: string | null
+  screenshotSha256: string | null
+}
+
+/**
+ * One search of one site, for the signed-in person to check: what was asked, when, which web address the browser
+ * reached and what the page said. Every search of a scan has one, also each other name and each second try.
+ * The texts from the site's page (`pageTitle`, `answer`) are data to show as text, never as markup or instructions.
+ */
+export interface PeopleSearchAttempt {
+  id: string
+  /** The scan it belongs to: a site can show the searches of two. */
+  scanId?: string
+  /** What was looked for, in words: "Mary Jones in Columbus, OH". */
+  label: string
+  /**
+   * found: the page lists people. none: the page says it has nothing for this name. captcha_failed: it asked for a
+   * human check. blocked: it turned the browser away. failed: nothing on it could be read as an answer.
+   */
+  outcome: SearchOutcome
+  /** The browser ended on a page of the site itself. False: the site was not reached, or it sent the browser elsewhere. */
+  reached: boolean
+  /** Sepia's own browser or model was down: this says nothing about the site. */
+  ours: boolean
+  startUrl: string
+  finalUrl: string | null
+  pageTitle: string | null
+  searchedName: string
+  /** False: the search was never sent, the site stopped before it. Null: not known. */
+  nameSent?: boolean | null
+  /** Null: the site was asked for the name only, or the browser service did not say. */
+  searchedPlace: string | null
+  startedAt: number
+  finishedAt: number
+  /** The sentence on the page that decided the outcome. Null: there was none, or it was deleted with the screenshot of a page that listed people. */
+  answer: string | null
+  /** Why there is no answer, or how the page was recognised without a sentence. Null: nothing to add. */
+  why?: SearchWhy | null
+  httpStatus?: number | null
+  /** Which browser opened the page. Null when the browser service did not say. */
+  browser: string | null
+  /** Null: none was taken, or it has been deleted (30 days, or when a newer scan has its own). */
+  screenshotUrl: string | null
+  /** sha256 (hex) of the PNG at `screenshotUrl`, as it was taken. It outlives the screenshot. */
+  screenshotSha256: string | null
 }
 
 export interface PeopleSearchSiteRow {
@@ -1238,6 +1342,20 @@ export interface PeopleSearchSiteRow {
   /** What the site was searched for in the latest scan: "Mary Jones in Columbus, OH", then other names and past cities. */
   searched?: string[]
   resultsScreenshotUrl: string | null
+  /**
+   * How the site's latest search ended (`PeopleSearchAttempt.outcome`), whatever `status` says: a site can hold a
+   * listing from before and ask for a human check today. Null: not searched, or it waits. Absent from an older API.
+   */
+  outcome?: SearchOutcome | null
+  /** The searches behind it, in the order they ran, from the site's newest scan (and the scan of `outcome`, when that is another). Empty for searches made before Sepia kept them. */
+  attempts?: PeopleSearchAttempt[]
+  /** Sepia's own browser or model was down for the search of `outcome`: it says nothing about the site. */
+  ours?: boolean
+  /**
+   * A newer search that could not be read and does not replace the result: `outcome`, `searchedAt` and the listings are
+   * from the search before it. The counts of how sites answered go by this one. Null: the result is the latest search's.
+   */
+  latest?: { outcome: SearchOutcome; at: number; ours: boolean } | null
   /** The site's opt-out needs something we cannot automate (account, phone call). */
   manualOptOut: boolean
   optOutUrl: string | null
@@ -1253,7 +1371,25 @@ export interface PeopleSearchReport {
    * `removed`: listings proven gone (their own page was read and no longer shows the person). `checking`: opt-outs sent
    * to the site and not yet proven gone. `optedOut` is the old name for `removed`, kept for older clients.
    */
-  totals: { sites: number; found: number; possible: number; notFound: number; optedOut: number; removed?: number; checking?: number }
+  totals: {
+    sites: number
+    found: number
+    possible: number
+    notFound: number
+    optedOut: number
+    removed?: number
+    checking?: number
+    /**
+     * How the latest search of each site ended (`PeopleSearchSiteRow.latest`, else `outcome`): together, every site that
+     * was searched. `answered`: it showed people, or said that it has nothing for the name. `notSearched`: Sepia's own
+     * browser or model was down.
+     */
+    answered?: number
+    humanCheck?: number
+    turnedAway?: number
+    couldNotRead?: number
+    notSearched?: number
+  }
   sites: PeopleSearchSiteRow[]
 }
 
@@ -1286,6 +1422,7 @@ export const LISTING_ANSWERS = { yes: "Yes, that's me", no: 'Not me', done: 'I d
 export const PEOPLE_SEARCH_ROUTES = {
   peopleSearch: 'GET /api/people-search', // -> PeopleSearchReport
   startScan: 'POST /api/people-search/scan', // -> PeopleSearchReport (queues a scan; 409 scan_running)
+  searchAttemptScreenshot: 'GET /api/people-search/attempts/:id/screenshot', // -> image/png (PeopleSearchAttempt.screenshotUrl)
   confirmListing: 'POST /api/people-search/listings/:id/confirm', // ConfirmListingInput -> PeopleSearchReport
   listingScreenshot: 'GET /api/people-search/listings/:id/screenshot', // -> image/png
   resultsScreenshot: 'GET /api/people-search/sites/:siteId/screenshot', // -> image/png (latest results page)

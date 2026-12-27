@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import re
 import time
 from typing import Any
 from urllib.parse import unquote_plus, urlparse
@@ -78,18 +79,19 @@ _FILL_JS = r"""
     el.dispatchEvent(new Event('input', {bubbles: true}));
     el.dispatchEvent(new Event('change', {bubbles: true}));
   };
+  const done = [];
   for (const [role, value] of Object.entries(values)) {
     const el = at(role);
     if (!el) continue;
-    if (el.tagName !== 'SELECT') { set(el, value); continue; }
+    if (el.tagName !== 'SELECT') { set(el, value); done.push(role); continue; }
     const wanted = [value, values.stateName || ''].map((v) => v.toLowerCase()).filter(Boolean);
     const option = [...el.options].find((o) => wanted.includes(o.value.toLowerCase()) || wanted.includes(o.text.trim().toLowerCase()));
-    if (option) set(el, option.value);
+    if (option) { set(el, option.value); done.push(role); }
   }
   const form = at('form');
   const button = [...form.querySelectorAll('button, input[type=submit]')].find((b) => (b.type || 'submit') === 'submit' && !b.disabled);
   if (button) button.click(); else form.requestSubmit();
-  return true;
+  return done;
 }
 """
 
@@ -103,15 +105,12 @@ _SETTLE_SECONDS = 8.0
 
 
 def search_values(inputs: SearchInputs) -> dict[str, str]:
-	"""The role -> value map handed to the page. Only the supplied inputs, with a full name split for first/last forms."""
-	full = (inputs.fullName or '').strip()
-	parts = full.split()
-	first = (inputs.firstName or (parts[0] if parts else '')).strip()
-	last = (inputs.lastName or (parts[-1] if len(parts) > 1 else '')).strip()
+	"""The role -> value map handed to the page. Only the supplied inputs, and never a middle name."""
+	first, last = inputs.names()
 	values = {
 		'firstName': first,
 		'lastName': last,
-		'fullName': full,
+		'fullName': inputs.search_name(),
 		'city': (inputs.city or '').strip(),
 		'state': (inputs.state or '').strip(),
 	}
@@ -130,9 +129,10 @@ async def evaluate(session: Any, expression: str) -> Any:
 
 def already_searched(req: SearchRequest) -> bool:
 	"""The start URL is a results address with the person's name in it: there is nothing to fill in."""
-	last = (req.inputs.lastName or req.inputs.fullName.split()[-1]).lower()
+	words = lambda s: ' '.join(re.sub(r'[\W_]+', ' ', s.lower()).split())  # noqa: E731
+	last = words(req.inputs.names()[1])  # "de la Cruz" is "de-la-cruz" in an address
 	address = urlparse(req.url)
-	return bool(last) and last in unquote_plus(f'{address.path}?{address.query}').lower()
+	return bool(last) and last in words(unquote_plus(f'{address.path}?{address.query}'))
 
 
 async def _wait_for_form(session: Any) -> Any:
@@ -151,8 +151,10 @@ async def _wait_for_form(session: Any) -> Any:
 		await asyncio.sleep(0.5)
 
 
-async def prefill_search_form(session: Any, req: SearchRequest) -> bool:
-	"""Fill and submit the site's own people-search form with the supplied inputs. True when submitted. Never raises."""
+async def prefill_search_form(session: Any, req: SearchRequest, typed: set[str] | None = None) -> bool:
+	"""Fill and submit the site's own people-search form with the supplied inputs. True when submitted. Never raises.
+	The roles of the fields that were filled ("city", "place", ...) are added to `typed`: the name as soon as it was sent,
+	the place only when the site showed its results for it."""
 	try:
 		if already_searched(req):
 			return False
@@ -171,8 +173,11 @@ async def prefill_search_form(session: Any, req: SearchRequest) -> bool:
 		values = search_values(req.inputs)
 		if not all(values.get(role) for role in found['roles'] if role in ('firstName', 'lastName', 'fullName')):
 			return False
-		if not await evaluate(session, f'({_FILL_JS})({json.dumps(values)})'):
+		done = await evaluate(session, f'({_FILL_JS})({json.dumps(values)})')
+		if not done:
 			return False
+		if typed is not None:
+			typed.update(role for role in done if role in ('firstName', 'lastName', 'fullName'))  # sent, wherever it led
 		for _ in range(int(_SETTLE_SECONDS * 2)):
 			await asyncio.sleep(0.5)
 			landed = str(await session.get_current_page_url() or '')
@@ -181,6 +186,8 @@ async def prefill_search_form(session: Any, req: SearchRequest) -> bool:
 		if forbidden_for_search(landed) or not on_domains(landed, req.domains):
 			await session.navigate_to(req.url)
 			return False
+		if typed is not None:
+			typed.update(done)
 		return True
 	except Exception:
 		log.warning('could not fill the search form in code; the agent will try', exc_info=True)

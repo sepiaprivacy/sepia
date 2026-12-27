@@ -52,7 +52,7 @@ export function exportsDir(): Directory {
 export async function shareFile(file: File, mimeType: string, title: string): Promise<boolean> {
   if (!(await Sharing.isAvailableAsync())) return false
   try {
-    await Sharing.shareAsync(file.uri, { mimeType, dialogTitle: title, UTI: mimeType === 'application/zip' ? 'public.zip-archive' : mimeType === 'text/plain' ? 'public.plain-text' : 'public.json' })
+    await Sharing.shareAsync(file.uri, { mimeType, dialogTitle: title, UTI: mimeType === 'application/zip' ? 'public.zip-archive' : mimeType === 'text/plain' ? 'public.plain-text' : mimeType === 'image/png' ? 'public.png' : 'public.json' })
   } finally {
     if (Platform.OS === 'ios') clearExports()
   }
@@ -70,6 +70,16 @@ export async function deliverText(text: string, filename: string, mimeType: stri
   file.create()
   file.write(text)
   return (await shareFile(file, mimeType, filename)) ? 'share' : 'saved'
+}
+
+/** A picture already on screen, handed over byte for byte, so that its sha256 stays the one on record. */
+export async function deliverPicture(uri: string, filename: string): Promise<void> {
+  if (Platform.OS === 'web') return downloadBlob(await (await fetch(uri)).blob(), filename)
+  const file = new File(exportsDir(), filename)
+  if (file.exists) file.delete()
+  file.create()
+  file.write(Uint8Array.from(atob(uri.slice(uri.indexOf(',') + 1)), (ch) => ch.charCodeAt(0)))
+  await shareFile(file, 'image/png', filename)
 }
 
 /** Bytes as an address an <Image> can show without asking anybody for them. In parts: a call takes only so many arguments. */

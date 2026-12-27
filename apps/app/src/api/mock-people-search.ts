@@ -1,13 +1,16 @@
 // The people-search report for the mock API (EXPO_PUBLIC_API_MOCK=1): a scan of the catalog's sites with one sure
-// listing, one possible, one waiting for a birth year (MyLife's opt-out requires it) and the rest not found, so every
-// state of the report screen can be seen without a server.
+// listing, one possible, one waiting for a birth year (MyLife's opt-out requires it), and one each that shows no match,
+// asks for a human check, turns the search away and cannot be read, so every state of the report can be seen without a
+// server. What the sites are made to say here is invented.
 
-import type { ListingStatus, PeopleSearchListing, PeopleSearchReport, PeopleSearchSiteRow, SearchHintsInput, Task } from '@sepia/contracts'
-import { missingBirthDetail, type BirthDetail } from '@sepia/core'
+import type { ListingStatus, PeopleSearchAttempt, PeopleSearchListing, PeopleSearchReport, PeopleSearchSiteRow, SearchHintsInput, SearchOutcome, Task } from '@sepia/contracts'
+import { missingBirthDetail, nameParts, type BirthDetail } from '@sepia/core'
 import { FIELDS } from '../privacy/fields'
 import { config } from '../lib/config'
 
 export const MOCK_SCREENSHOT = 'mock-asset://form-confirmation'
+/** The page a site showed for a search. */
+export const MOCK_SEARCH_PAGE = 'mock-asset://search-page'
 
 const HOUR = 3_600_000
 const DAY = 24 * HOUR
@@ -49,6 +52,64 @@ const mylifeNeeds = (): BirthDetail | null => (state.mylifeDone ? null : missing
 /** Asked to remove it, and a later scan read its page: gone. */
 const GONE = new Set(['mock-lst-0004'])
 
+/** How the searches of each site end, in order. A page that could not be read is tried a second time. */
+const OUTCOMES: Record<string, SearchOutcome[]> = {
+  spokeo: ['found'],
+  mylife: ['found'],
+  searchpeoplefree: ['found'],
+  checkpeople: ['none'],
+  peoplesearchnow: config.mockStart === 'dashboard' ? ['failed', 'none'] : ['failed', 'failed'],
+  usphonebook: ['blocked'],
+  '411': ['captcha_failed'],
+}
+
+const NOTES: Partial<Record<SearchOutcome, string>> = {
+  none: 'The site showed no match for this search. That does not prove you are not listed.',
+  captcha_failed: 'A human check stopped the search. Sepia does not get around those.',
+  blocked: 'The site would not show results: it blocked the search or asked for payment.',
+  failed: 'The site could not be read this time. That says nothing about whether it lists you.',
+}
+
+/** As the server searches: first and last name, without the middle name. */
+const searchedAs = (legalName: string): string => {
+  const typed = nameParts(legalName)?.typed
+  return typed ? `${typed.first} ${typed.last}` : legalName
+}
+
+function attempts(siteId: string, domain: string, name: string, place: string, at: number): PeopleSearchAttempt[] {
+  const said: Record<SearchOutcome, [title: string, answer: string | null]> = {
+    found: [`${name} | People search`, `We found 3 people named ${name}`],
+    none: ['Search results', `We could not find anyone named ${name}.`],
+    captcha_failed: ['Just a moment...', 'Verify you are human by completing the action below.'],
+    blocked: ['Access denied', 'You do not have access to this page.'],
+    failed: ['People search', null],
+  }
+  return (OUTCOMES[siteId] ?? []).map((outcome, i) => {
+    const startedAt = at + i * 40_000
+    return {
+      id: `mock-att-${siteId}-${i + 1}`,
+      label: `${name} in ${place}`,
+      outcome,
+      reached: true,
+      ours: false,
+      startUrl: `https://www.${domain}/`,
+      finalUrl: outcome === 'captcha_failed' ? `https://www.${domain}/` : `https://www.${domain}/search?name=${encodeURIComponent(name)}&place=${encodeURIComponent(place)}`,
+      pageTitle: said[outcome][0],
+      searchedName: name,
+      nameSent: outcome !== 'captcha_failed',
+      why: outcome === 'failed' ? ('no_answer' as const) : null,
+      httpStatus: outcome === 'blocked' ? 403 : 200,
+      searchedPlace: outcome === 'captcha_failed' ? null : place,
+      startedAt,
+      finishedAt: startedAt + 14_000,
+      answer: said[outcome][1],
+      browser: 'agentcore',
+      screenshotUrl: MOCK_SEARCH_PAGE,
+      screenshotSha256: '3f5a'.repeat(16),
+    }
+  })
+}
+
 function listing(id: string, siteId: string, verdict: 'match' | 'possible', name: string, city: string, age: number, reasons: string[], approved = false): PeopleSearchListing {
   const answer = state.answers[id] ?? (approved ? 'yes' : undefined)
   const needs = siteId === 'mylife' && answer === 'yes' ? mylifeNeeds() : null
@@ -71,6 +132,7 @@ function listing(id: string, siteId: string, verdict: 'match' | 'possible', name
     lastSeenAt: at,
     // The proof of an opt-out: what was sent, when, and a screenshot of the site's confirmation page.
     optOut: answer === 'yes' && !needs ? { at: Date.now(), outcome: 'submitted', notes: 'Submitted the site’s opt-out for this listing. The site showed a confirmation page.', screenshotUrl: MOCK_SCREENSHOT, dryRun: false } : null,
+    check: GONE.has(id) ? { verdict: 'gone', startedAt: Date.now() - 20_000, finishedAt: Date.now() - 8_000, finalUrl: `https://www.${siteId}.example/removed`, answer: 'This record is no longer available.', screenshotUrl: MOCK_SEARCH_PAGE, screenshotSha256: '7c1e'.repeat(16) } : null,
   }
 }
 
@@ -94,15 +156,18 @@ export function mockPeopleSearchReport(legalName: string | null, city: string | 
     const listings = done ? (all[s.siteId] ?? []).filter((l) => l.status !== 'rejected') : []
     // As the API: a listing proven gone is not where the person is listed.
     const up = listings.filter((l) => l.status !== 'removed')
-    const status: PeopleSearchSiteRow['status'] = !done && s.searchable ? 'pending' : up.some((l) => l.verdict === 'match' || l.status !== 'found') ? 'found' : up.length ? 'possible' : s.searchable ? 'not_found' : 'skipped'
+    const outcome = done && s.searchable ? (OUTCOMES[s.siteId]?.at(-1) ?? null) : null
+    const status: PeopleSearchSiteRow['status'] = !done && s.searchable ? 'pending' : up.some((l) => l.verdict === 'match' || l.status !== 'found') ? 'found' : up.length ? 'possible' : !s.searchable ? 'skipped' : outcome === 'found' || outcome === 'none' ? 'not_found' : 'error'
     return {
       siteId: s.siteId,
       name: s.name,
       domain: s.domain,
       status,
-      note: status === 'not_found' ? 'None of the listings we could read is clearly you. That does not prove you are not listed.' : status === 'skipped' ? 'This site cannot be searched without an account, so it is not scanned yet.' : '',
+      note: outcome && (status === 'error' || (outcome === 'none' && !listings.length)) ? NOTES[outcome]! : status === 'not_found' ? 'None of the listings we could read is clearly you. That does not prove you are not listed.' : status === 'skipped' ? 'This site cannot be searched without an account, so it is not scanned yet.' : '',
       searchedAt: done && s.searchable ? state.scannedAt : null,
-      resultsScreenshotUrl: done && s.searchable ? MOCK_SCREENSHOT : null,
+      resultsScreenshotUrl: done && s.searchable ? MOCK_SEARCH_PAGE : null,
+      outcome,
+      attempts: outcome ? attempts(s.siteId, s.domain, searchedAs(name), where, state.scannedAt!) : [],
       manualOptOut: s.manual,
       optOutUrl: `https://www.${s.domain}/opt-out`,
       listings,
@@ -111,6 +176,7 @@ export function mockPeopleSearchReport(legalName: string | null, city: string | 
   const order = { found: 0, possible: 1, error: 2, pending: 3, not_found: 4, skipped: 5 }
   sites.sort((a, b) => order[a.status] - order[b.status])
   const listings = sites.flatMap((x) => x.listings)
+  const ended = (...outcomes: SearchOutcome[]) => sites.filter((s) => s.outcome && outcomes.includes(s.outcome)).length
   return {
     mode: 'approve',
     nextScanAt: state.scannedAt == null ? null : state.scannedAt + 90 * DAY,
@@ -123,6 +189,10 @@ export function mockPeopleSearchReport(legalName: string | null, city: string | 
       removed: listings.filter((l) => l.status === 'removed').length,
       checking: listings.filter((l) => l.status === 'submitted' || l.status === 'awaiting_email' || l.status === 'opted_out').length,
       optedOut: listings.filter((l) => l.status === 'opted_out' || l.status === 'removed').length,
+      answered: ended('found', 'none'),
+      humanCheck: ended('captcha_failed'),
+      turnedAway: ended('blocked'),
+      couldNotRead: ended('failed'),
     },
     sites,
   }

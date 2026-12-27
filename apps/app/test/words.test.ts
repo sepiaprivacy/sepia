@@ -92,6 +92,8 @@ describe('listings', () => {
     const report = (totals: Partial<PeopleSearchReport['totals']>) => ({ mode: 'approve', nextScanAt: null, sites: [], scan: { id: 's', status: 'done', trigger: 'audit', startedAt: now, finishedAt: now, sitesSearched: 7, sitesTotal: 7 }, totals: { sites: 7, found: 0, possible: 0, notFound: 0, optedOut: 0, ...totals } }) as unknown as PeopleSearchReport
     expect(peopleSearchLine(report({ possible: 4 }), null, now)).toBe('Maybe on 4 sites. Last scan just now.')
     expect(peopleSearchLine(report({ found: 1, possible: 2, removed: 1 }), null, now)).toBe('Found on 1 site, maybe on 2 more. 1 listing is gone. Last scan just now.')
+    expect(peopleSearchLine(report({ answered: 0, humanCheck: 7 }), null, now)).toBe('No site gave an answer this time. That says nothing about whether you are listed.')
+    expect(peopleSearchLine(report({ notFound: 1, answered: 2, couldNotRead: 5 }), null, now)).toMatch(/^No clear listing on the 2 sites we could read\./)
     expect(peopleSearchLine(report({ notFound: 6, removed: 1 }), 'Maya', now)).toBe('No clear listing on the 6 sites we could read. 1 listing is gone. That does not prove Maya is not listed.')
   })
 })

@@ -14,7 +14,7 @@ import { PulseDot } from './ui'
  * Android it is fetched too, and shown from memory: given an address, the system would keep the picture in a file of its
  * own, where signing out does not reach it.
  */
-export function ApiImage({ path, fallback, style, accessibilityLabel }: { path: string; fallback?: ImageSourcePropType; style?: StyleProp<ImageStyle>; accessibilityLabel: string }) {
+export function ApiImage({ path, fallback, style, accessibilityLabel, onLoaded }: { path: string; fallback?: ImageSourcePropType; style?: StyleProp<ImageStyle>; accessibilityLabel: string; /** The picture as it was fetched, to show it again without asking the API twice. It holds while this one is on screen. */ onLoaded?: (source: ImageSourcePropType) => void }) {
   const { c } = useTheme()
   const [source, setSource] = useState<ImageSourcePropType | null>(fallback ?? null)
   const [failed, setFailed] = useState(false)
@@ -50,6 +50,9 @@ export function ApiImage({ path, fallback, style, accessibilityLabel }: { path: 
       if (revoke) URL.revokeObjectURL(revoke)
     }
   }, [path, fallback])
+  useEffect(() => {
+    if (source) onLoaded?.(source)
+  }, [source])
   if (failed) {
     return (
       <View style={[{ alignItems: 'center', justifyContent: 'center', backgroundColor: c.sunken }, style as object]}>
