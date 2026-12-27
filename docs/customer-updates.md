@@ -233,8 +233,8 @@ audit or first letters are "ready" half a day later or more.
 
 1. The app with the progress page and the choices is live, on the web at least. Every update links there, and `/progress` is
    not among the addresses an older app on a phone opens, so those people get it in their browser.
-2. The mail plan fits. Nearly all mail in a customer's first month is letters, `LETTERS_PER_DAY` a day, and a provider's free plan
-   is not enough ("How much mail"). Set `MAIL_PLAN_PER_MONTH` to what the plan includes.
+2. The mail plan fits. Nearly all mail in a customer's first month is letters, `LETTERS_PER_DAY` a day, and a provider's free plan is
+   used up within days ("How much mail"). Set `MAIL_PLAN_PER_MONTH` to what the plan includes.
 3. Make a transactional stream for updates at Postmark and set `POSTMARK_UPDATES_STREAM`, so a spam report about an update
    never blocks a sign-in link. Ask Postmark whether a weekly summary with our own one-click header belongs on it. Point the
    bounce and complaint webhook of that stream, or of `outbound` while there is none, at the same address as the others (docs/deploy.md
@@ -258,11 +258,9 @@ companies answer is made up), to be corrected from live testing. For one adult w
 | Only what needs me | 1 or 2 | 1 | 2 to 5 |
 
 Two or three account emails come on top (sign-in links, the plan). A free audit gets two or three in all. Against the letters it is
-little: first letters go out at `LETTERS_PER_DAY` until the list is through, and reminders and final notices follow at their
-deadlines. So **size the email plan by the letters**.
-Progress email waits from four fifths of `MAIL_PLAN_PER_MONTH` and letters from nine
-tenths. Raise `MAIL_PLAN_PER_MONTH` with the plan.
-
+little: first letters go out at `LETTERS_PER_DAY` until the list is through, and reminders and final notices follow at their deadlines. So
+**size the email plan by the letters**. Progress email waits from four fifths of `MAIL_PLAN_PER_MONTH` and letters from nine tenths; `updates
+status` says how much of it is used. Raise the number with the plan.
 
 ## How we know it works
 

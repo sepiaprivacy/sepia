@@ -32,8 +32,8 @@ Status labels: **live** (in production), **built** (code and tests exist, not ye
 
 ## Where we are today
 
-- **Live:** sepiaprivacy.com, app.sepiaprivacy.com and api.sepiaprivacy.com on one Lightsail server,
-  deployed on every push to `main`. The iPhone, Android and web apps are one Expo codebase.
+- **Live:** sepiaprivacy.com, app.sepiaprivacy.com and api.sepiaprivacy.com on one Lightsail server, deployed on
+  every push to `main`. The iPhone, Android and web apps are one Expo codebase.
 - **Built:** legal letters from a private per-customer mailbox, reply handling, deadlines and escalation, the
   form-filling browser agent (in testing; a site's human check can stop it), households, data export and account
   deletion.
@@ -83,7 +83,7 @@ Make removal work end to end, prove it, launch.
 | Find your listing: search, screenshots, deterministic matching | blocked | Every site has an address, but in a test on 2026-12-22 none of the 43 let the server's browser finish a search: bot checks, blocks or paywalls. Amazon's cloud browser (AgentCore), tested the same day, opened 24 of the 43 and returned results on at least 7. Next: letter first, then the cloud browser, then the customer's own browser for sites that refuse the cloud; lean on letters, which already reach the companies behind 33 of the 46 active sites without a search |
 | Opt-out, confirmation-email click, evidence | built | |
 | Fully automated: search, match, opt-out, confirm, re-scan, all on a schedule | built | Unsure matches are settled with more evidence before asking "Is this you?" |
-| People-search sites searched again, and a returned listing removed again | built, in testing | A site is searched again about every three months, and after 30 days where an opt-out was sent, a listing was just removed or one came back. Removal work goes first: [costs.md](costs.md#how-often-a-site-is-searched-again). Next: get more sites to answer |
+| People-search sites searched again, and a returned listing removed again | built, in testing | A site is searched again about every three months, and after 30 days where an opt-out was sent, a listing was just removed or one came back. Removal work goes first: [spend-limits.md](spend-limits.md#how-often-a-site-is-searched-again). Next: get more sites to answer |
 | Dry run on the owner, then live | next | The M0 gate |
 | Wider catalog: 100+ sites, regional and niche directories | later | |
 
@@ -203,7 +203,7 @@ Guardrails, before anything ships:
 | Tests and type check before every deploy | built | `.github/workflows/ci.yml`; protecting `main` is a GitHub setting |
 | Key rotation: re-encrypt rows and files under a new `ENCRYPTION_KEY` | next | Without it a leaked key cannot be replaced |
 | Collect inbound mail that arrived while the API was down | built | Amazon retries for about an hour; after that the API reads what is left in the inbound bucket itself (`apps/api/src/inbound-copy.ts`). Such mail is unverified unless `INBOUND_TRUST_STORED_VERDICTS=1`, which waits for a check against a real SES object |
-| Model cost per customer tracked and capped | built | Spend ledger, caps of $11 in 30 days and $40 in 12 months per person, and $11 and $35 more for each person added to a plan, shared, weekly operator report. |
+| Model spend per customer written down and capped | built | Spend ledger, caps per person and for the people on one plan together, operator report: [spend-limits.md](spend-limits.md) |
 | Browser time and email in the spend ledger | next | Not in it yet |
 | Independent security review before paid launch | later | |
 | zod 4 migration | later | |
@@ -219,7 +219,6 @@ Guardrails, before anything ships:
 | Company email on the domain | next | Google Workspace or Zoho |
 | Support inbox and help pages | next | |
 | Transparency report: which brokers comply, how fast, who refuses | later | From broker intelligence; strong, honest marketing |
-| Plans after the beta | later | Free audit, one plan at $69/year and $49/year for each added person to start with, self-hosted free |
 | Partnerships: forwarding addresses, attorneys, password managers | later | |
 
 ## What we measure
@@ -229,7 +228,6 @@ Guardrails, before anything ships:
 - How often listings come back, and how fast Sepia removes them again.
 - Broker response and refusal rates, per broker.
 - Hand-offs per customer (goal: zero).
-- What the spend ledger shows.
 
 ## How this maps to plans (a starting point)
 

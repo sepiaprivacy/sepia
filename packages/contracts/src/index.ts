@@ -1247,7 +1247,7 @@ export interface PeopleSearchSiteRow {
 export interface PeopleSearchReport {
   mode: PeopleSearchMode
   scan: { id: string; status: 'running' | 'done' | 'failed'; trigger: ScanTrigger; startedAt: number; finishedAt: number | null; sitesSearched: number; sitesTotal: number } | null
-  /** When the next scheduled scan is due: the first site's turn (docs/costs.md). It can start later, because removal goes first. */
+  /** When the next scheduled scan is due: the first site's turn (docs/spend-limits.md). It can start later, because removal goes first. */
   nextScanAt: number | null
   /**
    * `removed`: listings proven gone (their own page was read and no longer shows the person). `checking`: opt-outs sent

@@ -14,7 +14,7 @@ Design goals: **agent-first**, **small** (one server), **runs the same locally a
 ## 1. The picture
 
 ```
-                        ONE SERVER (AWS Lightsail, 2 GB) — same docker-compose as your laptop
+                        ONE SERVER (AWS Lightsail, 2 GB), same docker-compose as your laptop
  ┌────────────────────────────────────────────────────────────────────────────────────────────────┐
  │  app (Node/TypeScript)                                   browser (Python)                        │
  │  ┌────────────────────────────────────────────────┐     ┌──────────────────────────────────┐    │
@@ -51,8 +51,8 @@ local disk in place of S3.
 | **Email** | One mailbox per customer on your mail domain, behind a `MAIL_DRIVER` setting | Mailpit | AWS SES (send and receive) |
 | **Files** | Raw emails, confirmation screenshots, signed authorizations | Local volume | S3 |
 
-**Spending:**
-every model call and browser run is written to a spend ledger and capped per customer. [costs.md](costs.md).
+**Spending:** every model call and browser run is written to a spend ledger and capped per customer:
+[spend-limits.md](spend-limits.md).
 
 ---
 
@@ -275,7 +275,6 @@ dependents, suppressed or deleted accounts, and an operator CLI. [marketing.md](
 | Email | Mailpit (fake) | **Their own mailbox over SMTP and IMAP.** Ideally a new address made just for this (Gmail, Fastmail or iCloud with an app password). Failure notices in that mailbox are read as bounces. | SES mailbox on our mail domain |
 | AI | Our OpenRouter key | **Their** OpenRouter key, or any OpenAI-compatible server through `MODEL_BASE_URL` (Ollama and the like; experimental) | Our OpenRouter key |
 | Browser | Local Chromium | Local Chromium on their home connection | Chromium on the server |
-| Runs on | Your laptop | Their own computer | One server |
 
 The agent, the tools, `core` and the dashboard are identical in all three modes. Only the adapters for login, email
 and keys change.
@@ -425,7 +424,7 @@ Every retention period, and what is and is not encrypted, is in [retention.md](r
 People-search sites (Spokeo, Whitepages, FastPeopleSearch, ...) publish a page per person, and most opt-outs need that
 page's URL. So Sepia searches first, matches, then submits each site's own opt-out, then clicks the emailed
 confirmation, and searches the sites again about every three months, sooner after a removal or a return, with the
-money that removal does not need ([costs.md](costs.md#how-often-a-site-is-searched-again)).
+money that removal does not need ([spend-limits.md](spend-limits.md#how-often-a-site-is-searched-again)).
 
 - **Catalog:** `packages/broker-data/data/people-search.json` (loader `@sepia/broker-data/people-search`): 47 sites with
   their search URL template, opt-out URL, whether the opt-out takes the listing URL, how it is confirmed (email link,

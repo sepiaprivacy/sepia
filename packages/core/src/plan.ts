@@ -1,9 +1,8 @@
-// The one plan's numbers: what it costs, how many people it can cover, how much AI work it carries, and how that work is
+// The one plan's numbers: its price, how many people it can cover, how much AI work it carries, and how that work is
 // shared out between removing and searching. Every price, size and limit in the code comes from here.
 //
-// A STARTING PRICE. Nothing is on sale
-// yet. Changing a number here is all the code needs; the docs name the prices and the limits too,
-// and apps/site/test/plan-numbers.test.ts holds them to this file.
+// A STARTING PRICE. Nothing is on sale yet. Changing a number here is all the code needs; docs/PRICING.md, docs/billing.md and
+// docs/spend-limits.md name the prices and the limits too, and apps/site/test/plan-numbers.test.ts holds them to this file.
 //
 // One plan, sold by the year. It covers one person, and people are added to it. No charge per removal, and the same
 // price at each renewal.
@@ -22,13 +21,9 @@ export const PLAN_NUMBERS = {
   /**
    * The same in any 30 days, for the first person and for each added one (SPEND_CAP_MONTH_USD, SPEND_CAP_ADDED_MONTH_USD).
    *
-   * More than an even twelfth of the year, because most of the work comes at the beginning.
-   *
-   *
-   *
-   * It is still a brake. A loop or a bad run stops at $11, and $40 needs four such windows, so nothing can empty a year
-   * in under 90 days; each run also has a ceiling of its own (AGENT_MAX_COST_USD, BROWSER_MAX_COST_USD). The same holds
-   * for an added person.
+   * More than an even twelfth of the year, because most of the work comes at the beginning, for an added person too. It is
+   * still a brake: the year holds more than three such windows, so a loop or a bad run cannot empty it in under 90 days, and
+   * each run has a ceiling of its own (AGENT_MAX_COST_USD, BROWSER_MAX_COST_USD).
    */
   aiFirstMonthUsd: 11,
   aiAddedMonthUsd: 11,
@@ -41,7 +36,7 @@ export const PLAN_NUMBERS = {
 
 /**
  * Removal first. A site that was searched before is searched again only with money that removal does not need: what the
- * removal work waiting right now will cost is set aside (`REMOVAL_WORK_USD`), and never less than this part of each limit,
+ * removal work waiting right now may need is set aside (`REMOVAL_WORK_USD`), and never less than this part of each limit,
  * so that a reply that comes tomorrow can still be read.
  */
 export const REMOVAL_KEPT = 0.05

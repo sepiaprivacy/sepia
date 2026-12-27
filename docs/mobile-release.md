@@ -1,13 +1,13 @@
 # From here to both stores
 
-The exact path, who does each step, what it costs and how long it takes. Sources were read on 2026-12-25. What the stores demand of
+The exact path, who does each step, what the accounts cost and how long it takes. Sources were read on 2026-12-25. What the stores demand of
 the app is in [store-review.md](store-review.md); how builds are set up is in [apps/app/README.md](../apps/app/README.md) "Store
 builds"; products and RevenueCat are in [billing.md](billing.md).
 
 **Who.** "Owner" is the person who can sign for the company: accounts, contracts, bank, tax and passwords cannot be done by anybody
 else. "Operator" is whoever runs the commands.
 
-## Costs
+## What the accounts cost
 
 | What | Cost | Source |
 |---|---|---|
@@ -15,8 +15,6 @@ else. "Operator" is whoever runs the commands.
 | Apple Developer Program | $99 a year | [Apple](https://developer.apple.com/help/account/membership/program-enrollment/) |
 | Google Play developer account | $25 once | [Google](https://support.google.com/googleplay/android-developer/answer/6112435) |
 | Expo (EAS) | $0: 15 iPhone and 15 Android builds, 45 minutes each. Starter is $19 a month | [Expo](https://expo.dev/pricing) |
-
-
 
 ## Timeline
 
@@ -45,7 +43,7 @@ Counting from the day the company exists: about three to six weeks. The accounts
    website, a work email at its domain. Not as an individual: the app handles sensitive details, which guideline 5.1.1(ix) wants from a legal
    entity, and an individual's own name would be shown as the seller.
 2. App Store Connect → Business: accept the **Paid Apps** agreement, bank and tax. Without it nothing can be sold or tested. Then
-   the Small Business Program.
+   the [Small Business Program](https://developer.apple.com/app-store/small-business-program/).
 3. **Google Play Console**, as an *organization*, same legal name and address. Then a payments profile with bank and tax.
 4. **Expo**: one organization account. **RevenueCat**: one project with both apps ([billing.md](billing.md)).
 5. Two-factor sign-in on all of them, and a second person or a sealed recovery code: whoever loses the Apple account loses the app.

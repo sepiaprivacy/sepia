@@ -1,6 +1,6 @@
 # Billing
 
-One plan on iOS, Android and the web, with **one entitlement per account** that the API enforces. What it costs and
+One plan on iOS, Android and the web, with **one entitlement per account** that the API enforces. Its price and what it
 includes: [PRICING.md](PRICING.md). The numbers in code: `packages/core/src/plan.ts`.
 
 **One plan, for 1 to 5 people, by the year only.** A starting price, not on sale yet: $69 a year for one person and $49 for each
@@ -39,11 +39,8 @@ the web; a refund on one side). RevenueCat already merges App Store and Google P
 connection puts the web in the same customer, with the same entitlement ids and the same webhook.
 
 **Why Stripe Billing and not RevenueCat's own Web Billing** (read 2026-12-26): only with Stripe Billing can Stripe's *Managed
-Payments* be the seller and file the US sales tax. Stripe has to confirm in
-writing that this product is eligible: **open**. How it works, and what our code does about it: [Stripe](#stripe).
-
-The prices and what the plan includes:
-[PRICING.md](PRICING.md).
+Payments* be the seller and file the US sales tax. Stripe has to confirm in writing that this product is
+eligible: **open**. How it works, and what our code does about it: [Stripe](#stripe).
 
 ## Sizes, products and entitlements
 
@@ -354,9 +351,9 @@ pnpm --filter @sepia/api codes revoke <code id>   # the same, and end every plan
   days to cover a hold.
 - **The end.** Off at its last moment, at read time. The daily tick then writes it in the feed and emails the person
   once ("Your plan with Sepia Privacy has ended"). Answers to letters already sent are still filed.
-- **Cost.** `codes list` names the most the AI work of the uses left can cost, from the [spend caps](costs.md#caps): at the
-  default caps at most $33 for a person with 90 days and $40 with a year; a code for several
-  people counts as one plan, whose people share one limit (at most $145 with a year for four), and all of it stays under the daily stop for everybody over the time plans from the code can run
+- **What the caps allow.** `codes list` names the most the AI work of the uses left can spend, from the
+  [spend caps](spend-limits.md#caps) you have set. A code for several people counts as one plan, whose people share one limit, and all of it
+  stays under the daily stop for everybody over the time plans from the code can run
   (until its last day, plus its days). People who have a plan from the code already come on top.
 - **In the beta** (`BILLING_MODE=beta`) codes are refused and not used up: every plan is on anyway.
 
@@ -413,8 +410,8 @@ About 680 brokers take a first letter by email. At 20 a day a customer is throug
 the most-requested brokers first.
 
 What is not paced: reading replies, answering them, reminders and final notices at their deadlines, and the
-people-search scan and opt-outs. Those follow what was already sent. The spend cap ($11 in any 30 days by default,
-[costs.md](costs.md#caps)) bounds them for every plan.
+people-search scan and opt-outs. Those follow what was already sent. The [spend caps](spend-limits.md#caps) bound
+them for every plan.
 
 Not solved: someone who is refunded by the store after two weeks has had two weeks of work at the full pace.
 
@@ -460,7 +457,7 @@ Code: `apps/api/src/billing.ts` `removalAccess` (the `period`), `apps/api/src/on
 4. App: let `yearlySize` (`apps/app/src/billing/types.ts`) accept the monthly period, give `purchase` the period
    back, and put a period choice on `apps/app/app/plan.tsx` and `apps/app/app/pricing.tsx`. Say the slower pace
    before anyone pays.
-5. Copy: the price in `packages/core/src/plan.ts`, [PRICING.md](PRICING.md), [costs.md](costs.md), the site's
+5. Copy: the price in `packages/core/src/plan.ts`, [PRICING.md](PRICING.md), the site's
    pricing page, its FAQ and the terms ("billed yearly"). Take the monthly phrases off the banned list in
    `apps/site/test/honesty.test.ts` in the same commit.
 

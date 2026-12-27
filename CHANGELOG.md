@@ -34,10 +34,9 @@ How to update: [docs/self-host.md](docs/self-host.md#updating).
   deleted. `codes create` takes `--people N`; **codes and plans made for `family` go on working and cover four people**, and
   `--plan sepia|family` still works. The database gets a few empty columns by itself at the next start (`people`, `seats_before`,
   `seats_before_at`, `seats_smaller_at`, `placed_at`); no data is changed. A plan covers its people and one replacement in 12 months, and
-  somebody who moves up into a free place on a smaller plan is that replacement. The prices are a start and in one file, `packages/core/src/plan.ts`. The plans
-  are in [docs/PRICING.md](docs/PRICING.md). Store products
-  and entitlements have new names: [docs/billing.md](docs/billing.md#sizes-products-and-entitlements). `FAMILY_BETA` now gives 5 seats,
-  and `PEOPLE_SEARCH_NAMES_PER_YEAR` is 7 unless you set it.
+  somebody who moves up into a free place on a smaller plan is that replacement. The prices are a start and in one file,
+  `packages/core/src/plan.ts` ([docs/PRICING.md](docs/PRICING.md)). Store products and entitlements have new names:
+  [docs/billing.md](docs/billing.md#sizes-products-and-entitlements). `FAMILY_BETA` now gives 5 seats, and `PEOPLE_SEARCH_NAMES_PER_YEAR` is 7 unless you set it.
 - **Plans can be sold on the web through Stripe Billing**, for a service you host for others, so that Stripe can be the seller and file
   the US sales tax. Nothing is for sale until you set it up: [docs/billing.md](docs/billing.md#stripe) has the steps, for a sandbox first.
   Stripe's own product ids are read from the new setting `STRIPE_PRODUCTS`. With the new `STRIPE_CHECK_KEY`, a restricted key that
@@ -51,7 +50,7 @@ How to update: [docs/self-host.md](docs/self-host.md#updating).
   `SPEND_CAP_ADDED_YEAR_USD`, `SPEND_CAP_ADDED_MONTH_USD`. New column `spend.payer_key` (added by itself at the next start; no
   data is changed). Spending from before this release counts for the person, and for the household only where it was the
   payer's. Nothing changes for a plan for one person or when you run Sepia for yourself. See
-  [docs/costs.md](docs/costs.md#people-on-one-plan-share-one-limit).
+  [docs/spend-limits.md](docs/spend-limits.md#people-on-one-plan-share-one-limit).
 - **The iPhone app builds and runs.** `apps/app/scripts/ios-sim.sh` builds it and starts it on a simulator, with no Apple
   account; `pnpm --filter @sepia/api local-stack` is a throwaway API for it. Store builds are set up in `apps/app/eas.json` and
   have not been made yet. For a hosted service, new settings, all optional: `APPLE_TEAM_ID`, `ANDROID_CERT_SHA256`,
@@ -109,15 +108,14 @@ How to update: [docs/self-host.md](docs/self-host.md#updating).
 - **Sign-up and setup look like the site**: paper beside ink, a short centred question, and pictures made of type instead of the
   cartoon. The steps, their order, what you sign and what is sent are the same. The name you type is drawn into the picture
   on your own device; every other record in it is made up, and the page says so. These pages are paper and ink in dark mode too.
-- **The spend caps are higher: $11 in 30 days and $40 in 12 months** (before: $3 and $25).
-  **Your `.env` wins:** one that names `SPEND_CAP_MONTH_USD`, `SPEND_CAP_YEAR_USD` or `SPEND_CAP_SCAN_SHARE` keeps the old
-  numbers until you change them there. A limit you set at OpenRouter still holds.
+- **The spend caps are higher: $11 in 30 days and $40 in 12 months** (before: $3 and $25). **Your `.env` wins:** one that names
+  `SPEND_CAP_MONTH_USD`, `SPEND_CAP_YEAR_USD` or `SPEND_CAP_SCAN_SHARE` keeps the old numbers until you change them there. A limit you set at OpenRouter still holds.
 - **Removal goes before searching.** Scans may use at most 30 percent of each cap (before: half), also of the daily stop. A people-search
   site that was searched before is searched again about every three months (before: a scan every 30 days), and after 30 days where
   an opt-out was sent, a listing was just removed or one came back within a year. It waits while replies, web forms, opt-outs and confirmation
   links need the money. When you run Sepia yourself, a scan you start still searches every site. New column
   `people_search_listings.returned_at` (added by itself at the next start; no data is changed). See
-  [docs/costs.md](docs/costs.md#removal-goes-before-searching).
+  [docs/spend-limits.md](docs/spend-limits.md#removal-goes-before-searching).
 - **Billing reads RevenueCat better** (only for a service with plans): a Google Play plan is known to be yearly; a test
   purchase never replaces a real plan; events that arrive together are handled in order; a renewal that is a few hours late
   does not switch a plan off; a plan moved to another account by a restore says so to the one that lost it. No new setting.

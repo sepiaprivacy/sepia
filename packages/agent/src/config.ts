@@ -31,7 +31,7 @@ export interface AgentConfig {
    */
   lettersPerDayMonthly: number
   formsPerDayMonthly: number
-  /** What a profile's AI work may cost (docs/costs.md, "Caps"). 0 turns a cap off. */
+  /** What a profile's AI work may cost (docs/spend-limits.md, "Caps"). 0 turns a cap off. */
   caps: SpendCaps
   /** BROWSER_STEP_COST_USD: dollars per model step, for a browser run that reports no cost of its own. */
   browserStepUsd: number

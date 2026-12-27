@@ -517,8 +517,38 @@ The instance has 2 GB RAM plus a 2 GB swap file. Limits in `docker-compose.prod.
 | backup | 128 MB | 0.5 | normal |
 
 If Chromium runs out of memory, only the browser container restarts and the form run is reported as failed; the
-API and Postgres keep running. When `docker stats` shows the browser at its limit often, it is time for a second
-instance (see [costs.md](costs.md#scaling)).
+API and Postgres keep running. When `docker stats` shows the browser at its limit often, it is time to
+[grow](#growing-past-one-server).
+
+## Growing past one server
+
+- The browser is the bottleneck, not mail or the database. The browser service runs 2 jobs at a time (`BROWSER_CONCURRENCY`), and scans run
+  one at a time across all customers. An idle customer is rows in Postgres.
+- Signs that it is time: forms or scans queue for more than a day, `docker stats` shows the browser at its memory limit often, or the
+  instance's CPU burst capacity runs out (Lightsail console, Metrics, CPU burst capacity).
+- Do not go below 2 GB or to a plan with IPv6 only: a smaller instance cannot hold Chromium, Postgres and the API together, and many
+  broker websites and some mail servers are IPv4 only.
+
+Each step changes configuration, never application code: the app talks to Postgres through `DATABASE_URL`, to the
+browser through `BROWSER_URL`, to mail through its drivers, to files through S3, and its jobs live in Postgres
+(pg-boss), so any number of API containers can share the work.
+
+1. **Bigger instance** (4 GB): run two Chromium workers. Lightsail cannot resize in place and
+   OpenTofu's `prevent_destroy` blocks a plan that would replace the server, so: take a snapshot (Lightsail
+   console), create a new instance from it on the larger plan, move the static IP to it, then update
+   `instance_bundle_id` and import or re-point the OpenTofu state. DNS does not change.
+2. **Managed Postgres** (Lightsail managed database, RDS or Neon): restore the latest backup into it
+   (`pg_restore`, [above](#restore-a-backup)), set `DATABASE_URL` in `.env`, remove the `postgres` and `backup` services from
+   the compose file (the provider backs up), `./deploy.sh`. Frees memory on the instance for Chromium.
+3. **Separate browser workers:** start a second Lightsail instance (bootstrap.sh, same `browser` image), run only
+   the browser service on it with port 8790 open to the first instance's **private** IP, and set
+   `BROWSER_URL=http://<private-ip>:8790` on the first instance and `BROWSER_ALLOWED_HOSTS=<private-ip>` on the worker
+   (the service refuses a request addressed to a name it does not know). For several workers, put them behind a small
+   Caddy `reverse_proxy` with multiple upstreams, or run `--scale browser=N` on a bigger box.
+4. **More API containers or instances:** set `RUN_MIGRATIONS=false` on all but one, and either run more replicas
+   behind Caddy on the same box or add instances behind a load balancer. pg-boss distributes jobs and timers
+   across them. Raise `SPEND_CAP_GLOBAL_DAY_USD` to match ([spend-limits.md](spend-limits.md#caps)).
+5. **Beyond Lightsail:** the same images run on ECS Fargate or any container host.
 
 ## Security notes
 

@@ -1,4 +1,4 @@
-// The one plan's numbers and the sums made from them. What it costs and who it covers is said in packages/brand and
+// The one plan's numbers and the sums made from them. Its price and who it covers are said in packages/brand and
 // enforced in apps/api; here only that the pieces fit together.
 
 import { describe, expect, it } from 'vitest'
@@ -19,7 +19,6 @@ describe('the plan', () => {
     for (const people of PLAN_SIZES) {
       // Three 30-day windows full to the top still leave something of the year: the fourth starts after day 90.
       expect(3 * month(people)).toBeLessThan(year(people))
-
     }
   })
 

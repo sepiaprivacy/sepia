@@ -114,7 +114,7 @@ export interface SearchTurn {
 const isDue = (t: SearchTurn, now: number) => now >= t.dueAt - DAY
 
 /**
- * When a site that was searched is searched again (docs/costs.md "How often a site is searched again"): about every three
+ * When a site that was searched is searched again (docs/spend-limits.md "How often a site is searched again"): about every three
  * months, and after 30 days where there is something to see. That is: an opt-out was sent, a listing was just removed
  * (one more look, to see whether it is back), a listing came back within the last year, or the person took back a "Not me".
  */

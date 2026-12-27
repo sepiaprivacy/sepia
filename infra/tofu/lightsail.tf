@@ -26,7 +26,7 @@ resource "aws_lightsail_instance" "server" {
 
   lifecycle {
     # The database lives on this instance's disk. Editing bootstrap.sh must never replace it, and OpenTofu refuses
-    # any plan that would destroy it (a bundle change does: resize through a snapshot instead, see docs/costs.md).
+    # any plan that would destroy it (a bundle change does: resize through a snapshot instead, see docs/deploy.md "Growing past one server").
     ignore_changes  = [user_data, blueprint_id]
     prevent_destroy = true
   }

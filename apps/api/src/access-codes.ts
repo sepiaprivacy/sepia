@@ -43,7 +43,7 @@ export function randomCode(): string {
 const servedBy = (c: Pick<AccessCodeRecord, 'people' | 'days'>) => (c.people > 1 ? c.people + SEAT_REPLACEMENTS * Math.ceil(c.days / 365) : 1)
 
 /**
- * The most the AI work of `uses` uses of a code can cost, in dollars, from the spend caps (docs/costs.md "Caps"): per
+ * The most the AI work of `uses` uses of a code can cost, in dollars, from the spend caps (docs/spend-limits.md "Caps"): per
  * person the smaller of the monthly cap for every 30 days begun and the yearly cap for every year begun; for a code
  * for several people never more than the same sum of the limit they share; and never more than the daily stop for everybody
  * allows over the whole time these plans can run: the uses are taken on different days, the last on the code's last

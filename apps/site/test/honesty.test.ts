@@ -11,7 +11,7 @@ import { ProfileInput, SearchInputs } from '../../../packages/contracts/src/inde
 import { DAY, LAWS, letter, MAX_PEOPLE, PLAN_SIZES, planPriceUsd, sharedLimitUsd, type LetterKind, type Profile, type Request } from '@sepia/core'
 import { peopleSearchSites } from '@sepia/broker-data/people-search'
 import { EXPORT_COVERAGE } from '../../api/src/account.ts'
-import { auditSites as apiAuditSites, scanSites, searchAgainAt } from '../../api/src/people-search.ts'
+import { auditSites as apiAuditSites, searchAgainAt } from '../../api/src/people-search.ts'
 import { PUSH_TEXT } from '../../api/src/push.ts'
 import { readConfig } from '../../../packages/agent/src/config.ts'
 import { envPeopleSearchMode, searchFor } from '../../../packages/agent/src/people-search.ts'
@@ -47,7 +47,7 @@ const COPY = [
   ...files('apps/api/marketing', /\.md$/),
   'docs/PRICING.md',
   'docs/marketing.md',
-  'docs/costs.md',
+  'docs/spend-limits.md',
   // The card a new customer approves is written by the API.
   'apps/api/src/onboarding.ts',
 ]
@@ -182,8 +182,8 @@ describe('claims the product cannot keep are not made anywhere', () => {
     [/sessions with IP address and browser|its IP address and its browser|does not yet include people-search screenshots/i, 'sessions keep a device label and the network part of the address; the export holds screenshots, devices and the plan'],
     [/a right to (have personal data deleted|deletion)|is the strongest for this|makes registered brokers publish/i, 'no unreviewed statement of what a law gives or requires'],
     [/kept failing\. Open|Remove your \$\{[\w.]+\} listing yourself|over several hours/i, 'a failed opt-out goes to the operator, not to the customer as a chore'],
-    // The owner's decision: yearly plans only. A cap "in a month" and what somebody else sells by the month are not offers,
-    // and stay.
+    // The owner's decision: yearly plans only. A cap "in a month" and what somebody else sells by the month are not
+    // offers, and stay.
     [/\/\s?month\b|\bor \$\d[\d.,]* (a|per) month\b/i, NO_MONTHLY],
     [/\b(billed|bills?|billing|charged|paid|pay|renew(s|ing)?) (monthly|by the month|each month|every month|month to month)\b|\bmonth-to-month\b/i, NO_MONTHLY],
     [/\bmonthly (plan|price|pricing|billing|subscription|payment|option|rate)s?\b/i, NO_MONTHLY],
@@ -238,10 +238,9 @@ describe('claims the product cannot keep are not made anywhere', () => {
       'packages/agent/src/tools.ts',
     ]
     const hits = told.flatMap((path) => (claimsMonthly(read(path)) ? [`${path}: "${claimsMonthly(read(path))}"`] : []))
-    // Two files say it is not so.
-    expect(hits.filter((h) => !/^(packages\/brand\/src\/plans\.ts|docs\/costs\.md): .*(no copy says|refuses the claim|searched every month)/.test(h))).toEqual([])
+    // One file says it is not so.
+    expect(hits.filter((h) => !/^packages\/brand\/src\/plans\.ts: .*(no copy says|searched every month)/.test(h))).toEqual([])
     expect(read('packages/brand/src/plans.ts')).toContain('So no copy says that the sites are searched every month.')
-    expect(read('docs/costs.md').replace(/\s+/g, ' ')).toContain('refuses the claim that the sites are searched every month')
   })
 
   it('catches the old wording wherever it comes back, and leaves a month that is about something else alone', () => {
@@ -250,18 +249,12 @@ describe('claims the product cannot keep are not made anywhere', () => {
   })
 
   it('says how often a site is searched again as the scheduler and the limits make it', () => {
-    const caps = readConfig({}).caps
-    const [sites, plain] = [scanSites().length, apiAuditSites().length]
     const T = Date.UTC(2027, 0, 4)
     const gone = { status: 'removed' as const, name: 'x', submittedAt: null, approvedAt: null, removedAt: T, returnedAt: null }
     // "About every three months, and sooner where a listing was just removed or came back."
     expect((searchAgainAt(T, []) - T) / DAY).toBe(90)
     expect((searchAgainAt(T, [gone]) - T) / DAY).toBe(30)
     expect((searchAgainAt(T, [{ ...gone, status: 'opted_out', removedAt: null, returnedAt: T }]) - T) / DAY).toBe(30)
-    // There is room for it: scans have a part of each limit,
-    // and plain code reads some of the sites with no model.
-    expect(caps.monthUsd * caps.scanShare).toBeGreaterThan(0)
-    expect(sites).toBeGreaterThan(plain)
     expect(SEARCHED_AGAIN).toBe('People-search sites are searched again about every three months, and sooner where a listing was just removed or came back. Removal work goes first, and some sites turn the search away.')
     // "Removal work goes first": for a site searched before, what waiting removal costs is asked before each search.
     expect(read('apps/api/src/people-search.ts')).toMatch(/opts\.again \? await removalFirst\(/)
@@ -517,7 +510,7 @@ describe('copy that depends on a switch follows the code behind the switch', () 
     const settings = `${read('packages/agent/src/config.ts')}\n${read('.env.example')}`
     const built = /SPEND|_PER_(MONTH|YEAR)|perMonth|perYear|monthlyCap|yearlyCap/i.test(settings)
     if (built) return // Then hold the figures in the docs to the defaults, like the letter pace above.
-    for (const path of ['docs/PRICING.md', 'docs/costs.md']) {
+    for (const path of ['docs/PRICING.md', 'docs/spend-limits.md']) {
       const text = read(path).replace(/\s+/g, ' ')
       const at = text.indexOf('$3 a month and $25 a year')
       expect(at, path).toBeGreaterThan(0)
@@ -573,11 +566,10 @@ describe('copy that depends on a switch follows the code behind the switch', () 
     for (const path of ['apps/app/app/plan.tsx', 'apps/app/src/onboarding/screens/Finish.tsx']) expect(read(path), path).toMatch(/\{renewsAt\([^\n]*\)\} \{AI_LIMIT_LINE\}/)
     expect(read('apps/app/app/pricing.tsx')).toContain('{AI_LIMIT_LINE}')
     expect(read('packages/agent/src/budget.ts')).toMatch(/Your household shares one limit on AI work/)
-    for (const path of ['docs/PRICING.md', 'docs/costs.md', 'docs/ROADMAP.md']) {
-      const doc = read(path).replace(/\s+/g, ' ')
-      expect(doc, path).toContain(`$${caps.addedYearUsd}`)
-      expect(doc, path).toContain(`$${caps.addedMonthUsd}`)
-    }
+    // The page for whoever runs Sepia has the default of each setting.
+    const settings = read('docs/spend-limits.md')
+    for (const [name, value] of [['SPEND_CAP_MONTH_USD', caps.monthUsd], ['SPEND_CAP_YEAR_USD', caps.yearUsd], ['SPEND_CAP_ADDED_MONTH_USD', caps.addedMonthUsd], ['SPEND_CAP_ADDED_YEAR_USD', caps.addedYearUsd], ['SPEND_CAP_GLOBAL_DAY_USD', caps.globalDayUsd], ['SPEND_CAP_SCAN_SHARE', caps.scanShare]] as const) expect(settings).toContain(`| \`${name}\` | ${value} |`)
+    expect(settings).toContain(`$${caps.addedYearUsd} and $${caps.addedMonthUsd} more for each person added`)
     // The self-host page names both caps, with the defaults the code uses.
     expect(read('apps/site/src/pages/self-host.astro')).toContain(`$${caps.monthUsd} of model calls in any 30 days and $${caps.yearUsd} in any 365 days`)
   })

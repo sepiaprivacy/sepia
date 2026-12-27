@@ -1,7 +1,7 @@
 // One made-up customer, moved through time: every sample email and the picture of the first ninety days are written from
 // this one record at its real day, so they agree with each other. The requests go through the real state machine and
 // the messages are chosen by the real `dueNow`. Nobody in it exists, and nothing about it was measured: how many
-// companies answer, and what, is assumed (`FATES`). It also counts how many emails a pace comes to.
+// companies answer, and what, is made up (`FATES`). It also counts how many emails a pace comes to.
 
 import type { Task, UpdateMessage, UpdatePace } from '@sepia/contracts'
 import { DAY, newRequest, transition, type Event, type LetterKind, type ReplyKind, type Request, type StuckReason } from '@sepia/core'

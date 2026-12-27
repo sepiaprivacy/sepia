@@ -481,7 +481,7 @@ export const peopleSearchOptOuts = pgTable('people_search_opt_outs', {
   at: ms('at').notNull(),
 }, (t) => [index('people_search_opt_outs_listing').on(t.userId, t.listingId, t.at)])
 
-// ───────────── Spend: what the AI work for each profile cost (docs/costs.md) ─────────────
+// ───────────── Spend: what the AI work for each profile cost (docs/spend-limits.md) ─────────────
 
 /**
  * The spend ledger: one row per batch of model calls (an agent turn's model run, a listing-research run) and per

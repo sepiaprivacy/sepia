@@ -115,7 +115,7 @@ export const FEATURES: Feature[] = [
   { group: 'Remove it', label: 'People-search opt-outs, after you confirm a listing is you', plans: paid(TESTING) },
 
   { group: 'Follow through', label: 'Deadlines tracked, with a reminder and a final notice, where a privacy law sets one', plans: paid() },
-  // A site's turn comes about 90 days after its last search, and removal work goes first (docs/costs.md "How often a site is
+  // A site's turn comes about 90 days after its last search, and removal work goes first (docs/spend-limits.md "How often a site is
   // searched again"). So no copy says that the sites are searched every month. In testing: many sites still turn the
   // search away.
   { group: 'Follow through', label: 'People-search sites searched again about every three months, sooner after a removal or a return', plans: paid(TESTING) },
