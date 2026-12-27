@@ -386,8 +386,8 @@ describe.skipIf(!DATABASE_URL)('access codes (BILLING_MODE=live, no store)', () 
     const nia = await person('nia')
     expect((await use(nia, code)).json).toMatchObject({ plan: 'sepia', people: 4 })
     const listed = (await codes('list')).out
-    // 2 uses, each a household: the lower of six months at $8.40 and one year at $70, for everyone in it together.
-    expect(listed).toMatch(new RegExp(`${id}  Sepia Privacy for 4 people, 180 days  "press"\\n    2 of 3 uses left, 1 with a plan from it now, last day \\d{4}-\\d\\d-\\d\\d, worst-case AI cost of the uses left \\$100\\.80`))
+    // 2 uses, each a household: the lower of six months at $44 and one year at $145, for everyone in it together.
+    expect(listed).toMatch(new RegExp(`${id}  Sepia Privacy for 4 people, 180 days  "press"\\n    2 of 3 uses left, 1 with a plan from it now, last day \\d{4}-\\d\\d-\\d\\d, worst-case AI cost of the uses left \\$290\\.00`))
     expect(listed).not.toContain(code)
     expect(listed).not.toContain('nia@example.com')
     // The old spelling, in somebody's notes, still makes the same thing.

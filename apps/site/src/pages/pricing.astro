@@ -25,7 +25,7 @@ const jsonLd = [{
   '@context': 'https://schema.org',
   '@type': 'Product',
   name: brand.name,
-  description: 'Data broker removal requests by an AI agent: deletion letters, replies answered, deadlines tracked, and people-search sites searched again in turns.',
+  description: 'Data broker removal requests by an AI agent: deletion letters, replies answered, deadlines tracked, and people-search sites searched again.',
   brand: { '@type': 'Brand', name: brand.name },
   url: `${SITE_URL}/pricing`,
   offers: PLANS.flatMap((p) => offersOf(p, `${SITE_URL}/pricing`)),
@@ -43,7 +43,7 @@ const jsonLd = [{
       <div class="notes">
         <div>
           <h3>Billed yearly</h3>
-          <p>{PRICE_LINE} {NO_EXTRAS.replace(/ It renews .*$/, '')} The plan is paid once a year because this is slow work: the first letters alone take about {weeksToWriteAll} weeks, a broker may take 45 days or more to answer, and a full round of searching the people-search sites again takes about two months or longer. It renews each year at the same price until you cancel. A plan bought here can be refunded in full within 14 days, and so can the price of somebody you add later.</p>
+          <p>{PRICE_LINE} {NO_EXTRAS.replace(/ It renews .*$/, '')} The plan is paid once a year because this is slow work: the first letters alone take about {weeksToWriteAll} weeks, a broker may take 45 days or more to answer, and a people-search site is searched again about every three months. It renews each year at the same price until you cancel. A plan bought here can be refunded in full within 14 days, and so can the price of somebody you add later.</p>
         </div>
         <div>
           <h3>Adding people</h3>
@@ -51,7 +51,7 @@ const jsonLd = [{
         </div>
         <div>
           <h3>Self-hosted is free</h3>
-          <p>Same agent, same letters, on your own computer with your own mailbox and your own AI key. You pay the AI provider directly. We have not measured a typical month yet. By default Sepia stops at $3 of model calls in any 30 days, and you can raise that limit. <a href="/self-host">How to run it</a></p>
+          <p>Same agent, same letters, on your own computer with your own mailbox and your own AI key. You pay the AI provider directly. We have not measured a typical month yet. By default Sepia stops at $11 of model calls in any 30 days, and you can raise that limit. <a href="/self-host">How to run it</a></p>
         </div>
       </div>
     </div>

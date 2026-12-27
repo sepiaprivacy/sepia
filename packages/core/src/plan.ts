@@ -1,9 +1,9 @@
-// The one plan's numbers: what it costs, how many people it can cover, and how much AI work it carries. Every price,
-// size and limit in the code comes from here.
+// The one plan's numbers: what it costs, how many people it can cover, how much AI work it carries, and how that work is
+// shared out between removing and searching. Every price, size and limit in the code comes from here.
 //
-// PROPOSED, NOT APPROVED: the owner has not signed off on these numbers. The site and the app print them, so nothing built
-// from them is deployed before that. Nothing is on sale yet, so changing one here (and the tables in docs/PRICING.md and
-// docs/costs.md, which apps/site/test/plan-numbers.test.ts holds to this file) is all it takes.
+// A STARTING PRICE. Nothing is on sale
+// yet. Changing a number here is all the code needs; the docs name the prices and the limits too,
+// and apps/site/test/plan-numbers.test.ts holds them to this file.
 //
 // One plan, sold by the year. It covers one person, and people are added to it. No charge per removal, and the same
 // price at each renewal.
@@ -12,15 +12,51 @@ export const PLAN_NUMBERS = {
   /** US dollars a year for the first person. */
   firstUsd: 69,
   /** US dollars a year for each person added. */
-  addedUsd: 40,
+  addedUsd: 49,
   /** The most people one plan covers, the first one included. */
   maxPeople: 5,
-  /** Model dollars the first person's part of the plan may use in 12 months, and in any 30 days (SPEND_CAP_*_USD). */
-  aiFirstYearUsd: 25,
-  aiFirstMonthUsd: 3,
-  /** What each added person adds to the limit everybody on the plan shares (SPEND_CAP_ADDED_*_USD): the same 12 percent a month. */
-  aiAddedYearUsd: 15,
-  aiAddedMonthUsd: 1.8,
+  /** Model dollars the first person's part of the plan may use in any 12 months (SPEND_CAP_YEAR_USD). */
+  aiFirstYearUsd: 40,
+  /** What each added person adds to the limit everybody on the plan shares (SPEND_CAP_ADDED_YEAR_USD). */
+  aiAddedYearUsd: 35,
+  /**
+   * The same in any 30 days, for the first person and for each added one (SPEND_CAP_MONTH_USD, SPEND_CAP_ADDED_MONTH_USD).
+   *
+   * More than an even twelfth of the year, because most of the work comes at the beginning.
+   *
+   *
+   *
+   * It is still a brake. A loop or a bad run stops at $11, and $40 needs four such windows, so nothing can empty a year
+   * in under 90 days; each run also has a ceiling of its own (AGENT_MAX_COST_USD, BROWSER_MAX_COST_USD). The same holds
+   * for an added person.
+   */
+  aiFirstMonthUsd: 11,
+  aiAddedMonthUsd: 11,
+  /**
+   * The most of each limit that searching people-search sites may use (SPEND_CAP_SCAN_SHARE). The rest is only ever for
+   * removal.
+   */
+  aiScanShare: 0.3,
+} as const
+
+/**
+ * Removal first. A site that was searched before is searched again only with money that removal does not need: what the
+ * removal work waiting right now will cost is set aside (`REMOVAL_WORK_USD`), and never less than this part of each limit,
+ * so that a reply that comes tomorrow can still be read.
+ */
+export const REMOVAL_KEPT = 0.05
+
+/** What is set aside for each piece of removal work that waits, in model dollars. A reserve that decides the order, not a price. */
+export const REMOVAL_WORK_USD = { form: 0.2, reply: 0.02, link: 0.05, optOut: 0.2 } as const
+
+/** How long after its last search a people-search site is searched again, in days. */
+export const SEARCH_AGAIN_DAYS = {
+  /** Any site: about every three months. */
+  usual: 90,
+  /** A site where an opt-out was sent or a listing was just removed (to see that it is gone), or where one came back before. */
+  soon: 30,
+  /** Scheduled scans of one person start at least this far apart, so that sites due in one week are searched together. */
+  apart: 7,
 } as const
 
 export const MAX_PEOPLE = PLAN_NUMBERS.maxPeople

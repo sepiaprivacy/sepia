@@ -100,8 +100,8 @@ describe('store-check', () => {
 
   const mistakes: [string, (p: Project) => void, RegExp][] = [
     ['a monthly period on a yearly product', (p) => void (its(p, 'ios1').subscription.duration = 'P1M'), /App Store: sepia_yearly renews every year: its period is P1M/],
-    ['a wrong price', (p) => void (its(p, 'play4').indicative_price.amount_micros = 18_990_000), /Google Play: sepia_4:yearly costs \$189: it costs \$18\.99/],
-    ['a wrong price on the web', (p) => void (its(p, 'web2').indicative_price.amount_micros = 69_000_000), /Stripe: the product for 2 people costs \$109: it costs \$69\.00/],
+    ['a wrong price', (p) => void (its(p, 'play4').indicative_price.amount_micros = 18_990_000), /Google Play: sepia_4:yearly costs \$216: it costs \$18\.99/],
+    ['a wrong price on the web', (p) => void (its(p, 'web2').indicative_price.amount_micros = 69_000_000), /Stripe: the product for 2 people costs \$118: it costs \$69\.00/],
     ['a product that is missing', (p) => void p.products.splice(p.products.indexOf(its(p, 'play1')), 1), /Google Play: product sepia:yearly is missing/],
     ['a size that is missing on the web', (p) => void (p.inside.k3 = ['ios3', 'play3']), /Stripe: the product for 3 people is missing: package sepia_3_yearly has none/],
     ['a product no package has', (p) => void p.products.push(product('web9', 'web', 'prod_Other', 8)), /Stripe: product prod_Other is not one we sell\. Archive it \(it is in none of our packages\)/],

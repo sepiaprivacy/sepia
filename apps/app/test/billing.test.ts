@@ -10,10 +10,10 @@ const pkg = (identifier: string, productId: string, amount: number) => ({ identi
 /** An offering as a store could send it by mistake: both periods, three sizes, and a package that is no plan. */
 const OFFERING = [
   pkg('sepia_monthly', 'sepia_monthly', 8),
-  pkg('sepia_3_yearly', 'prod_Qx73Lm', 149),
+  pkg('sepia_3_yearly', 'prod_Qx73Lm', 167),
   pkg('sepia_yearly', 'sepia_yearly', 69),
   pkg('$rc_monthly', 'sepia_2:monthly', 15),
-  pkg('$rc_annual', 'sepia_2:yearly', 109),
+  pkg('$rc_annual', 'sepia_2:yearly', 118),
   pkg('lifetime', 'sepia_lifetime', 300),
 ]
 
@@ -39,7 +39,7 @@ describe('store packages become sizes of the one plan, yearly only', () => {
 
   it('has one price for each number of people, smallest first, and nothing of a monthly package', () => {
     const sizes = sizesFromPackages(OFFERING)
-    expect(sizes.map((s) => [s.people, s.packageId, s.price])).toEqual([[1, 'sepia_yearly', '$69.00'], [2, '$rc_annual', '$109.00'], [3, 'sepia_3_yearly', '$149.00']])
+    expect(sizes.map((s) => [s.people, s.packageId, s.price])).toEqual([[1, 'sepia_yearly', '$69.00'], [2, '$rc_annual', '$118.00'], [3, 'sepia_3_yearly', '$167.00']])
     expect(JSON.stringify(sizes)).not.toMatch(/month|\$8\.00|\$15\.00/i)
     expect(sizesFromPackages([MISLABELLED, OFFERING[4]!]).map((s) => s.people)).toEqual([2])
     expect(sizesFromPackages(OFFERING.filter((p) => !/yearly|annual/.test(`${p.identifier} ${p.productId}`)))).toEqual([])
@@ -50,13 +50,13 @@ describe('the bill a buyer sees before buying', () => {
   it('says the first person, what each added one costs, and the total for a year, from the store’s own prices', () => {
     expect(sizeRows(sizesFromPackages(OFFERING), true)).toEqual([
       { people: 1, total: '$69', added: null, each: null, step: null },
-      { people: 2, total: '$109', added: '$40', each: '$40', step: '$40' },
-      { people: 3, total: '$149', added: '$80', each: '$40', step: '$40' },
+      { people: 2, total: '$118', added: '$49', each: '$49', step: '$49' },
+      { people: 3, total: '$167', added: '$98', each: '$49', step: '$49' },
     ])
   })
 
   it('without a store: the published prices where they may stand, and nothing where they may not', () => {
-    expect(sizeRows([], true).map((r) => [r.people, r.total, r.added, r.step])).toEqual([[1, '$69', null, null], [2, '$109', '$40', '$40'], [3, '$149', '$80', '$40'], [4, '$189', '$120', '$40'], [5, '$229', '$160', '$40']])
+    expect(sizeRows([], true).map((r) => [r.people, r.total, r.added, r.step])).toEqual([[1, '$69', null, null], [2, '$118', '$49', '$49'], [3, '$167', '$98', '$49'], [4, '$216', '$147', '$49'], [5, '$265', '$196', '$49']])
     expect(sizeRows([], false)).toEqual([])
   })
 
@@ -114,7 +114,7 @@ describe('the web store provider', () => {
 
   it('buys the yearly package for the number of people, whatever else the offering holds', async () => {
     const p = await provider()
-    expect((await p.offerings()).map((s) => s.price)).toEqual(['$69.00', '$109.00', '$149.00'])
+    expect((await p.offerings()).map((s) => s.price)).toEqual(['$69.00', '$118.00', '$167.00'])
     for (const people of [1, 2, 3]) expect(await p.purchase(people)).toEqual({ ok: true })
     expect(bought).toEqual(['sepia_yearly', '$rc_annual', 'sepia_3_yearly'])
   })

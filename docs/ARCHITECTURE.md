@@ -424,8 +424,8 @@ Every retention period, and what is and is not encrypted, is in [retention.md](r
 
 People-search sites (Spokeo, Whitepages, FastPeopleSearch, ...) publish a page per person, and most opt-outs need that
 page's URL. So Sepia searches first, matches, then submits each site's own opt-out, then clicks the emailed
-confirmation, and searches the sites again in turns (a full round takes about two months or longer at the default spend
-caps: [costs.md](costs.md#how-often-a-site-is-searched-again)).
+confirmation, and searches the sites again about every three months, sooner after a removal or a return, with the
+money that removal does not need ([costs.md](costs.md#how-often-a-site-is-searched-again)).
 
 - **Catalog:** `packages/broker-data/data/people-search.json` (loader `@sepia/broker-data/people-search`): 47 sites with
   their search URL template, opt-out URL, whether the opt-out takes the listing URL, how it is confirmed (email link,
@@ -461,10 +461,11 @@ caps: [costs.md](costs.md#how-often-a-site-is-searched-again)).
   retries a failed search once on `BROWSER_MODEL_STRONG`, opens a `possible` listing's own page to compare more detail (a "deep check", never in the
   free audit; its spend is capped per scan and stored on the scan), stores results (`people_search_*` tables, PII
   encrypted, screenshots under `screenshots/<profile>/ps/`), records `broker_stats` per site (`ps:<site>`).
-- **Schedule:** a daily `people-search-tick` queues each customer's first scan, the next one 30 days after each full scan, and a daily retry
-  of sites whose search failed in the last four days. It also settles opt-outs whose confirmation email never came
+- **Schedule:** a daily `people-search-tick` queues each customer's first scan, then a scan of the sites whose turn has come (at most one a
+  week; `searchAgainAt`: 90 days after a site's last search, 30 where an opt-out was sent, a listing was just removed or one came
+  back within a year), and a daily retry of sites whose search failed in the last four days. It also settles opt-outs whose confirmation email never came
   (two days: sent again once, then marked failed) and deletes "possibly you" listings nobody answered and no scan
-  has found for 35 days.
+  has seen for 35 days.
   The first scan also starts when first letters are approved.
 - **Modes** (`PEOPLE_SEARCH_MODE`, per-profile override by the operator only: `pnpm --filter @sepia/api people-search
   mode <email> approve`):

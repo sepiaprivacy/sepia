@@ -449,6 +449,8 @@ export const peopleSearchListings = pgTable('people_search_listings', {
   pickChecked: boolean('pick_checked').notNull().default(false),
   /** When the listing's own page was read and no longer showed the person. Only then is it "removed". */
   removedAt: ms('removed_at'),
+  /** When the listing was last seen again after it had been gone. Its site is searched again sooner for a year. */
+  returnedAt: ms('returned_at'),
   screenshotKey: text('screenshot_key'),
   lastScanId: text('last_scan_id'),
   /**

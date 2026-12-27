@@ -24,7 +24,7 @@ BUILT TO KNOW LITTLE
 - The code is open source
 
 WHAT IT CANNOT DO
-Sepia cannot promise that a company complies, and it cannot find every listing. Web forms and people-search opt-outs do not work on every site. A site can block it, and then it is tried again. A listing can come back, so with a plan Sepia searches the sites again in turns. A full round takes about two months or longer. It is not a law firm and gives no legal advice.
+Sepia cannot promise that a company complies, and it cannot find every listing. Web forms and people-search opt-outs do not work on every site. A site can block it, and then it is tried again. A listing can come back, so with a plan Sepia searches the sites again about every three months, and sooner where a listing was just removed or came back. It is not a law firm and gives no legal advice.
 
 PLANS
 The audit is free. Removal needs a yearly plan, for one person or for up to 5. You choose how many before you buy, and nothing is charged per removal. The plan is charged to your Google Play account when you confirm it and renews each year until you cancel. Manage or cancel it in Google Play, under Subscriptions.

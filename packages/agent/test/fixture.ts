@@ -33,6 +33,13 @@ export const BROKERS: BrokerRecord[] = [
 
 export const USER = 'u1'
 
+/**
+ * Limits for the tests of how limits work: small, and the same whatever the plan's own numbers are (core `PLAN_NUMBERS`,
+ * which spend.test.ts checks by themselves). $3 in 30 days and $25 in 12 months, $1.80 and $15 for each added person, and
+ * half of each for scans.
+ */
+export const TEST_CAPS = { SPEND_CAP_MONTH_USD: '3', SPEND_CAP_YEAR_USD: '25', SPEND_CAP_ADDED_MONTH_USD: '1.80', SPEND_CAP_ADDED_YEAR_USD: '15', SPEND_CAP_SCAN_SHARE: '0.5' }
+
 export function setup(opts: { env?: Record<string, string>; approved?: boolean; fill?: FillScript; removal?: () => boolean; held?: () => boolean; active?: () => boolean; shared?: () => SharedLimit | null } = {}) {
   let now = T0
   const clock = () => now
@@ -53,7 +60,7 @@ export function setup(opts: { env?: Record<string, string>; approved?: boolean; 
     firstLettersApprovedAt: opts.approved === false ? null : T0 - DAY,
     paused: false,
   })
-  const env = { AGENT_MODEL: 'cheap', AGENT_MODEL_STRONG: 'strong', LETTERS_PER_DAY: '4', ...opts.env }
+  const env = { AGENT_MODEL: 'cheap', AGENT_MODEL_STRONG: 'strong', LETTERS_PER_DAY: '4', ...TEST_CAPS, ...opts.env }
   /** Errors the runner reported without stopping (a ledger write that failed). */
   const logged: { msg: string; fields?: Record<string, unknown> }[] = []
   const log = { error: (msg: string, fields?: Record<string, unknown>) => void logged.push({ msg, ...(fields ? { fields } : {}) }) }

@@ -293,8 +293,8 @@ export function createMemoryStore(options: { brokerFor: (brokerId: string) => Br
       for (const x of store.spend) if (x.at >= since && (!kinds || kinds.includes(x.kind)) && (x.payerId === payerId || (x.userId === payerId && !x.payerId))) by.set(x.userId, (by.get(x.userId) ?? 0) + x.usd)
       return [...by].map(([userId, usd]) => ({ userId, usd }))
     },
-    async spentByAllSince(since) {
-      return store.spend.filter((x) => x.at >= since).reduce((n, x) => n + x.usd, 0)
+    async spentByAllSince(since, kinds) {
+      return store.spend.filter((x) => x.at >= since && (!kinds || kinds.includes(x.kind))).reduce((n, x) => n + x.usd, 0)
     },
   }
   return store

@@ -6,7 +6,7 @@ Your free audit is done. It found **{{listings}} {{listings_word}}** on people-s
 
 You can open each one in the app, with the screenshot Sepia took when it found it.
 
-With a Sepia plan, your agent writes to the brokers on its list in your name and follows up on each request. For a listing you confirm is you, it also sends the site's own opt-out form. That part is still in testing, and some sites will not accept it from us. It searches the people-search sites again in turns. A full round takes about two months or longer.
+With a Sepia plan, your agent writes to the brokers on its list in your name and follows up on each request. For a listing you confirm is you, it also sends the site's own opt-out form. That part is still in testing, and some sites will not accept it from us. It searches the people-search sites again about every three months, and sooner where a listing was just removed or came back.
 
 [See the plans]({{pricing_url}}){.button}
 

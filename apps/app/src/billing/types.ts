@@ -9,7 +9,7 @@ export interface SizePrice {
   packageId: string
   /** Store product id: `sepia_2_yearly`, `sepia_2:yearly` on Google Play, `prod_…` at Stripe. */
   productId: string
-  /** "$109.00", "109,00 €", as the store formats it. */
+  /** "$118.00", "118,00 €", as the store formats it. */
   price: string
   /** The same as a number, in units of `currency`: to say what one more person costs. null: the store gave none. */
   amount: number | null

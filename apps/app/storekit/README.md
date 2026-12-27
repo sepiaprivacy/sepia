@@ -16,7 +16,7 @@ the plans stay for sale in it: open Your plan and press the buttons yourself. (A
 
 | File | What it is |
 |---|---|
-| `Sepia.storekit` | The five yearly products as App Store Connect will have them, one for each number of people: one group, more people above fewer, $69 to $229 (proposed), Family Sharing off, no offers. `test/store-kit.test.ts` compares it with the code |
+| `Sepia.storekit` | The five yearly products as App Store Connect will have them, one for each number of people: one group, more people above fewer, $69 to $265, Family Sharing off, no offers. `test/store-kit.test.ts` compares it with the code |
 | `PurchaseTests.swift` | Drives the app: signs up, presses the buttons, answers Apple's payment sheet |
 | `../scripts/ios-store-test.sh` | Builds and runs it. Each test gets a new install |
 | `apps/api/scripts/revenuecat-stand-in.ts` | Answers what the app's SDK and the API ask RevenueCat, reads what StoreKit signed, sends the webhooks RevenueCat documents. `POST /apple` with `refund`, `cancel`, `payment-fails` or `expire` says what Apple would tell RevenueCat's server |
