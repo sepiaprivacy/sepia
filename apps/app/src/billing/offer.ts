@@ -191,7 +191,7 @@ function changeWords(step: PlanStep, s: Pick<BillingStatus, 'people' | 'expiresA
     if (os === 'android') return 'It starts at once. Google Play charges the difference for the rest of your year, and your renewal date stays the same.'
     return 'It starts at once.'
   }
-  if (step === 'portal') return 'You bought this plan here on the web. The billing page changes the number of people, and shows what it costs before you confirm.'
+  if (step === 'portal') return `You bought this plan here on the web. ${BILLING_PAGE} It changes the number of people, and shows what it costs before you confirm. More people start at once, fewer at the renewal. A change there can take up to two hours to show here.`
   if (step !== 'fewer') return null
   return `It starts when your plan renews${s.expiresAt && s.expiresAt > Date.now() ? ` on ${longDate(s.expiresAt)}` : ''}. Until then ${nameOf(s.people)} stays on.`
 }
@@ -205,14 +205,27 @@ function changeWords(step: PlanStep, s: Pick<BillingStatus, 'people' | 'expiresA
 export function saleTerms(os: string): string {
   if (os === 'ios') return 'The plan lasts one year and renews every year at the price shown until you cancel. Apple charges your Apple Account when you confirm, and again within 24 hours before each renewal. Cancel at least 24 hours before the year ends: in Settings, tap your name, then Subscriptions. The free audit needs no plan.'
   if (os === 'android') return 'The plan lasts one year and renews every year at the price shown until you cancel. Google Play charges you when you confirm, and at each renewal. Cancel at any time in the Play Store app, under Payments and subscriptions. The free audit needs no plan.'
-  return 'The plan lasts one year and renews every year at the price shown until you cancel. You can cancel here at any time. The free audit needs no plan.'
+  return `The plan lasts one year and renews every year at the price shown until you cancel. ${TAX_AND_SELLER} You can cancel here at any time. The free audit needs no plan.`
 }
+
+/**
+ * Web only: said before the checkout opens. Stripe's Managed Payments sells the plan under the name Link, adds the sales
+ * tax to the price, and writes its own name first on the card statement:
+ * https://docs.stripe.com/payments/managed-payments/how-it-works
+ */
+export const TAX_AND_SELLER = 'Sales tax may be added, and you see the total before you confirm. The plan is sold through Link, a Stripe company: it charges your card, sends the receipt, and your card statement shows LINK.COM* and our name.'
+
+/** Stripe's customer portal knows a person by the address they gave at its checkout, which need not be the one they sign in with here. */
+export const BILLING_PAGE = 'The billing page asks for the email address you used at checkout and sends a link there.'
+
+/** The web may not start a purchase now (BillingStatus.webClosed). A plan somebody has is not concerned. */
+export const WEB_CLOSED = 'Plans cannot be bought on the web right now. A plan you have goes on, and so does the free audit.'
 
 /** The most people one plan covers, said where nobody can be added any more. */
 export const MOST_PEOPLE = `${MAX_PEOPLE} people is the most one plan covers.`
 
 /** The shortest true version, for the place right at the button. The whole of it (`saleTerms`) is on the same page. */
-export const renewsAt = (price: string): string => `${price} a year. Renews every year until you cancel.`
+export const renewsAt = (price: string, os: string): string => `${price} a year${os === 'web' ? ', plus sales tax where it applies' : ''}. Renews every year until you cancel.`
 
 /**
  * How a subscription is changed or canceled from this app. `button`: one tap leads to the store. Otherwise the words say

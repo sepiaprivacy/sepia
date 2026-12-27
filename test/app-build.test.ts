@@ -41,6 +41,20 @@ describe('app.config.js', () => {
   })
 })
 
+describe('the web’s store key', () => {
+  it('has to be of the Stripe app, and a sandbox key stops a build for people unless it is a staging one', () => {
+    const web = (key: string, env: Record<string, string> = {}) => () => build({ EXPO_PUBLIC_REVENUECAT_WEB_KEY: key, NODE_ENV: 'production', EXPO_PUBLIC_REVENUECAT_WEB_SANDBOX: '', ...env })
+    expect(web('')).not.toThrow()
+    expect(web('strp_live')).not.toThrow()
+    expect(web('rcb_x')).toThrow(/starts with strp_/)
+    expect(web('strp_sb_x')).toThrow(/sandbox key: nobody would be charged/)
+    expect(web('strp_sb_x', { NODE_ENV: 'development' })).not.toThrow()
+    expect(web('strp_sb_x', { EXPO_PUBLIC_REVENUECAT_WEB_SANDBOX: '1' })).not.toThrow()
+    // The deploy builds with neither: the workflow and the image never name the switch.
+    for (const f of ['.github/workflows/deploy.yml', 'deploy/Dockerfile.web']) expect(readFileSync(join(import.meta.dirname, '..', f), 'utf8')).not.toContain('WEB_SANDBOX')
+  })
+})
+
 describe('eas.json', () => {
   it('has the three profiles, counts builds on EAS, and holds no account', () => {
     expect(Object.keys(eas.build)).toEqual(['base', 'development', 'preview', 'production'])

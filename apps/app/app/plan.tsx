@@ -6,7 +6,7 @@ import type { BillingStatus } from '@sepia/contracts'
 import { useAuditOnly, useMe } from '../src/api'
 import { useAuthGate } from '../src/auth/guard'
 import { CodeField } from '../src/billing/CodeField'
-import { billedBy, buys, changeNote, nameOf, paidPeople, paymentFailed, planStep, renewsAt, stepLabel, type SizeRow } from '../src/billing/offer'
+import { BILLING_PAGE, billedBy, buys, changeNote, nameOf, paidPeople, paymentFailed, planStep, renewsAt, stepLabel, WEB_CLOSED, type SizeRow } from '../src/billing/offer'
 import { PeoplePicker } from '../src/billing/PeoplePicker'
 import type { Outcome } from '../src/billing/purchase'
 import { rules } from '../src/billing/rules'
@@ -41,7 +41,7 @@ function describe(s: BillingStatus, noPlace: boolean): { headline: string; detai
 
 /**
  * Manage your plan: what you have, buying or changing one, restoring a purchase, and cancelling. All of it goes
- * through the billing seam (RevenueCat on every platform), and cancelling is one tap to the place it was bought.
+ * through the billing seam (RevenueCat on every platform), and the way to cancel is one tap away (a web plan: Stripe's page).
  * There is one plan, sold by the year, for as many people as are added to it. Self-hosted Sepia has no plans, and says so. What each store lets its app show is in
  * src/billing/rules.ts.
  */
@@ -156,6 +156,8 @@ export default function PlanScreen() {
                   <Text>{NOT_IN_THIS_APP}</Text>
                 ) : elsewhere ? (
                   <Notice>{b.managing.text || `This plan was bought ${sourceAt(billedBy(s) ?? 'other')}. Change it there, so you are not charged twice.`}</Notice>
+                ) : b.closed ? (
+                  <Notice tone="warn">{WEB_CLOSED}</Notice>
                 ) : b.unreachable ? (
                   <Notice tone="warn" action={<Button label="Try again" size="sm" variant="secondary" onPress={b.retry} style={{ alignSelf: 'flex-start' }} />}>
                     The prices could not be read from {SOURCE_NAME[sourceHere()]}. Your audit and everything already done stay as they are.
@@ -178,7 +180,7 @@ export default function PlanScreen() {
                       <View style={{ gap: space.sm }}>
                         <Button label={stepLabel(step, people, mine)} variant={paid && step !== 'more' ? 'secondary' : 'primary'} disabled={!!busy && busy !== 'buy'} loading={busy === 'buy'} onPress={() => void buy(people)} style={{ alignSelf: 'flex-start' }} />
                         <Text variant="caption" tone="muted">
-                          {renewsAt(b.sizes.find((x) => x.people === people)?.price ?? row.total)}
+                          {renewsAt(b.sizes.find((x) => x.people === people)?.price ?? row.total, Platform.OS)}
                         </Text>
                       </View>
                     ) : step === 'portal' ? (
@@ -204,7 +206,7 @@ export default function PlanScreen() {
                   ) : subscribed ? (
                     <>
                       <Text variant="callout" tone="muted">
-                        Canceling takes one step, {sourceAt(billedBy(s) && billedBy(s) !== 'code' ? billedBy(s)! : sourceHere())}, where the plan was bought. It stays on until the period you paid for ends. What Sepia already did stays done, and your letters and proof stay yours to export.
+                        {billedBy(s) === 'web' ? `You cancel on the billing page, whenever you like. ${BILLING_PAGE} You can also cancel at link.com with that address.` : `Canceling takes one step, ${sourceAt(billedBy(s) && billedBy(s) !== 'code' ? billedBy(s)! : sourceHere())}, where the plan was bought.`} It stays on until the period you paid for ends. What Sepia already did stays done, and your letters and proof stay yours to export.
                       </Text>
                       <Button label="Manage or cancel subscription" size="sm" variant="secondary" loading={busy === 'manage'} onPress={() => void run('manage', b.manage)} style={{ alignSelf: 'flex-start' }} />
                     </>

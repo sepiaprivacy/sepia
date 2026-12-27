@@ -76,6 +76,17 @@ describe('buying a plan', () => {
     expect(down.log.bought).toEqual([])
   })
 
+  it('while the web is closed nothing is bought there, and a phone buys as ever', async () => {
+    const web = shop([status({ webClosed: true })])
+    web.s.here = 'web'
+    expect(await buyPlan(web.s, 1)).toMatchObject({ on: false, text: expect.stringMatching(/cannot be bought on the web right now/) })
+    expect(web.log.bought).toEqual([])
+    expect(web.log.open).toEqual([])
+    const phone = shop([status({ webClosed: true }), bought(1, { webClosed: true })])
+    expect(await buyPlan(phone.s, 1)).toMatchObject({ on: true })
+    expect(phone.log.bought).toEqual([1])
+  })
+
   it('adding people waits until they are on; fewer says when it starts and what stays until then', async () => {
     expect(await buyPlan(shop([bought(1), bought(1), bought(3)]).s, 3)).toMatchObject({ text: 'Sepia Privacy for 3 people is on.', on: true })
     const end = Date.UTC(2027, 5, 1, 12)

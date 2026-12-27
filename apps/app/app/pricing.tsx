@@ -6,9 +6,10 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { comparison, FEATURES, LIMITS, NO_EXTRAS, PLANS, SOME_SITES, SOME_SITES_NOTE, TESTING, type Cell, type Feature, type PlanInfo } from '@sepia/brand'
 import type { BillingStatus } from '@sepia/contracts'
 import { CodeField } from '../src/billing/CodeField'
-import { buys, changeNote, nameOf, paidPeople, planStep, stepLabel, type PlanStep } from '../src/billing/offer'
+import { buys, changeNote, nameOf, paidPeople, planStep, stepLabel, WEB_CLOSED, type PlanStep } from '../src/billing/offer'
 import { PeoplePicker } from '../src/billing/PeoplePicker'
 import { rules } from '../src/billing/rules'
+import { SaleTerms } from '../src/billing/SaleTerms'
 import { sourceHere, sourceAt, SOURCE_NAME, useBilling } from '../src/billing/useBilling'
 import { LogoLockup } from '../src/components/Logo'
 import { BackBar } from '../src/components/Nav'
@@ -95,6 +96,8 @@ function HostedPricing() {
   const choose = (p: PlanInfo) => {
     if (p.id === 'self') return void Linking.openURL(REPO_URL)
     if (b.live && b.signedIn && p.id !== 'free') return void (step === 'portal' ? run('sepia', b.manage) : buy())
+    // Your plan says why the web sells nothing now, and holds what can still be done about a plan.
+    if (b.closed && b.signedIn && p.id !== 'free' && step !== 'portal') return void router.push('/plan')
     // Nothing is for sale: the plan's button leads to where a code is entered, further down this page once signed in.
     if (byCode && p.id !== 'free' && b.signedIn) {
       if (!codeField.current) return void router.push('/plan')
@@ -183,12 +186,13 @@ function HostedPricing() {
               </View>
             </PaletteOverride>
             {byCode ? <Text style={{ maxWidth: 680 }}>{NOT_FOR_SALE}</Text> : null}
+            {b.closed ? <Text style={{ maxWidth: 680 }}>{WEB_CLOSED}</Text> : null}
             {!web && b.shut ? <Text style={{ maxWidth: 680 }}>{NOT_IN_THIS_APP}</Text> : null}
             {!web && b.signedIn && !b.shut && b.status?.mode === 'live' ? <ArrowLink label={byCode ? 'Use a code' : 'Choose a plan'} onPress={() => router.push('/plan')} /> : null}
             {web && b.live && b.signedIn ? (
-              <Text variant="caption" tone="muted" style={{ maxWidth: 680 }}>
-                Payment is handled by our billing partner. The plan renews automatically until you cancel, any time, from Manage subscription. It works wherever you sign in.
-              </Text>
+              <View style={{ maxWidth: 680 }}>
+                <SaleTerms />
+              </View>
             ) : null}
           </View>
 

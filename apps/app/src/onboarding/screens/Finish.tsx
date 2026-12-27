@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Image, Pressable, View } from 'react-native'
+import { Image, Platform, Pressable, View } from 'react-native'
 import { router } from 'expo-router'
 import { ADDED_PRICE, FEATURES, NO_EXTRAS, PLANS } from '@sepia/brand'
 import { MAX_PEOPLE } from '@sepia/core'
@@ -7,7 +7,7 @@ import { useFirstLetters } from '../../api'
 import { Text } from '../../components/Text'
 import { ArrowLink, Button, Notice } from '../../components/ui'
 import { CodeField } from '../../billing/CodeField'
-import { nameOf, renewsAt } from '../../billing/offer'
+import { nameOf, renewsAt, WEB_CLOSED } from '../../billing/offer'
 import type { Outcome } from '../../billing/purchase'
 import { PeoplePicker } from '../../billing/PeoplePicker'
 import { rules } from '../../billing/rules'
@@ -145,7 +145,7 @@ function highlights(id: 'free' | 'sepia', beta: boolean): string[] {
 export function PlanScreen({ ctl, onAuditOnly }: { ctl: OnboardingController; onAuditOnly: () => void }) {
   const { c } = useTheme()
   const { large, scale } = useLayout()
-  const { prices, sizes, status, live, byCode, shut, unreachable, loading, retry, buy, restore } = useBilling({ store: true })
+  const { prices, sizes, status, live, closed, byCode, shut, unreachable, loading, retry, buy, restore } = useBilling({ store: true })
   const [busy, setBusy] = useState(false)
   const [note, setNote] = useState<Pick<Outcome, 'tone' | 'text'> | null>(null)
   const [restoring, setRestoring] = useState(false)
@@ -156,7 +156,7 @@ export function PlanScreen({ ctl, onAuditOnly }: { ctl: OnboardingController; on
   const people = prices.find((r) => r.people === ctl.data.people)?.people ?? prices[0]?.people ?? 1
   const sold = live ? sizes.find((x) => x.people === people) : undefined
   /** The server enforces plans, and there is no store here to buy one from, or it has no price for it. */
-  const cannotBuy = !beta && !sold
+  const cannotBuy = !beta && (!sold || closed)
   const chosen = cannotBuy ? 'free' : (ctl.data.plan ?? 'sepia')
   /** The plan can be chosen only where it can be had: in the beta, or where the store has a price for it. */
   const offered = [FREE, ...(cannotBuy ? [] : [PLAN])]
@@ -204,7 +204,7 @@ export function PlanScreen({ ctl, onAuditOnly }: { ctl: OnboardingController; on
           {/* Beside the button and never a scroll away: what is charged, and that it renews. */}
           {!beta && plan?.id === 'sepia' && sold ? (
             <Text variant="caption" tone="muted" center>
-              {renewsAt(sold.price)}
+              {renewsAt(sold.price, Platform.OS)}
             </Text>
           ) : null}
           <Cta
@@ -250,7 +250,7 @@ export function PlanScreen({ ctl, onAuditOnly }: { ctl: OnboardingController; on
         </Notice>
       ) : cannotBuy && !shut && !loading ? (
         <Notice tone="warn">
-          Plans cannot be bought on this device yet. You can keep the free audit, and choose a plan later from Settings on a device that can.
+          {closed ? `${WEB_CLOSED} You can choose a plan later from Settings.` : 'Plans cannot be bought on this device yet. You can keep the free audit, and choose a plan later from Settings on a device that can.'}
         </Notice>
       ) : null}
       {byCode ? (

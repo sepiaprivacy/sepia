@@ -5,6 +5,7 @@ import type { BillingSource, BillingStatus } from '@sepia/contracts'
 import { api, queryKeys, useMe } from '../api'
 import { useSession } from '../auth/session'
 import { config } from '../lib/config'
+import { SUPPORT_EMAIL } from '../lib/links'
 import { billing, bindBilling, storeAvailable, useBillingKind, useStoreState, type SizePrice } from './index'
 import { billedBy, manageAt, sizeRows, sourceOn } from './offer'
 import { openPurchase } from './openPurchase'
@@ -18,6 +19,9 @@ const STORE_URL: Partial<Record<BillingSource, string>> = {
   app_store: 'https://apps.apple.com/account/subscriptions',
   play_store: 'https://play.google.com/store/account/subscriptions?package=com.sepiaprivacy.app',
 }
+
+/** Nothing gave us the address of the billing page. Link has every plan bought through it. */
+const NO_BILLING_PAGE = `The billing page could not be opened. You can cancel at link.com, signed in with the email address you used at checkout, or write to ${SUPPORT_EMAIL} and we cancel it for you.`
 
 /** Where a plan bought here can be changed: the store it was bought in. */
 export const sourceHere = (): BillingSource => sourceOn(Platform.OS)
@@ -79,7 +83,10 @@ export function useBilling({ store = false }: { store?: boolean } = {}) {
     // Apple's own sheet, over the app. What was changed in it is read when it closes.
     if (s && billedBy(s) === 'app_store' && (await billing.manageSheet?.())) return void (await sync().catch(() => null))
     const url = s?.managementUrl ?? (await billing.manageUrl()) ?? (s?.source ? STORE_URL[s.source] : undefined) ?? STORE_URL[sourceHere()]
-    if (url) await Linking.openURL(url)
+    if (!url) throw new Error(NO_BILLING_PAGE)
+    await Linking.openURL(url)
+    // The billing page is in another tab. What was changed there is read when the person comes back to this one.
+    if (Platform.OS === 'web') globalThis.addEventListener?.('focus', () => void sync().catch(() => null), { once: true })
   }, [status.data, sync])
 
   const retry = useCallback(() => {
@@ -94,6 +101,8 @@ export function useBilling({ store = false }: { store?: boolean } = {}) {
     status: status.data ?? null,
     /** The API enforces plans, and this platform can sell them. (Known only with `store`.) */
     live,
+    /** Plans are sold here, but the web may not start a purchase now. What somebody has can still be managed. */
+    closed: sellsHere && Platform.OS === 'web' && !!status.data!.webClosed,
     /** The API enforces plans and none can be bought anywhere yet: only an access code gives one. */
     byCode,
     /** In this app a plan can neither be bought nor unlocked: nothing may look as if it could. */

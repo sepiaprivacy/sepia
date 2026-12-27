@@ -3,7 +3,7 @@
 
 import type { BillingSource, BillingStatus } from '@sepia/contracts'
 import { longDate } from '../lib/format'
-import { buys, nameOf, paidPeople, planStep } from './offer'
+import { buys, nameOf, paidPeople, planStep, WEB_CLOSED } from './offer'
 import type { PurchaseResult, RestoreResult } from './types'
 
 export interface Outcome {
@@ -57,6 +57,8 @@ async function buySteps(shop: Shop, people: number): Promise<Outcome | null> {
     if (step === 'portal') return { tone: 'warn', text: 'You have a plan bought on the web. Choose Manage subscription to change the number of people. Nothing was bought here, so you are not charged twice.', on: true }
     return { tone: 'brand', text: `${nameOf(people)} is on already. Nothing was bought.`, on: true }
   }
+
+  if (shop.here === 'web' && before.webClosed) return { tone: 'warn', text: WEB_CLOSED, on: false }
 
   await shop.open(true)
   const res = await shop.purchase(people)

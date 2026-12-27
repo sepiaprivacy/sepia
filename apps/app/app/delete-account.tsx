@@ -62,6 +62,8 @@ function DeleteOwnAccount() {
 
   const b = useBilling()
   const [knowsPlanStays, setKnowsPlanStays] = useState(false)
+  /** Why the page to cancel at did not open. */
+  const [noPage, setNoPage] = useState('')
   const others = household?.members.filter((m) => !m.isMe) ?? []
   const owner = meMember?.role === 'owner'
   const adultsOrInvites = others.filter((m) => m.kind !== 'dependent')
@@ -104,11 +106,11 @@ function DeleteOwnAccount() {
 
       {planBlocks ? (
         <Section title="Your subscription">
-          <Notice tone="warn" action={b.managing.button ? <Button label="Manage subscription" variant="secondary" size="sm" onPress={() => void b.manage()} style={{ alignSelf: 'flex-start' }} /> : undefined}>
+          <Notice tone="warn" action={b.managing.button ? <Button label="Manage subscription" variant="secondary" size="sm" onPress={() => void b.manage().catch((e: Error) => setNoPage(e.message))} style={{ alignSelf: 'flex-start' }} /> : undefined}>
             {sub && sub.plan !== 'free'
               ? `Your plan, ${nameOf(sub.people)},${sub.expiresAt ? ` renews on ${longDate(sub.expiresAt)}` : ' is set to renew'}, billed through ${SOURCE_NAME[sub.source ?? 'other']}. `
               : 'Your plan is set to renew. '}
-            Deleting your account does not cancel it, and you will keep being charged. Cancel it there first.{b.managing.text ? ` ${b.managing.text}` : ''}
+            Deleting your account does not cancel it, and you will keep being charged. Cancel it there first.{b.managing.text ? ` ${b.managing.text}` : ''}{noPage ? ` ${noPage}` : ''}
           </Notice>
           <Checkbox checked={knowsPlanStays} onChange={setKnowsPlanStays} label="I understand my subscription is not canceled by deleting my account">
             <Text>I have canceled it, or I understand that it keeps renewing until I cancel it where I bought it.</Text>

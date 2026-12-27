@@ -2,6 +2,7 @@
 // package for another period, even when the store's offering contains one: an old product, a mistake in a store.
 
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { productId, type BillingStatus } from '@sepia/contracts'
 import { sizeRows } from '../src/billing/offer'
 import { sizesFromPackages, yearlySize } from '../src/billing/types'
 
@@ -75,15 +76,17 @@ describe('the bill a buyer sees before buying', () => {
 })
 
 describe('the web store provider', () => {
+  const SECOND = expect.stringMatching(/not charged twice\. Choose Manage subscription/)
   const bought: string[] = []
-  const sdkPackage = (p: (typeof OFFERING)[number]) => ({ identifier: p.identifier, webBillingProduct: { identifier: p.productId, currentPrice: { formattedPrice: p.price, amountMicros: p.amount * 1e6, currency: p.currency } } })
-  let offering = OFFERING
-  let subscriptions: Record<string, { isActive: boolean; store: string }> | null = {}
+  const sdkPackage = (p: (typeof OFFERING)[number] & { period?: string }) => ({ identifier: p.identifier, webBillingProduct: { identifier: p.productId, normalPeriodDuration: p.period ?? null, currentPrice: { formattedPrice: p.price, amountMicros: p.amount * 1e6, currency: p.currency } } })
+  let offering: ((typeof OFFERING)[number] & { period?: string })[] = OFFERING
+  let subscriptions: Record<string, { isActive: boolean; store: string; refundedAt?: Date | null; unsubscribeDetectedAt?: Date | null }> | null = {}
 
   beforeEach(() => {
     bought.length = 0
     offering = OFFERING
     subscriptions = {}
+    vi.unstubAllEnvs()
     vi.resetModules()
     vi.stubEnv('EXPO_PUBLIC_REVENUECAT_WEB_KEY', 'strp_test')
     const instance = {
@@ -124,6 +127,50 @@ describe('the web store provider', () => {
     expect(bought).toEqual([])
   })
 
+  it('takes only a package that Stripe charges by the year, whatever its name says', async () => {
+    offering = [{ ...pkg('sepia_yearly', 'prod_Qx71Lm', 69), period: 'P1M' }, { ...pkg('sepia_2_yearly', 'prod_Qx72Lm', 109), period: 'P1Y' }]
+    const p = await provider()
+    expect((await p.offerings()).map((s) => s.people)).toEqual([2])
+    expect(await p.purchase(1)).toMatchObject({ ok: false, message: 'This plan is not available yet.' })
+  })
+
+  it('sells with a Stripe Billing key only, and never with a sandbox key in a build for people', async () => {
+    const sells = async (key: string, env: Record<string, string> = {}) => {
+      vi.resetModules()
+      vi.stubEnv('EXPO_PUBLIC_REVENUECAT_WEB_KEY', key)
+      for (const [k, v] of Object.entries(env)) vi.stubEnv(k, v)
+      return (await import('../src/billing/provider.web')).createStoreProvider() !== null
+    }
+    expect(await sells('strp_live')).toBe(true)
+    expect(await sells('strp_sb_x')).toBe(true) // on this computer
+    expect(await sells('rcb_x')).toBe(false)
+    expect(await sells('')).toBe(false)
+    expect(await sells('strp_live', { NODE_ENV: 'production' })).toBe(true)
+    expect(await sells('strp_sb_x', { NODE_ENV: 'production' })).toBe(false)
+    expect(await sells('strp_sb_x', { NODE_ENV: 'production', EXPO_PUBLIC_REVENUECAT_WEB_SANDBOX: '1' })).toBe(true)
+  })
+
+  it('changing a web plan never reaches the checkout, from no size to no other, even if the screen is wrong', async () => {
+    const { buyPlan } = await import('../src/billing/purchase')
+    const p = await provider()
+    for (const now of [1, 2, 3, 4, 5]) {
+      subscriptions = { [`prod_Qx7${now}Lm`]: { isActive: true, store: 'stripe' } }
+      const status = { mode: 'live', plan: 'sepia', people: now, period: 'yearly', status: 'active', source: 'web', productId: productId(now), pending: null, expiresAt: Date.now() + 9e9, graceExpiresAt: null, willRenew: true, managementUrl: 'https://billing.stripe.com/p/login/x', sandbox: false, removal: true, coveredBy: 'own', forSale: true } satisfies BillingStatus
+      for (const people of [1, 2, 3, 4, 5]) {
+        // Also behind a bigger plan from a code, and with a period nobody could tell.
+        for (const s of [status, { ...status, period: null }, { ...status, people: 5, source: 'code' as const, bought: { plan: 'sepia' as const, people: now, period: 'yearly' as const, status: 'active' as const, source: 'web' as const, expiresAt: null, willRenew: true } }]) {
+          const out = await buyPlan({ here: 'web', sync: async () => s, purchase: (n) => p.purchase(n), restore: () => p.restore(), open: async () => {}, wait: async () => {} }, people)
+          expect(out!.on, out!.text).toBe(true)
+        }
+        // The API has not heard of the plan yet: the provider still knows.
+        const none = { ...status, plan: 'free' as const, people: 0, source: null, coveredBy: null }
+        const out = await buyPlan({ here: 'web', sync: async () => none, purchase: (n) => p.purchase(n), restore: () => p.restore(), open: async () => {}, wait: async () => {} }, people)
+        expect(out).toMatchObject({ on: false })
+      }
+    }
+    expect(bought).toEqual([])
+  })
+
   it('never starts a second subscription beside one bought on the web: the SDK cannot replace it, and both would be charged', async () => {
     const p = await provider()
     for (const store of ['stripe', 'rc_billing']) {
@@ -134,6 +181,12 @@ describe('the web store provider', () => {
     subscriptions = null
     expect(await p.purchase(2)).toMatchObject({ ok: false, message: expect.stringMatching(/nothing was bought/) })
     expect(bought).toEqual([])
+    // Refunded, and never canceled in Stripe: it gives nothing, and it still charges at the renewal.
+    subscriptions = { prod_Qx71Lm: { isActive: false, store: 'stripe', refundedAt: new Date(), unsubscribeDetectedAt: null } }
+    expect(await p.purchase(2)).toMatchObject({ ok: false, message: SECOND })
+    expect(bought).toEqual([])
+    subscriptions = { prod_Qx71Lm: { isActive: false, store: 'stripe', refundedAt: new Date(), unsubscribeDetectedAt: new Date() } }
+    expect(await p.purchase(2)).toEqual({ ok: true })
     // One that ended is in nobody's way.
     subscriptions = { prod_Qx71Lm: { isActive: false, store: 'stripe' } }
     expect(await p.purchase(2)).toEqual({ ok: true })

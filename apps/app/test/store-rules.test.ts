@@ -31,7 +31,13 @@ describe('what stands beside a button that sells', () => {
       expect(t, os).toMatch(/[Cc]ancel/)
       expect(t, os).toMatch(/free audit needs no plan/)
     }
-    expect(renewsAt('$69.00')).toBe('$69.00 a year. Renews every year until you cancel.')
+    for (const os of ['ios', 'android']) {
+      expect(renewsAt('$69.00', os)).toBe('$69.00 a year. Renews every year until you cancel.')
+      expect(saleTerms(os), os).not.toMatch(/Link|LINK|Stripe|sales tax/i)
+    }
+    // On the web Stripe adds the tax to the price, sells the plan as Link, and puts that name on the card statement.
+    expect(renewsAt('$69.00', 'web')).toBe('$69.00 a year, plus sales tax where it applies. Renews every year until you cancel.')
+    expect(saleTerms('web')).toMatch(/Sales tax may be added, and you see the total before you confirm\. The plan is sold through Link.*card statement shows LINK\.COM\*/)
     expect(saleTerms('ios')).toMatch(/Apple Account.*24 hours before each renewal.*Subscriptions/)
     expect(saleTerms('android')).toMatch(/Google Play charges.*Payments and subscriptions/)
   })
