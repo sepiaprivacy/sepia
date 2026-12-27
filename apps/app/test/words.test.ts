@@ -5,7 +5,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { LISTING_ANSWERS, type PeopleSearchReport, type RequestRow } from '@sepia/contracts'
 import { disclosureLine, LAWS } from '@sepia/core'
 import { peopleSearchSites, stateCode } from '../../../packages/broker-data/src/people-search.ts'
-import { isSafePath, worthReturningTo } from '../src/auth/memory'
+import { isSafePath, signInAt, worthReturningTo } from '../src/auth/memory'
 import { brandName, dueDate } from '../src/lib/format'
 import { AUDIT_ONLY_NOTE, auditConfirmedNote, byInterest, foldListings, hasDetails, householdLine, listingBadge, needsYouNote, optionLabel, peopleSearchLine, requestsLine, shortPhones, siteGone, splitLinks, tooManyMaybes } from '../src/lib/words'
 import { disclosureFor } from '../src/privacy/fields'
@@ -141,6 +141,11 @@ describe('after signing in', () => {
     expect(worthReturningTo('/goodbye')).toBe(false)
     expect(worthReturningTo('/home')).toBe(false)
     expect(worthReturningTo('/request/req-1')).toBe(true)
+    // A button in an email, opened where nobody has signed in before: sign in, not "create your account", and on to that page.
+    expect(signInAt('/progress', false)).toEqual({ pathname: '/sign-in', next: '/progress' })
+    expect(signInAt('/', false)).toEqual({ pathname: '/register', next: null })
+    expect(signInAt('/home', true)).toEqual({ pathname: '/sign-in', next: null })
+    expect(signInAt('//example.com', false)).toEqual({ pathname: '/register', next: null })
     expect(isSafePath('/request/req-1')).toBe(true)
   })
 })

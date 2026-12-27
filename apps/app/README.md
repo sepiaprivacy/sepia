@@ -144,7 +144,8 @@ Cloud mode only. `src/auth/client.ts` creates the Better Auth client at `${EXPO_
 - **Self mode:** no sign-in at all; every request is the one local user. No families UI.
 
 **Registration comes first.** In cloud/dev, every app route is behind `useAuthGate()` (`src/auth/guard.tsx`): signed-out
-visitors go to `/register`, or `/sign-in` if this device has signed in before. Routes:
+visitors go to `/register`, or `/sign-in` if this device has signed in before or they opened a page of the app itself (a button in
+an email, a bookmark); after signing in they are on that page (`signInAt`). Routes:
 
 - `/register?intent=audit|protect|people`: "Create your account" (magic link, Google), copy tailored by `intent`; the
   intent also preselects the plan in onboarding, and `&people=3` for how many. `family`, from older links, reads as `people`. The marketing site links here.
