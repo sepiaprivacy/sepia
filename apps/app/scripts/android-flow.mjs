@@ -44,6 +44,17 @@ export function findView(views, words, { starts = false, field = false } = {}) {
   return hits.find((v) => v.clickable) ?? hits[0] ?? null
 }
 
+/**
+ * Android's own "… isn't responding" box about some other app, which a slow emulator shows for its home screen: the
+ * button that puts it away. About Sepia itself it is a failure, and says so.
+ */
+export function strangersFreeze(views) {
+  const title = views.map((v) => norm(v.text)).find((t) => t.endsWith("isn't responding"))
+  if (!title) return null
+  if (title.startsWith('sepia')) throw new Error('Android says that Sepia Privacy is not responding')
+  return findView(views, 'Wait')
+}
+
 /** For `adb shell input text`: a space is %s, and the phone's shell must not read the rest. */
 export const typed = (text) => `'${text.replaceAll('%', '\\%').replaceAll(' ', '%s').replaceAll("'", `'\\''`)}'`
 
@@ -67,6 +78,7 @@ export class Phone {
   constructor(shots) {
     this.shots = shots
     this.n = 0
+    this.boxes = 0
     mkdirSync(shots, { recursive: true })
   }
   adb(...args) {
@@ -80,9 +92,16 @@ export class Phone {
     for (let i = 0; ; i++) {
       try {
         this.sh('rm -f /sdcard/sepia-ui.xml; uiautomator dump /sdcard/sepia-ui.xml >/dev/null 2>&1; test -s /sdcard/sepia-ui.xml')
-        return parseScreen(this.sh('cat /sdcard/sepia-ui.xml'))
+        const views = parseScreen(this.sh('cat /sdcard/sepia-ui.xml'))
+        const wait = strangersFreeze(views)
+        if (!wait) return views
+        console.log("  puts away a box about another app that isn't responding")
+        this.sh(`input tap ${(wait.left + wait.right) >> 1} ${(wait.top + wait.bottom) >> 1}`)
+        i = -1
+        if (++this.boxes > 20) throw new Error("Another app on the phone keeps saying that it isn't responding")
+        await sleep(1000)
       } catch (e) {
-        if (i >= 5) throw e
+        if (i >= 5 || /responding/.test(e.message)) throw e
         await sleep(1000)
       }
     }

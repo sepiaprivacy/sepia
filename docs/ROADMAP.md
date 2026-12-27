@@ -1,8 +1,9 @@
 # Roadmap
 
 Sepia's goal: **people stop being sold.** Data broker removal is the first tactic, not the whole product. Over time
-Sepia protects a person's identity online with whatever works: legal pressure, removal, quieting the official
-channels that spread their data, breaking the links between accounts, and controlled noise. Each phase below is a set
+Sepia makes a person harder to look up with whatever works: legal pressure, removal, quieting the official
+channels that spread their data, breaking the links between accounts, and controlled noise. It is data removal
+software, not an identity theft protection or monitoring service. Each phase below is a set
 of tactics the same agent runs, sold under the same plans.
 
 Why now: AI has made finding someone cheap. Linking anonymous accounts to a real name and home address, cloning a
@@ -51,7 +52,7 @@ Status labels: **live** (in production), **built** (code and tests exist, not ye
 | **M1. Private beta** | Friends and family, free, fully automated | Postmark approved, M0 done, real-device QA |
 | **M2. Paid launch** | Public sign-ups and payments | Company formed, terms and letters reviewed by a lawyer, payments and entitlements, letters domain |
 | **M3. Beyond removal** | Exposure audit, quieting official channels, old-account deletion | Phases 2–4 |
-| **M4. Identity protection** | Phone agent, managed accounts, impersonation monitoring, noise | Phases 5–6 |
+| **M4. Harder to look up** | Phone agent, managed accounts, noise | Phases 5–6 |
 
 ---
 
@@ -164,9 +165,9 @@ The paper trail AI can't delete for you, but Sepia can guide and file.
 | Travel and biometrics: passport instead of Real ID, opting out of airport face scans | later | Checklists |
 | Phone hardening: GrapheneOS, a SIM not in your name, app permission audit | later | Checklists |
 
-## Phase 6. Identity protection and noise
+## Phase 6. Noise
 
-If staying invisible is impossible, make the real you hard to pick out, and catch anyone pretending to be you.
+If staying invisible is impossible, make the real you hard to pick out.
 
 Guardrails, before anything ships:
 
@@ -181,7 +182,7 @@ Guardrails, before anything ships:
 | Item | Status | Notes |
 | --- | --- | --- |
 | Family safe word and "verify before you send money" setup | next | Small and cheap; directly addresses voice-clone scams |
-| Impersonation monitoring: new accounts using your name, photos or voice | later | Fits the Family plan |
+| Impersonation monitoring: new accounts using your name, photos or voice | parked | Close to identity protection, which Sepia is not, and which payment companies restrict |
 | Seed controlled contact points, so brokers re-collect aliases instead of the real phone, email and address | research | The safest form of "flooding" |
 | Decoy profiles that make broker records about the person ambiguous | research | Legal review first |
 

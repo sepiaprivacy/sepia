@@ -5,7 +5,7 @@ import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, afterEach, describe, expect, it, vi } from 'vitest'
-import { appInFront, findView, keyboardTop, parseScreen, Phone, linkFrom, typed } from '../apps/app/scripts/android-flow.mjs'
+import { appInFront, findView, keyboardTop, parseScreen, Phone, linkFrom, strangersFreeze, typed } from '../apps/app/scripts/android-flow.mjs'
 import { loadAlignments, parseTree, PLAY, problems } from '../apps/app/scripts/check-apk.mjs'
 
 const permissions = JSON.parse(readFileSync(join(import.meta.dirname, '../apps/app/scripts/android-permissions.json'), 'utf8')) as Record<string, string>
@@ -180,5 +180,16 @@ describe('the check of a built app', () => {
     }
     expect(loadAlignments(elf(0x4000))).toEqual([0x4000])
     expect(loadAlignments(elf(0x1000))).toEqual([0x1000])
+  })
+})
+
+describe("Android's box about an app that isn't responding", () => {
+  const view = (text: string, top: number) => ({ text, label: '', type: 'android.widget.Button', app: 'android', clickable: true, enabled: true, left: 70, top, right: 1010, bottom: top + 100 })
+  it('is put away with Wait when it is about another app', () => {
+    expect(strangersFreeze([view("Quickstep isn't responding", 1000), view('Close app', 1150), view('Wait', 1280)])?.top).toBe(1280)
+  })
+  it('is a failure when it is about Sepia, and nothing when there is no box', () => {
+    expect(() => strangersFreeze([view('Sepia Privacy isn’t responding', 1000), view('Wait', 1280)])).toThrow(/Sepia Privacy is not responding/)
+    expect(strangersFreeze([view('Create my account', 1000)])).toBeNull()
   })
 })
