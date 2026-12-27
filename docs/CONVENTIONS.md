@@ -191,3 +191,21 @@ that need it.
   `example.org` and made-up people, and never call a real broker, mail provider or model provider.
 - Every environment variable the code reads is in `.env.example` with a one-line explanation.
 - Commit messages say what changed and why, in plain words.
+
+## The look of customer email
+
+Email is part of the brand from the first one, the sign-in link included. Somebody who came from sepiaprivacy.com must know at a
+glance that it is the same company. Read the site before drawing anything: `apps/site/src/pages/index.astro`, its components and
+styles, and the tokens in `packages/brand`. What makes it Sepia:
+
+- **Ink against paper.** A hard edge between the near-black ink field and the warm paper field, never a pale card floating on grey.
+- **Type is the picture.** Records, request numbers, dates and legal phrases set in the mono face are the artwork: the globe of records,
+  the wall of legal text, letters that break into pixels. In email that is a still drawing made from the same material, sent inside the
+  message (never loaded from a server), with real text beside it, so the email is complete without it.
+- **A large, short, centered headline in two tones**, ink and grey: "Disappear. Let Sepia do the paperwork."
+- **Few things, a lot of room.** One idea, one proof, one button in the site's button style. Mono capitals only for buttons and data.
+- **The line logo**, never the drawn mascot. No small label above a headline, no colored dots in buttons, no stock icons, no emoji.
+- **The art shows progress.** Records in the drawing are struck out or gone in the same share as the person's own numbers, so the picture
+  of month three is not the picture of day one. It must never show more than the data does, and never a real person's details.
+
+Every email follows this: sign-in, confirmation, invitations, security and billing too, not only the progress ones.
