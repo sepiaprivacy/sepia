@@ -59,6 +59,9 @@ function Detail({ task }: { task: Task }) {
       haptics.success()
       setDone({ answer: answer ?? null, next: answer ? (task.outcomes?.[answer] ?? null) : null })
       void qc.invalidateQueries({ queryKey: queryKeys.dashboard })
+      // The household's own lines count the same questions.
+      void qc.invalidateQueries({ queryKey: queryKeys.household })
+      void qc.invalidateQueries({ queryKey: queryKeys.progress })
       void qc.invalidateQueries({ queryKey: queryKeys.peopleSearch })
       void qc.invalidateQueries({ queryKey: queryKeys.task(task.id) })
       if (task.ref) void qc.invalidateQueries({ queryKey: queryKeys.request(task.ref) })

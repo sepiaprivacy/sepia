@@ -317,6 +317,9 @@ function Listing({ site, listing, onAdd }: { site: PeopleSearchSiteRow; listing:
       haptics.success()
       qc.setQueryData(queryKeys.peopleSearch, r)
       void qc.invalidateQueries({ queryKey: queryKeys.dashboard })
+      // The household's own lines count the same questions.
+      void qc.invalidateQueries({ queryKey: queryKeys.household })
+      void qc.invalidateQueries({ queryKey: queryKeys.progress })
     },
     onError: () => setPicked(null),
   })

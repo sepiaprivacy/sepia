@@ -59,6 +59,9 @@ export function TaskCard({ task, last }: { task: Task; last?: boolean }) {
       haptics.success()
       qc.setQueryData<Dashboard>(queryKeys.dashboard, (d) => (d ? { ...d, tasks: d.tasks.filter((t) => t.id !== task.id) } : d))
       void qc.invalidateQueries({ queryKey: queryKeys.dashboard })
+      // The household's own lines count the same questions.
+      void qc.invalidateQueries({ queryKey: queryKeys.household })
+      void qc.invalidateQueries({ queryKey: queryKeys.progress })
       void qc.invalidateQueries({ queryKey: queryKeys.peopleSearch })
       if (task.ref) void qc.invalidateQueries({ queryKey: queryKeys.request(task.ref) })
     },
