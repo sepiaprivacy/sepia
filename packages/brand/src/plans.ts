@@ -1,6 +1,6 @@
 // Sepia Privacy's plan and what it includes: the one source for the pricing page, the paywall and docs/PRICING.md. There
-// is one plan. It covers one person, and people are added to it. The numbers (prices, how many people) are proposed, not
-// approved, and live in one place: packages/core/src/plan.ts.
+// is one plan. It covers one person, and people are added to it. The numbers (prices, how many people) are a start and
+// live in one place: packages/core/src/plan.ts.
 //
 // The honesty rule: a row says only what the code does today. A row for something not built is marked `soon`. A row
 // for something built but not yet proven on real sites says "in testing" in its cells. To add a feature, add a row
@@ -46,7 +46,7 @@ export const PLANS: PlanInfo[] = [
 
 /** What one plan costs a year for each number of people it can cover. */
 export const SIZES: readonly { people: number; usd: number; price: string }[] = PLAN_SIZES.map((people) => ({ people, usd: planPriceUsd(people), price: `$${planPriceUsd(people)}/year` }))
-/** What each person added costs: "$40/year". */
+/** What each person added costs: "$49/year". */
 export const ADDED_PRICE = `$${PLAN_NUMBERS.addedUsd}/year`
 
 /** The whole price in one sentence, everywhere the same. */

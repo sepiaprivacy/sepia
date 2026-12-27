@@ -180,8 +180,8 @@ final class PurchaseTests: XCTestCase {
     see("First person")
     see("$69")
     // The total for two before anything is bought, and back to one.
-    press("Add a person, $40 a year")
-    see("$109")
+    press("Add a person, $49 a year")
+    see("$118")
     press("One less")
     see("renews every year at the price shown until you cancel")
     see("Terms")
@@ -195,7 +195,7 @@ final class PurchaseTests: XCTestCase {
     see("Billed through the App Store")
     shot("2-sepia")
 
-    press("Add a person, $40 a year")
+    press("Add a person, $49 a year")
     see("Apple refunds the unused part")
     buy("Add a person")
     see("Sepia Privacy for 2 people is on.", 120)
@@ -409,7 +409,7 @@ final class PurchaseTests: XCTestCase {
     shot("today-setup")
     let nothing = { (page: String) in
       XCTAssertFalse(self.namesACode, "\(page) names a code")
-      for word in ["$69", "$40", "website", "See plans", "Restore purchases", "Choose Sepia"] { XCTAssertFalse(self.text(word).exists, "\(page) says \(word)") }
+      for word in ["$69", "$49", "website", "See plans", "Restore purchases", "Choose Sepia"] { XCTAssertFalse(self.text(word).exists, "\(page) says \(word)") }
     }
     nothing("setup")
     press("Open my dashboard")

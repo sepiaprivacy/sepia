@@ -1,9 +1,8 @@
 // The one plan's numbers: what it costs, how many people it can cover, and how much AI work it carries. Every price,
 // size and limit in the code comes from here.
 //
-// PROPOSED, NOT APPROVED: the owner has not signed off on these numbers. The site and the app print them, so nothing built
-// from them is deployed before that. Nothing is on sale yet, so changing one here (and the tables in docs/PRICING.md and
-// docs/costs.md, which apps/site/test/plan-numbers.test.ts holds to this file) is all it takes.
+// A STARTING PRICE. Nothing is on sale
+// yet.
 //
 // One plan, sold by the year. It covers one person, and people are added to it. No charge per removal, and the same
 // price at each renewal.
@@ -12,7 +11,7 @@ export const PLAN_NUMBERS = {
   /** US dollars a year for the first person. */
   firstUsd: 69,
   /** US dollars a year for each person added. */
-  addedUsd: 40,
+  addedUsd: 49,
   /** The most people one plan covers, the first one included. */
   maxPeople: 5,
   /** Model dollars the first person's part of the plan may use in 12 months, and in any 30 days (SPEND_CAP_*_USD). */

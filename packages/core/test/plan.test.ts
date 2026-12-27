@@ -8,7 +8,7 @@ describe('the plan', () => {
   it('is sold for one to five people, each added person at the same price', () => {
     expect(PLAN_SIZES).toEqual([1, 2, 3, 4, 5])
     expect(PLAN_SIZES.at(-1)).toBe(MAX_PEOPLE)
-    expect(PLAN_SIZES.map(planPriceUsd)).toEqual([69, 109, 149, 189, 229])
+    expect(PLAN_SIZES.map(planPriceUsd)).toEqual([69, 118, 167, 216, 265])
   })
 
   it('carries more AI work with each person, the same part of the year in a month, and never costs what it earns', () => {

@@ -27,7 +27,7 @@ export interface SizeRow {
   step: string | null
 }
 
-/** An amount in the store's own way of writing a price: "$109.00" and 40 give "$40". */
+/** An amount in the store's own way of writing a price: "$118.00" and 49 give "$49". */
 function money(amount: number, like: string, currency: string | null): string | null {
   if (!currency) return null
   try {
