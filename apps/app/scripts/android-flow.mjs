@@ -411,14 +411,15 @@ export async function walk(phone, { code, mail, email = `casey-${Date.now()}@exa
   await phone.back()
   await phone.see('Settings')
 
-  step('The export goes to the share sheet')
-  // Bluetooth is the one app of a bare emulator that takes a file, and Android opens a single one without showing its share
-  // sheet. Switched off as in the phone's settings: disabling the whole app restarts Android.
+  step('The export is handed over to be shared')
+  // Bluetooth is the one app of a bare emulator that takes a file, and Android opens a single one at once: its share sheet,
+  // which a phone with more apps shows, is never seen here. Switched off, Bluetooth asks first and sends nothing. (Do not
+  // disable the app itself: that restarts Android.)
   phone.sh('cmd bluetooth_manager disable')
   await phone.tap('Download my data', { scroll: true, seconds: 90 })
-  await phone.inFront('the share sheet', 60)
+  await phone.inFront('the app that takes the file', 60)
   await sleep(2000)
-  phone.shot('share-sheet')
+  phone.shot('export-handed-over')
   await phone.back()
   await phone.inFront(APP)
 
