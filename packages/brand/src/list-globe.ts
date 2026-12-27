@@ -235,14 +235,11 @@ export function listGlobe(m: ListMarks, size = 600, light = false): Drawing {
     }
   }
 
-  // The ring: a page that shows the person has words in its stretch, a page that is gone leaves the bare line.
+  // The ring: one solid stretch for each page that shows the person. Of a page that is gone a row of dots is left. Plain
+  // marks and no words, so that it can still be counted in the width of a phone.
   if (pages.length) {
-    const type = size * 0.0155
     const [a, bb] = [1.185 * R, 1.115 * R]
     const roll = -0.42
-    const around = Math.PI * (a + bb)
-    const stretch = Math.floor(around / pages.length / (type * 0.66))
-    const text = ['STILL LISTED', 'LISTED', 'UP'].find((t) => t.length + 2 <= stretch) ?? '*'
     const at = (t: number): [number, number, number, number] => {
       const [x, y] = [a * Math.cos(t), bb * Math.sin(t)]
       const [dx, dy] = [-a * Math.sin(t), bb * Math.cos(t)]
@@ -250,17 +247,29 @@ export function listGlobe(m: ListMarks, size = 600, light = false): Drawing {
       const [cr, sr] = [Math.cos(roll), Math.sin(roll)]
       return [c + x * cr - y * sr, c + x * sr + y * cr, (dx * cr - dy * sr) / n, (dx * sr + dy * cr) / n]
     }
-    const kk = type / 1000
+    const share = (Math.PI * 2) / pages.length
+    /** Half of a stretch as an angle: a gap as wide as a third of it, and never a whole half circle for a single page. */
+    const half = Math.min(share * 0.37, 0.2)
+    const thick = size * 0.0052
     pages.forEach((p, i) => {
       drawn[p === 'up' ? 'pagesUp' : 'pagesGone']++
-      const middle = ((i + 0.5) / pages.length) * Math.PI * 2 - Math.PI / 2
-      const n = p === 'up' ? text.length : Math.max(1, Math.min(stretch - 2, 14))
-      for (let j = 0; j < n; j++) {
-        const t = middle + ((j - (n - 1) / 2) * type * 0.66) / (around / (Math.PI * 2))
-        const [x, y, tx, ty] = at(t)
-        const ch = text[j]!
-        if (p === 'up' && ch !== ' ') paper.put(shape(ch), x, y, [tx * kk, ty * kk], [-ty * kk, tx * kk], 'paper', 0.9)
-        else if (p === 'gone') paper.put(DOT, x, y, [tx * kk, ty * kk], [-ty * kk, tx * kk], 'paper', 0.3)
+      const middle = (i + 0.5) * share - Math.PI / 2
+      if (p === 'up') {
+        // Short straight pieces, close enough together to be one curve.
+        const steps = Math.max(2, Math.ceil((half * 2) / 0.05))
+        const edge = (side: number) => Array.from({ length: steps + 1 }, (_, j) => middle - half + (j / steps) * half * 2).map((t) => {
+          const [x, y, tx, ty] = at(t)
+          return [x - ty * thick * side, y + tx * thick * side]
+        })
+        const outline = [...edge(1), ...edge(-1).reverse()]
+        paper.put([...outline.flatMap(([x, y], j) => [j ? 'L' : 'M', x!, y!]), 'Z'], 0, 0, [1, 0], [0, 1], 'paper', 1)
+        return
+      }
+      const dots = Math.max(1, Math.min(7, Math.floor((half * 2 * R * 1.15) / (size * 0.017))))
+      const k = (size * 0.0028) / 60
+      for (let j = 0; j < dots; j++) {
+        const [x, y, tx, ty] = at(middle + (dots === 1 ? 0 : (j / (dots - 1) - 0.5) * half * 2))
+        paper.put(DOT, x, y, [tx * k, ty * k], [-ty * k, tx * k], 'paper', 0.4)
       }
     })
   }
