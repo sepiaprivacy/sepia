@@ -36,7 +36,8 @@ try {
   if (command === 'status') {
     const alerts = await checkOps(deps)
     const hold = (await deps.store.getOpsState(OUTBOUND_PAUSED_KEY))?.value
-    console.log(`Outgoing letters: ${(await deps.outbound.paused()) ? `ON HOLD${typeof hold?.reason === 'string' && hold.reason ? ` (${hold.reason})` : ''}` : 'going out'}`)
+    console.log(`Outgoing letters: ${(await deps.outbound.paused()) ? `ON HOLD${typeof hold?.reason === 'string' && hold.reason ? ` (${hold.reason})` : ''}` : (await deps.outbound.lettersWait()) ? 'WAITING (the email plan is nearly used up; replies, forms and opt-outs go on)' : 'going out'}`)
+    if (deps.env.mailPlanPerMonth) console.log(`Email this month: ${(await deps.store.mailSent()).n} of ${deps.env.mailPlanPerMonth}`)
     console.log(`Alerts go to: ${deps.env.operatorEmail ?? 'nobody (OPERATOR_EMAIL is not set)'}`)
     console.log(alerts.length ? alerts.map((a) => `- ${a.title}\n  ${a.detail}`).join('\n') : 'Every check passes.')
     if (alerts.length) process.exitCode = 1

@@ -108,6 +108,11 @@ export interface Turn {
    * answer. A paused profile never gets this far: the runner starts no turn for it.
    */
   removal: boolean
+  /**
+   * No letter goes out right now, and everything else does (`isLettersWait` in effects.ts). Then none is counted as
+   * due, so no model is paid to send letters that would be refused.
+   */
+  lettersWait?: boolean
   /** Reports an error that must not stop the turn (see `ledger`). */
   logError?: (msg: string, err: unknown) => void
   /** True when this profile, or the whole service today, is over its spend cap: no browser run is started. */
@@ -267,7 +272,7 @@ function hasFormUrl(turn: Pick<Turn, 'brokers'>, r: Request): boolean {
 }
 
 /** What `computeDue` reads of a turn: enough to ask what is due without running one (`removalWaitingUsd`). */
-type DueTurn = Pick<Turn, 'userId' | 'store' | 'brokers' | 'config' | 'profile' | 'now' | 'handled' | 'escalate' | 'only' | 'removal' | 'overBudget'>
+type DueTurn = Pick<Turn, 'userId' | 'store' | 'brokers' | 'config' | 'profile' | 'now' | 'handled' | 'escalate' | 'only' | 'removal' | 'overBudget' | 'lettersWait'>
 
 /** The work a model or a browser does, and what is behind it. No letters: they cost no AI work. */
 async function aiWorkDue(turn: DueTurn) {
@@ -316,7 +321,7 @@ export async function computeDue(turn: DueTurn): Promise<Due> {
   return {
     approved,
     sentToday: sent,
-    lettersLeftToday: Math.max(0, turn.config.lettersPerDay - sent),
+    lettersLeftToday: turn.lettersWait ? 0 : Math.max(0, turn.config.lettersPerDay - sent),
     notContacted: queue.filter((q) => !q.draft).length,
     drafts: queue.flatMap((q) => (q.draft ? [q.draft] : [])),
     inbox,
@@ -364,6 +369,7 @@ function list(turn: Turn, rs: Request[], max = 10) {
 export function describeDue(turn: Turn, due: Due): string {
   const lines: string[] = [`Today is ${iso(turn.now)} (UTC).`]
   if (!due.approved) lines.push('First letters: HELD until the customer approves them. Do not call send_letters.')
+  else if (turn.lettersWait) lines.push('Letters: none go out right now, on our side. Code sends them later. Do not call send_letters.')
   else if (due.notContacted + due.drafts.length === 0) lines.push('Letters: every broker with an email address has been contacted.')
   else
     lines.push(

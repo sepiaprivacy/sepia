@@ -68,7 +68,7 @@ export interface DepsOverrides {
   mailCheck?: (() => Promise<MailProblem[]>) | null
   marketingMail?: MarketingSender | null
   browser?: BrowserClient
-  agent?: (deps: { store: AppStore; mail: MailDriver; browser: BrowserClient; env: NodeJS.ProcessEnv; removal: (profileId: string) => Promise<boolean>; plan: (profileId: string) => Promise<PlanStanding>; shared: (profileId: string) => Promise<SharedLimit | null>; held: () => Promise<boolean>; active: (profileId: string) => Promise<boolean> }) => AgentRunner
+  agent?: (deps: { store: AppStore; mail: MailDriver; browser: BrowserClient; env: NodeJS.ProcessEnv; removal: (profileId: string) => Promise<boolean>; plan: (profileId: string) => Promise<PlanStanding>; shared: (profileId: string) => Promise<SharedLimit | null>; held: () => Promise<boolean>; lettersWait: () => Promise<boolean>; active: (profileId: string) => Promise<boolean> }) => AgentRunner
   /** null: no model loop, whatever the settings say (tests, which must never reach a model provider). */
   harness?: AgentHarness | null
   log?: Logger
@@ -134,12 +134,14 @@ export function createDeps(rawEnv: NodeJS.ProcessEnv = process.env, overrides: D
   const removal = async (profileId: string) => (await plan(profileId)).removal
   // A turn already running asks `held` before each step, so it stops at the next one when the switch is thrown.
   const held = () => outbound.paused()
+  // Letters alone wait when the email plan is nearly used up: the turn goes on without them.
+  const lettersWait = () => outbound.lettersWait()
   // And asks `active` before each letter and form try: the person may pause, withdraw or delete meanwhile.
   const active = agentMayAct({ env, store })
   const agent: AgentRunner = noReviewTurns(
     overrides.agent
-      ? overrides.agent({ store, mail, browser, env: env.raw, removal, plan, shared, held, active })
-      : createAgentRunner({ store, mail, browser, env: env.raw, removal, plan, shared, held, active, log: log.child({ component: 'agent' }) }),
+      ? overrides.agent({ store, mail, browser, env: env.raw, removal, plan, shared, held, lettersWait, active })
+      : createAgentRunner({ store, mail, browser, env: env.raw, removal, plan, shared, held, lettersWait, active, log: log.child({ component: 'agent' }) }),
   )
   const revenuecat = env.revenuecatSecretKey && env.mode !== 'self' ? createRevenueCatClient(env.revenuecatSecretKey, overrides.fetch) : null
 

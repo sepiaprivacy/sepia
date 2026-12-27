@@ -174,7 +174,7 @@ export async function addEmail(deps: Deps, userId: string, profileId: string, ad
 export async function firstLetters(deps: Deps, profileId: string): Promise<FirstLetters> {
   const { store } = deps
   const customer = await store.ensureCustomer(profileId)
-  const [preview, stored, held] = await Promise.all([letterPreview(deps, profileId), store.listRequests(profileId), deps.outbound.paused()])
+  const [preview, stored, held] = await Promise.all([letterPreview(deps, profileId), store.listRequests(profileId), deps.outbound.lettersWait()])
   // Before the mailbox step nothing is queued yet: count what will be.
   const byForm = (stored.length ? stored : draftsFor(customer)).filter((r) => r.state === 'draft' && r.channel !== 'email').length
   return {

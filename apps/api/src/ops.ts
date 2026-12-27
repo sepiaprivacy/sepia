@@ -71,28 +71,45 @@ export class OutboundPausedError extends Error {
   }
 }
 
+/** The email plan is nearly used up. Letters alone wait: replies are read, and forms and opt-outs go on. */
+export class LettersWaitError extends Error {
+  /** How the agent recognises it (packages/agent `isLettersWait`): the letter stays due and the turn goes on. */
+  readonly lettersWait = true
+  constructor() {
+    super('Letters wait: the email plan is nearly used up, and the rest is for sign-in links. Nothing was sent; it stays due.')
+    this.name = 'LettersWaitError'
+  }
+}
+
 export interface OutboundHold {
-  /** True while outgoing letters and forms are held. The database flag is re-read at most every 5 seconds. */
+  /** True while the operator holds everything that goes out: letters, forms, opt-outs and agent turns. Re-read at most every 5 seconds. */
   paused(): Promise<boolean>
+  /** True while no letter goes out: the hold above, or the email plan has no room for letters this month. */
+  lettersWait(): Promise<boolean>
   /** Read the flag afresh on the next call (after this process changed it). */
   forget(): void
 }
 
 export function createOutboundHold(deps: { env: Pick<Deps['env'], 'outboundPaused'> & Partial<Pick<Deps['env'], 'mailPlanPerMonth'>>; store: () => Pick<Deps['store'], 'getOpsState'> & Partial<Pick<Deps['store'], 'mailSent'>>; now?: () => number }): OutboundHold {
   const now = deps.now ?? Date.now
-  let cached: { on: boolean; at: number } | null = null
+  let cached: { on: boolean; full: boolean; at: number } | null = null
+  const read = async () => {
+    const t = now()
+    if (!cached || t - cached.at > 5_000) {
+      const { mailPlanPerMonth = 0 } = deps.env
+      const store = deps.store()
+      // The last tenth of the mail plan is for sign-in links: letters wait for next month, or for a bigger plan.
+      const full = mailPlanPerMonth > 0 && !!store.mailSent && !(await mailRoom({ env: { mailPlanPerMonth }, store: { mailSent: () => store.mailSent!() } })).letters
+      cached = { on: (await store.getOpsState(OUTBOUND_PAUSED_KEY))?.value.on === true, full, at: t }
+    }
+    return cached
+  }
   return {
-    async paused() {
+    paused: async () => deps.env.outboundPaused || (await read()).on,
+    async lettersWait() {
       if (deps.env.outboundPaused) return true
-      const t = now()
-      if (!cached || t - cached.at > 5_000) {
-        const { mailPlanPerMonth = 0 } = deps.env
-        const store = deps.store()
-        // The last tenth of the mail plan is for sign-in links: letters wait for next month, or for a bigger plan.
-        const full = mailPlanPerMonth > 0 && !!store.mailSent && !(await mailRoom({ env: { mailPlanPerMonth }, store: { mailSent: () => store.mailSent!() } })).letters
-        cached = { on: full || (await store.getOpsState(OUTBOUND_PAUSED_KEY))?.value.on === true, at: t }
-      }
-      return cached.on
+      const { on, full } = await read()
+      return on || full
     },
     forget() {
       cached = null
@@ -111,7 +128,10 @@ export function holdLetters(mail: MailDriver, hold: OutboundHold, notifyDomain: 
   return {
     kind: mail.kind,
     async send(m) {
-      if (addressOf(m.from) !== notice && (await hold.paused())) throw new OutboundPausedError()
+      if (addressOf(m.from) !== notice) {
+        if (await hold.paused()) throw new OutboundPausedError()
+        if (await hold.lettersWait()) throw new LettersWaitError()
+      }
       return mail.send(m)
     },
     provisionMailbox: (hint) => mail.provisionMailbox(hint),
@@ -310,7 +330,7 @@ export async function checkOps(deps: Pick<Deps, 'env' | 'store' | 'mail' | 'outb
   // ── the switch itself: easy to forget once the incident is over ──
   if (await deps.outbound.paused()) {
     const state = (await store.getOpsState(OUTBOUND_PAUSED_KEY))?.value
-    add('outbound_paused', 'Outgoing letters are on hold', `The hold switch is on${typeof state?.at === 'number' && state.on === true ? ` since ${ago(state.at, now)}` : env.outboundPaused ? ' (OUTBOUND_PAUSED in the environment)' : ' because the email plan is nearly used up'}. No letter or form goes out until it is cleared.`)
+    add('outbound_paused', 'Outgoing letters are on hold', `The hold switch is on${typeof state?.at === 'number' && state.on === true ? ` since ${ago(state.at, now)}` : ' (OUTBOUND_PAUSED in the environment)'}. No letter or form goes out until it is cleared.`)
   }
   return alerts
 }

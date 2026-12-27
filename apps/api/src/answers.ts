@@ -114,7 +114,7 @@ export async function workRefusal(deps: Deps, profileId: string): Promise<WorkRe
   if (customer.status === 'paused') return { error: 'paused', message: 'The agent is paused, so nothing is sent. Resume it in Settings, then answer again.' }
   if (!(await removalAccess(deps, profileId)).removal) return { error: 'no_plan', message: 'This answer makes Sepia write to the company, and removal needs a plan. You can still close or skip the request.' }
   // The operator's hold (ops.ts), last: it is the only one that ends by itself. Refused before the card is closed, so the answer is not lost.
-  if (await deps.outbound.paused()) return LETTERS_HELD
+  if (await deps.outbound.lettersWait()) return LETTERS_HELD
   return null
 }
 

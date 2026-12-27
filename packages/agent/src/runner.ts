@@ -21,7 +21,7 @@ import { z } from 'zod/v4'
 import { createBrokerDirectory, withApprovedDomains, type BrokerDirectory } from './brokers.ts'
 import { checkBudget, noteBudgetStop, type SharedLimit } from './budget.ts'
 import { readConfig, type AgentConfig } from './config.ts'
-import { applyEffects, applyTransition, isHeld, sendLetter, tellOutcomes, VOUCH_OPTIONS } from './effects.ts'
+import { applyEffects, applyTransition, isHeld, isLettersWait, sendLetter, tellOutcomes, VOUCH_OPTIONS } from './effects.ts'
 import { modelSettings } from './endpoint.ts'
 import { settleForms } from './forms.ts'
 import { createPiHarness, providerPreferences, type AgentHarness, type HarnessResult, type HarnessRun, type HarnessTool } from './harness.ts'
@@ -68,6 +68,8 @@ export interface AgentRunnerDeps {
    * changes a request or sends something. Absent: never.
    */
   held?: () => Promise<boolean>
+  /** Do letters alone wait right now (the month's email plan is nearly used up)? Replies, forms and opt-outs go on. Absent: never. */
+  lettersWait?: () => Promise<boolean>
   /**
    * May the agent still act for this person right now? Asked again before every sending tool, so pausing, withdrawing
    * the authorization or deleting the account takes effect inside a running turn, not only before the next one.
@@ -307,6 +309,8 @@ export function createAgentRunner(deps: AgentRunnerDeps): AgentRunner {
       // Sending itself is failing (the provider, not this broker): the rest would fail the same way. The requests
       // stay due, and the wake-up in an hour tries them all again.
       if (done.sendingDown) break
+      // This one stays due. The next may be a step without a letter: those go on.
+      if (done.lettersWait) continue
       const what = linkExpired ? 'the confirmation link was not opened in time' : 'the deadline passed'
       await store.addEvent(turn.userId, { actor: 'system', kind: 'deadline', ref: r.ref, summary: `${ctx.broker.name}: ${what}. ${tellOutcomes(done.outcomes)}`.trim() })
     }
@@ -320,7 +324,7 @@ export function createAgentRunner(deps: AgentRunnerDeps): AgentRunner {
    */
   async function runRerequests(turn: Turn, guard: Guard) {
     const days = config.rerequestAfterDays
-    if (!days || turn.profile.firstLettersApprovedAt === null) return
+    if (!days || turn.lettersWait || turn.profile.firstLettersApprovedAt === null) return
     const requests = await store.listRequests(turn.userId)
     let left = config.lettersPerDay - sentToday(requests, turn.now)
     const due = requests
@@ -342,6 +346,7 @@ export function createAgentRunner(deps: AgentRunnerDeps): AgentRunner {
       } catch (err) {
         // The operator's hold refused the letter: not a failure. Nothing was saved, so it is due again later.
         if (isHeld(err)) throw err
+        if (isLettersWait(err)) break
         // The request stays closed as it was; the next daily run tries again.
         await store.addEvent(turn.userId, { actor: 'system', kind: 'letter_failed', ref: r.ref, summary: `Could not send a renewed deletion request to ${ctx.broker.name}. Your agent will try again.`, data: { letter: 'rerequest', error: err instanceof Error ? err.message : String(err) } })
         break
@@ -404,6 +409,7 @@ export function createAgentRunner(deps: AgentRunnerDeps): AgentRunner {
         wakes: [],
         asked: 0,
         removal,
+        lettersWait: (await deps.lettersWait?.()) ?? false,
         logError: (msg, err) => (deps.log ?? { error: (m: string, f?: Record<string, unknown>) => console.error(m, f) }).error(msg, { err }),
         overBudget: async () => (await budget()).stop !== null,
         ...(deps.active ? { stillAllowed: () => deps.active!(userId) } : {}),

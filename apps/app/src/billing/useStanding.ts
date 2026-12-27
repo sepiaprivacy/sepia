@@ -7,5 +7,5 @@ import { useBilling } from './useBilling'
 export function useStanding(): Standing {
   const { status } = useBilling()
   const dash = useDashboard()
-  return { noPlan: config.mode !== 'self' && status?.mode === 'live' && status.removal === false, held: dash.data?.agent.held === true }
+  return { noPlan: config.mode !== 'self' && status?.mode === 'live' && status.removal === false, held: dash.data?.agent.held === true, lettersOnly: dash.data?.agent.lettersOnly === true }
 }

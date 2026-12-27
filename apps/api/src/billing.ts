@@ -698,7 +698,7 @@ async function planChanged(deps: Deps, userId: string, before: Before, live: Ent
   if (is && live && (!before.plan || before.plan.people !== live.people || (before.plan.source === 'code' && live.source !== 'code'))) {
     const c = await deps.store.getCustomer(userId)
     // Only what is true now: before the first letters are approved, or while letters are held, the agent sends nothing.
-    const working = billed && c?.firstLettersApprovedAt != null && c.status === 'active' && !(await deps.outbound.paused())
+    const working = billed && c?.firstLettersApprovedAt != null && c.status === 'active' && !(await deps.outbound.lettersWait())
     // The plan was made smaller than the household. Nobody is removed, so the owner has to hear who is left out.
     const left = m?.role === 'owner' ? (await withoutPlace(deps, await deps.store.listMembers(m.householdId), now)).ids.size : 0
     const out = billed && left ? ` ${left === 1 ? 'One person' : `${left} people`} in your household ${left === 1 ? 'has' : 'have'} no place on it, and nothing new is sent for them. The People page shows who. There you can remove somebody, or add people to your plan.` : ''

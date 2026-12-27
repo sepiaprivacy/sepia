@@ -133,6 +133,15 @@ export function isHeld(err: unknown): boolean {
   return typeof err === 'object' && err !== null && (err as { held?: unknown }).held === true
 }
 
+/**
+ * True for an error saying that letters wait while everything else goes on: the month's email plan is nearly used up
+ * and the rest is kept for sign-in links (`LettersWaitError` in apps/api/src/ops.ts). Not a failed letter, and no
+ * reason to stop the turn: the step stays due and the daily run tries it again.
+ */
+export function isLettersWait(err: unknown): boolean {
+  return typeof err === 'object' && err !== null && (err as { lettersWait?: unknown }).lettersWait === true
+}
+
 /** The broker's address does not accept mail: its web form next, or nothing left to try. */
 export function brokerHasForm(broker: Broker): boolean {
   return !!(broker.privacyUrl ?? broker.website)
@@ -170,9 +179,10 @@ export async function bounceRequest(ctx: EffectContext, detail: string, recipien
 /**
  * Carries out a transition: sends its letters first, and only then saves the new request and applies the rest. If a
  * letter cannot be sent the request stays exactly as it was (`applied: false`) and a wake-up in an hour tries again;
- * a dead address is handled as a bounce. `ctx.request` is the request as it is saved now.
+ * a dead address is handled as a bounce. A letter that has to wait (`isLettersWait`) changes nothing and is not
+ * written down as a failure. `ctx.request` is the request as it is saved now.
  */
-export async function applyTransition(ctx: EffectContext, t: Transition): Promise<{ applied: boolean; request: Request; outcomes: EffectOutcome[]; sendingDown?: true }> {
+export async function applyTransition(ctx: EffectContext, t: Transition): Promise<{ applied: boolean; request: Request; outcomes: EffectOutcome[]; sendingDown?: true; lettersWait?: true }> {
   const { store, userId, broker } = ctx
   const before = ctx.request
   let after = t.request
@@ -191,6 +201,7 @@ export async function applyTransition(ctx: EffectContext, t: Transition): Promis
       // The operator's hold refused the letter: not a failure. Nothing was saved, so the same step is due again once
       // the hold is cleared, and the turn stops (the runner rethrows this).
       if (isHeld(err)) throw err
+      if (isLettersWait(err)) return { applied: false, request: before, outcomes: [...outcomes, { effect: 'send', ok: false, note: `the ${label} waits: no letters go out right now`, tell: `the ${label} waits its turn and goes out by itself` }], lettersWait: true }
       const reason = err instanceof Error ? err.message : String(err)
       await store.addEvent(userId, { actor: 'system', kind: 'letter_failed', ref: before.ref, summary: `Could not send a ${label} to ${broker.name}. Your agent will try again.`, data: { letter: effect.letter, error: reason } })
       outcomes.push({ effect: 'send', ok: false, note: `could not send ${label}: ${reason}`, tell: `could not send the ${label} yet, so your agent tries again` })
@@ -242,8 +253,8 @@ export async function applyEffects(effects: readonly Effect[], ctx: EffectContex
           await store.addEvent(userId, { actor: 'system', kind: 'letter_sent', ref, summary: `Sent a ${label} to ${broker.name}.`, data: { letter: effect.letter } })
           outcomes.push({ effect: 'send', ok: true, note: `sent ${label}` })
         } catch (err) {
-          if (isHeld(err)) {
-            // Not a failure. The request goes back to where it was and the turn stops (the runner rethrows this).
+          if (isHeld(err) || isLettersWait(err)) {
+            // Not a failure. The request goes back to where it was; on a hold the turn stops (the runner rethrows this).
             if (ctx.before) await store.saveRequest(userId, ctx.before)
             throw err
           }
