@@ -103,7 +103,8 @@ export function JurisdictionScreen({ ctl, onContinue, saving, error }: { ctl: On
         <>
           <View style={{ gap: space.sm }}>
             <Field label="Search" value={query} onChangeText={setQuery} placeholder="State or country" autoCorrect={false} autoCapitalize="none" />
-            <Disclosure field="jurisdiction" />
+            {/* What was searched for stands right under the field: on a phone the keyboard leaves room for one row. */}
+            {query ? null : <Disclosure field="jurisdiction" />}
           </View>
           <View role="radiogroup" accessibilityLabel={who.dep ? `Where ${who.first} lives` : 'Where you live'}>
             {list.map((l, i) => (
@@ -123,6 +124,7 @@ export function JurisdictionScreen({ ctl, onContinue, saving, error }: { ctl: On
             ))}
             {list.length ? null : <Text tone="muted">No place by that name. Try the full name of the state or country.</Text>}
           </View>
+          {query ? <Disclosure field="jurisdiction" /> : null}
         </>
       ) : (
         <Reveal delay={0} key={place?.key ?? law.id}>
