@@ -175,7 +175,7 @@ describe('removal in the same list', () => {
     expect(why(run(at(4, 1, 'still_there')), 'recheck')).toEqual(['not_due'])
     expect(lines(run(at(12, 1, 'still_there')))).toEqual(['recheck L1: recheck_due'])
     expect(lines(run(at(31, 3, 'still_there')))).toEqual(expect.arrayContaining(['opt_out L1: still_listed']))
-    expect(run(at(20, 3, 'cannot_confirm')).open.filter((d) => d.listingId)).toEqual([])
+    expect(lines(run(at(20, 3, 'cannot_confirm')))).toEqual(['hand_over_look L1: looks_unreadable'])
     expect(recheckDueAt(mine({ removal: 'gone', submittedAt: NOW }))).toBeNull()
   })
 
@@ -184,6 +184,21 @@ describe('removal in the same list', () => {
     expect(lines(run(unclear))).toEqual(['recheck L1: check_unclear_submission'])
     expect(lines(run({ ...unclear, rechecks: 1, recheckedAt: NOW - DAY, lastRecheck: 'still_there' }))).toEqual(['opt_out L1: still_listed'])
     expect(run({ ...unclear, rechecks: 1, recheckedAt: NOW - DAY, lastRecheck: 'cannot_confirm' }).open).toEqual([])
+  })
+
+  it('went out, and three looks could not read the page: the person may look, or the company gets a letter, and no form is sent again', () => {
+    const blind = { removal: 'sent' as const, submittedAt: NOW - 31 * DAY, rechecks: 3, recheckedAt: NOW - DAY, lastRecheck: 'cannot_confirm' as const }
+    expect(lines(run(blind))).toEqual(['hand_over_look L1: looks_unreadable'])
+    const letter = { sites: [site('a', { letter: 'available' })] }
+    expect(lines(run(blind, letter))).toEqual(['hand_over_look L1: looks_unreadable', 'send_letter L1: looks_unreadable'])
+    // Asked once. What they saw decides: gone ends it, "could not tell" leaves the letter.
+    expect(run({ ...blind, ownLook: 'open' }).open).toEqual([])
+    expect(run({ ...blind, ownLook: 'gone' }, letter).open).toEqual([])
+    expect(lines(run({ ...blind, ownLook: 'unsure' }, letter))).toEqual(['send_letter L1: looks_unreadable'])
+    // Before the last look nobody is troubled, and a page that was read needs nobody's eyes.
+    expect(run({ ...blind, rechecks: 2, submittedAt: NOW - 11 * DAY }).open).toEqual([])
+    expect(lines(run({ ...blind, lastRecheck: 'still_there' }))).toEqual(['opt_out L1: still_listed'])
+    expect(run(blind, { consent: { search: true, remove: false } }).open).toEqual([])
   })
 
   it('a failed opt-out rests, is tried again, and then goes to the person and by letter', () => {

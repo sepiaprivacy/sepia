@@ -116,7 +116,9 @@ export function stands(l: Listing, site: Pick<Site, 'name' | 'manualOptOut' | 'o
     case 'submitted':
     case 'awaiting_email':
     case 'opted_out': {
-      if (cardOf(x.c, l)) return { place: 'you', text: 'The site mailed a link to confirm the removal, and it needs your own browser.' }
+      const card = cardOf(x.c, l)
+      if (card?.kind === 'look') return { place: 'you', text: 'We asked for its removal and could not read its page since. Your own browser may show whether it is still there.' }
+      if (card) return { place: 'you', text: 'The site mailed a link to confirm the removal, and it needs your own browser.' }
       const at = l.askedAt ?? l.optOut?.at ?? null
       const unsure = unsureSent(l)
       const confirmed = l.status === 'opted_out' && l.optOut?.outcome === 'submitted' ? ` ${day(l.optOut.at)}` : ''
@@ -350,7 +352,7 @@ export function asks(d: Pick<PeopleSearchReport, 'sites'>, c: CaseNow | null): A
     return r ? [{ id: detail, kind: 'detail', detail, site: r.site, taskId: cardOf(c, r.listing)?.taskId ?? null }] : []
   })
   const card = (kind: CaseCard['kind']) => (c?.cards ?? []).filter((k) => k.kind === kind)
-  const steps = card('removal').flatMap((k): Ask[] => {
+  const steps = [...card('removal'), ...card('look')].flatMap((k): Ask[] => {
     const listing = all.find((r) => r.listing.id === k.listingId)?.listing ?? null
     return listing && listing.status === 'manual' && isBirthDetail(listing.needs) ? [] : [{ id: k.taskId, kind: 'step', card: k, listing }]
   })

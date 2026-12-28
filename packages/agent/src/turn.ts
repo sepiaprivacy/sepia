@@ -27,6 +27,8 @@ export interface SpendEntry {
 
 /** Optional store methods the agent uses when present. See the report: these belong in the Store contract. */
 export interface AgentStore extends Store, Partial<PeopleSearchAgentStore> {
+  /** Forms and links the person's case sent and nobody has settled yet. `begun`: its worker is sending it right now. */
+  unsettledSubmissions?(userId: string): Promise<{ listingId: string | null; state: string }[]>
   /** The spend ledger: what a model run cost, what a browser run cost, and the sums the caps are checked against. */
   addSpend?(userId: string, e: SpendEntry): Promise<void>
   addBrowserSpend?(userId: string, kind: SpendEntry['kind'], run: { outcome: string; model: string; steps: number; costUsd?: number | null | undefined }, extra?: { ref?: string | null; target?: string | null }): Promise<number>
@@ -257,13 +259,21 @@ export function optOutDue(l: Pick<AgentListing, 'status' | 'approved' | 'retryAt
 /** Opt-outs wait for the approval of the first letters (self mode). Mail can start a turn before that. */
 export const optOutsHeld = (turn: Pick<Turn, 'config' | 'profile'>): boolean => turn.config.optOutsNeedApproval && turn.profile.firstLettersApprovedAt === null
 
+/**
+ * Listings a worker of the person's case is sending a form or a link for right now. The investigator can be stopped while one runs
+ * (apps/api ops `investigator stop`): a turn leaves that listing alone until it is known how that ended.
+ */
+export const underWay = async (turn: Pick<Turn, 'store' | 'userId'>): Promise<Set<string>> =>
+  new Set(((await turn.store.unsettledSubmissions?.(turn.userId)) ?? []).flatMap((s) => (s.state === 'begun' && s.listingId ? [s.listingId] : [])))
+
 /** A listing handed to the customer (manual, failed) leaves OPT_OUT_DUE, so it is never retried behind their back. */
 async function peopleSearchDue(turn: DueTurn, inbound: { id: string; ref: string | null; authentic: boolean }[]) {
   const s = turn.store
   if (turn.caseWork || !s.peopleSearchMode || !s.listListings) return { psMode: 'dry_run' as const, optOuts: [], psMail: 0 }
   const [psMode, listings] = await Promise.all([s.peopleSearchMode(turn.userId), s.listListings(turn.userId, [...OPT_OUT_DUE, ...AWAITING_MAIL])])
   const awaiting = new Set(listings.filter((l) => AWAITING_MAIL.includes(l.status)).map((l) => l.id))
-  const optOuts = psMode === 'dry_run' || optOutsHeld(turn) ? [] : listings.filter((l) => optOutDue(l, turn.now))
+  const busy = await underWay(turn)
+  const optOuts = psMode === 'dry_run' || optOutsHeld(turn) ? [] : listings.filter((l) => optOutDue(l, turn.now) && !busy.has(l.id))
   const psMail = inbound.filter((m) => m.authentic && isPeopleSearchRef(m.ref) && awaiting.has(listingIdOfRef(m.ref)) && !turn.handled.has(m.id)).length
   return { psMode, optOuts, psMail }
 }

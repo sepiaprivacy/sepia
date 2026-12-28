@@ -98,6 +98,7 @@ describe.skipIf(!DATABASE_URL)('what is held, and what is left behind', () => {
     const goal = await store.openGoal(alice, { kind: 'find_listings' })
     const key = directionKey.search('spokeo', facts[0]!.id, lead!.id)
     await store.addIntents(alice, [{ direction: { key, kind: 'search_site', reason: 'found_fact', siteId: 'spokeo', nameId: facts[0]!.id, cityId: lead!.id, listingId: null, needsModel: false, rank: 1 }, chosenBy: 'lead', why: 'Fresno was on a listing', parentId: goal }])
+    await store.approveListing(alice, listing.id, true)
     await store.addIntents(alice, [{ direction: { key: directionKey.listing('opt_out', listing.id), kind: 'opt_out', reason: 'person_confirmed', siteId: 'spokeo', nameId: null, cityId: null, listingId: listing.id, needsModel: true, rank: 9 }, chosenBy: 'code' }])
     const job = (await store.claimIntent({ worker: 'test', leaseMs: 60_000, userId: alice, kinds: ['opt_out'] }))!
     expect((await store.beginSubmission(job.id, job.token)).ok).toBe(true)

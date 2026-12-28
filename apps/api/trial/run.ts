@@ -5,7 +5,7 @@
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { HANDOVER_ANSWERS, LISTING_ANSWERS, type InboundMail, type PeopleSearchReport, type Task } from '@sepia/contracts'
+import { HANDOVER_ANSWERS, LISTING_ANSWERS, LOOK_ANSWERS, type InboundMail, type PeopleSearchReport, type Task } from '@sepia/contracts'
 import { createPiHarness } from '@sepia/agent'
 import { createTestDatabase } from '@sepia/db/testing'
 import { createApp } from '../src/app.ts'
@@ -192,6 +192,11 @@ export async function runCase(c: TrialCase, mode: Mode, o: { world: World; model
           say(`  handed a search: ${t.handover.paste.site} -> ${mine ? 'pasted' : 'nothing'}`)
           if (mine) await call('POST', `/api/tasks/${id}/listing`, { url: mine.url })
           else await say_(HANDOVER_ANSWERS.nothing)
+        } else if (listing && t.options.includes(LOOK_ANSWERS.up)) {
+          seen.handed++
+          const up = (await world.state()).records.some((x) => x.url === listing.listingUrl && x.up)
+          say(`  asked to look: ${listing.siteId} -> ${up ? 'still there' : 'gone'}`)
+          await say_(up ? LOOK_ANSWERS.up : LOOK_ANSWERS.gone)
         } else if (listing && t.options.includes(LISTING_ANSWERS.done)) {
           seen.handed++
           const ok = await world.personSends(listing.siteId, listing.listingUrl)

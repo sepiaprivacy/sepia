@@ -10,11 +10,12 @@
 // called removed, and a removed listing that returns is opened again.
 
 import { auditFacts, optOutAutomatable, optOutTarget, peopleSearchSites, searchable, siteNeeds, type PeopleSearchSite } from '@sepia/broker-data/people-search'
-import { type AgainFor, AWAITING_MAIL, browserModelConfigured, checkScanBudget, handoffTask, NEEDS_LABEL, noteBudgetStop, noteScanShare, OPT_OUT_DUE, OPT_OUT_ROUNDS, PEOPLE_SEARCH_TURN_NOTE, PS_REF_PREFIX, readConfig, removalWaitingUsd, researchListings, searchVariants, type SharedLimit, splitName } from '@sepia/agent'
+import { type AgainFor, AWAITING_MAIL, browserModelConfigured, checkScanBudget, formDoor, handoffTask, NEEDS_LABEL, noteBudgetStop, noteScanShare, OPT_OUT_DUE, OPT_OUT_ROUNDS, PEOPLE_SEARCH_TURN_NOTE, PS_REF_PREFIX, readConfig, removalWaitingUsd, researchListings, searchVariants, type SharedLimit, splitName } from '@sepia/agent'
 import {
   ConfirmListingInput,
   HANDOVER_ANSWERS,
   LISTING_ANSWERS,
+  LOOK_ANSWERS,
   NotReadyError,
   SearchHintsInput,
   type FillResult,
@@ -43,7 +44,7 @@ import { pictureCache } from './app-version.ts'
 import { allowOtherNames, allowRemoval, allowSearch, type Refusal } from './identity.ts'
 import { listingPageLine, listingPageState, pagesShowManyNamesakes, samePage } from './people-search-proof.ts'
 import { isReviewProfile } from './review-ids.ts'
-import { wakeCase } from './case-removal.ts'
+import { applyLookAnswer, wakeCase } from './case-removal.ts'
 import { caseChanged, openRound, roomForRound } from './case-work.ts'
 import { closeWebQuestion, investigatorFor } from './investigator.ts'
 import { caseNow } from './case-now.ts'
@@ -510,6 +511,7 @@ export async function settleWaiting(deps: Deps, userId: string, now = Date.now()
   // A case looks at the listing first, and then decides (case-file.ts `listingState`).
   if ((await investigatorFor(deps, userId)) === 'on') return 0
   const waiting = await store.listListings(userId, ['awaiting_email'])
+  const all = waiting.length ? await store.listListings(userId) : []
   // Sites where a stopped opt-out may still get its email: mail from them that names no listing is closed unopened
   // (`peopleSearchRefFor`), so a missing email says nothing about the listings waiting there. They wait it out.
   const stoppedSites = waiting.length ? new Set((await store.listListings(userId, ['manual', 'rejected'])).filter((l) => stoppedAfterSending(l, now)).map((l) => l.siteId)) : new Set<string>()
@@ -526,7 +528,13 @@ export async function settleWaiting(deps: Deps, userId: string, now = Date.now()
       continue
     }
     const attempts = l.attempts + 1
-    if (attempts >= 2) {
+    const door = formDoor(l, all, now)
+    if (door === 'card') {
+      await store.setListingStatus(userId, l.id, 'confirmed', { attempts, retryAt: null, confirmMailAt: null })
+      await store.addEvent(userId, { actor: 'system', kind: 'ps_confirmation_missing', ref: null, summary: `${site.name} sent no usable confirmation email in two days, and its form does not let Sepia's browser in. You get the form on a card.`, data: { ...data, gaveUp: false } })
+      continue
+    }
+    if (attempts >= 2 || door === 'stuck') {
       await store.setListingStatus(userId, l.id, 'failed', { attempts, retryAt: null })
       await store.addEvent(userId, { actor: 'system', kind: 'ps_confirmation_missing', ref: null, summary: `${site.name} did not confirm the opt-out after two requests. Sepia stops here. A later scan shows whether your listing is gone.`, data: { ...data, gaveUp: true } })
       continue
@@ -1102,12 +1110,10 @@ export async function onListingSeen(deps: Deps, userId: string, site: PeopleSear
   }
   if (previous && SENT.includes(previous)) {
     if (deps.env.auditOnly || now - (listing.submittedAt ?? listing.approvedAt ?? now) < STILL_LISTED_GRACE_MS) return null
-    const attempts = listing.attempts + 1
-    const gaveUp = attempts >= OPT_OUT_ROUNDS
-    await store.setListingStatus(userId, listing.id, gaveUp ? 'failed' : 'confirmed', { attempts, retryAt: null, confirmMailAt: null })
+    const { attempts, gaveUp, next } = await stillUp(deps, userId, listing)
     // Given up: no card. The opt-outs went out and the site did not act; that is ours to look at (the health check
     // alerts the operator), not a chore for the person.
-    await store.addEvent(userId, { actor: 'system', kind: 'ps_still_listed', ref: null, summary: `Your listing on ${site.name} is still up after the opt-out.${gaveUp ? ' Sepia stops sending it. It is on our list to fix. You do not need to do anything.' : mode === 'dry_run' ? '' : ' Your agent is sending it again.'}`, data: { listingId: listing.id, siteId: site.id, attempts, gaveUp } })
+    await store.addEvent(userId, { actor: 'system', kind: 'ps_still_listed', ref: null, summary: `Your listing on ${site.name} is still up after the opt-out.${gaveUp ? ' Sepia stops sending it. It is on our list to fix. You do not need to do anything.' : mode === 'dry_run' ? '' : ` ${next}`}`, data: { listingId: listing.id, siteId: site.id, attempts, gaveUp } })
     return 'still_listed'
   }
   if (listing.status !== 'found' || listing.approved) return null
@@ -1124,6 +1130,18 @@ export async function onListingSeen(deps: Deps, userId: string, site: PeopleSear
   }
   if (ask) await askIsThisYou(deps, userId, site, listing, mode)
   return null
+}
+
+/**
+ * A listing that is still up after its opt-out: one more try did not work. It is due again, or, after the last round, given up. Where the
+ * form turned our browser away it is never due for that: the person gets the form on a card, and when they had it, it is given up.
+ */
+export async function stillUp(deps: Deps, userId: string, listing: ListingRecord): Promise<{ attempts: number; gaveUp: boolean; next: string }> {
+  const attempts = listing.attempts + 1
+  const door = formDoor(listing, await deps.store.listListings(userId), Date.now())
+  const gaveUp = door === 'stuck' || (door === 'open' && attempts >= OPT_OUT_ROUNDS)
+  await deps.store.setListingStatus(userId, listing.id, gaveUp ? 'failed' : 'confirmed', { attempts, retryAt: null, confirmMailAt: null })
+  return { attempts, gaveUp, next: door === 'card' ? "Its form does not let Sepia's browser in, so you get it on a card." : 'Your agent is sending it again.' }
 }
 
 /** Puts the "Is this you?" question about a listing in the person's queue. */
@@ -1280,6 +1298,12 @@ export async function applyListingTaskAnswer(deps: Deps, userId: string, taskId:
     }
     return true
   }
+  if ((Object.values(LOOK_ANSWERS) as (string | null)[]).includes(answer)) {
+    await applyLookAnswer(deps, userId, listing, taskId, answer)
+    // Still up: the removal goes on, in the case or, where the investigator is off, in a turn.
+    if (!(await wakeCase(deps, userId))) await wakeAgentIfDue(deps, userId)
+    return true
+  }
   if (answer === HANDOVER_ANSWERS.couldNot && listing.status === 'manual') {
     await deps.store.setListingStatus(userId, listing.id, 'failed', { needs: null, retryAt: null })
     await deps.store.addEvent(userId, { actor: 'user', kind: 'ps_handoff_failed', ref: null, summary: `${site?.name ?? 'A site'}'s removal form did not work for you either. Your agent looks for another way.`, data: { listingId: listing.id, siteId: listing.siteId } })
@@ -1378,7 +1402,9 @@ export async function requeueFailedListings(deps: Deps, siteId: string): Promise
   const failed = await deps.store.failedListings(siteId)
   for (const l of failed) {
     await deps.store.setListingStatus(l.userId, l.id, 'confirmed', { attempts: 0, retryAt: null, needs: null })
-    await deps.store.addEvent(l.userId, { actor: 'system', kind: 'ps_requeued', ref: null, summary: `We are trying ${site.name}'s opt-out again.`, data: { listingId: l.id, siteId } })
+    // A form that turned our browser away stays closed to it, whoever asks. The person gets one more card.
+    await deps.store.noteForm(l.userId, l.id, { cardAt: null })
+    await deps.store.addEvent(l.userId, { actor: 'system', kind: 'ps_requeued', ref: null, summary: `We are trying ${site.name}'s opt-out again.${l.formClosedAt !== null ? " Its form does not let Sepia's browser in, so you get it on a card." : ''}`, data: { listingId: l.id, siteId } })
   }
   for (const userId of new Set(failed.map((l) => l.userId))) await wakeAgentIfDue(deps, userId)
   return failed.length

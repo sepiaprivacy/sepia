@@ -472,6 +472,25 @@ describe.skipIf(!DATABASE_URL)('the investigator', { timeout: 60_000 }, () => {
       expect((await listings()).map((l) => [l.siteId, l.status])).toEqual([[A, 'found']])
     })
 
+    it('nor is a possible one: code has to read the same, or the person says so', async () => {
+      await start({ found: one, hints: { relatives: [] } })
+      browser.pageScript = () => ['Dale Lindsey, age 46', 'Lives in Reno, NV', 'Age 71']
+      model.always(report({ name: { text: 'Dale Lindsey', line: 1 }, age: { years: 71, line: 3 } }))
+      await scan()
+      expect((await jobs()).find((j) => j.kind === 'open_listing')).toMatchObject({ status: 'done', outcome: 'still_unclear' })
+      expect((await listings()).map((l) => [l.siteId, l.status, l.verdict])).toEqual([[A, 'found', 'possible']])
+      expect((await tasks()).map((t) => t.kind)).toContain('confirm_listing')
+    })
+
+    it('one that code rules out too goes', async () => {
+      await start({ found: one, hints: { relatives: [] } })
+      browser.pageScript = () => ['Dale Lindsey', 'Age 71', 'Lives in Tulsa, OK']
+      model.always(report({ name: { text: 'Dale Lindsey', line: 1 }, age: { years: 71, line: 2 }, places: [{ text: 'Tulsa, OK', line: 3 }] }))
+      await scan()
+      expect((await jobs()).find((j) => j.kind === 'open_listing')).toMatchObject({ status: 'done', outcome: 'settled_no' })
+      expect(await listings()).toEqual([])
+    })
+
     it('a page about somebody else still goes, and so does one that is really away', async () => {
       await start({ found: (s) => (s === A || s === B ? [person(s, 'dale', { age: null })] : undefined) })
       browser.pageScript = (req) => (req.url.includes(getSite(A)!.domains[0]!) ? ['Orla Tarrow', 'Age 46'] : { outcome: 'read', lines: [{ text: 'Nothing here', kind: 'main' }], proof: { startUrl: req.url, finalUrl: req.url, pageTitle: null, startedAt: 1, finishedAt: 2, answer: null, httpStatus: 404, browser: 'local' } as never })
@@ -519,6 +538,40 @@ describe.skipIf(!DATABASE_URL)('the investigator', { timeout: 60_000 }, () => {
       // Plain code went on. Sites only a model can read are said to wait.
       expect(new Set(browser.searches.map(siteOf)).size).toBeGreaterThanOrEqual(plain.length)
       expect((await h.call('GET', '/api/people-search')).json.sites.some((x: any) => x.status === 'pending')).toBe(true)
+    })
+    /** A listing they said yes to before the round, on a site whose form a model fills. */
+    const theirs = async (usd: number) => {
+      browser.script = () => ({ outcome: 'submitted', costUsd: usd, model: 'any/model', steps: 5, sameNameShown: 0 })
+      await h.deps.store.updateCustomer('local', { status: 'active', firstLettersApprovedAt: Date.now() })
+      const { listing } = await h.deps.store.upsertListing('local', { siteId: A, listingUrl: `https://www.${getSite(A)!.domains[0]}/dale`, verdict: 'match', details: { name: 'Dale Lindsey', age: 46, locations: ['Reno, NV'], relatives: [], phones: [], reasons: [], facts: [], missing: [] }, screenshot: null, scanId: 'before', now: Date.now() })
+      await h.deps.store.approveListing('local', listing.id, true)
+      await h.deps.store.setListingStatus('local', listing.id, 'confirmed')
+    }
+    const APPROVE = { PEOPLE_SEARCH_MODE: 'approve', INVESTIGATOR_WORKERS: '4', BROWSER_STEP_COST_USD: '0.01' }
+    it('a removal form of the round counts too, and paid searching stops for it', async () => {
+      await start({ env: { ...APPROVE, INVESTIGATOR_ROUND_USD: '0.3' }, lead: false })
+      priced(0.09)
+      await theirs(0.2)
+      const s = await scan()
+      expect(browser.calls).toHaveLength(1)
+      const spent = await h.deps.store.spentFor('local', s.id)
+      expect(spent.opt_out).toBeCloseTo(0.2)
+      expect(Object.values(spent).reduce((n, x) => n + x!, 0)).toBeLessThanOrEqual(0.3)
+      expect(s.round!.ended).toBe('budget')
+      expect(new Set(browser.searches.map(siteOf)).size).toBeGreaterThanOrEqual(plain.length)
+    })
+    it('and no limit of the round ever holds back a removal they approved', async () => {
+      await start({ env: { ...APPROVE, INVESTIGATOR_ROUND_USD: '0.05' }, lead: false })
+      priced(0.09)
+      await theirs(0.4)
+      const s = await scan()
+      expect(browser.calls).toHaveLength(1)
+      expect((await h.deps.store.spentFor('local', s.id)).scan ?? 0).toBe(0)
+      expect((await listings()).find((l) => l.siteId === A)!.status).toMatch(/awaiting_email|submitted/)
+      // A form sent after the round is over belongs to no round.
+      await new Promise((r) => setTimeout(r, 5))
+      await h.deps.store.addSpend('local', { kind: 'opt_out', model: 'any/model', usd: 1 })
+      expect((await h.deps.store.spentFor('local', s.id)).opt_out).toBeCloseTo(0.4)
     })
     it('a second try on the stronger model has to fit too', async () => {
       await start({ env: { INVESTIGATOR_ROUND_USD: '0.1', BROWSER_MODEL_STRONG: 'strong', BROWSER_STEP_COST_USD: '0.01' }, lead: false, found: () => 'failed' })
@@ -739,6 +792,34 @@ describe.skipIf(!DATABASE_URL)('the investigator', { timeout: 60_000 }, () => {
     expect((await h.deps.store.listIntents('local')).filter((j) => ['open', 'queued'].includes(j.status))).toEqual([])
   })
 
+  describe('stopped for everybody by the operator', () => {
+    it('the round ends, nothing more is done, and it goes on when it is let go again', async () => {
+      await start({ lead: false })
+      const { investigatorFor } = await import('../src/investigator.ts')
+      const { caseTick, startInvestigator, stopInvestigator } = await import('../src/case-work.ts')
+      expect((await h.call('POST', '/api/people-search/scan')).status).toBe(200)
+      await h.deps.jobs.drain('people-search-scan')
+      await h.deps.jobs.drain('case-lead')
+      const visits = browser.searches.length
+      expect(await stopInvestigator(h.deps, 'it asks too much')).toMatchObject({ rounds: 1, left: 0 })
+      expect(await investigatorFor(h.deps, 'local')).toBe('off')
+      expect(await h.deps.store.latestScan('local')).toMatchObject({ status: 'failed', round: { ended: 'stopped' } })
+      expect((await h.deps.store.listIntents('local')).filter((j) => ['open', 'queued', 'running'].includes(j.status))).toEqual([])
+      await drain()
+      await caseTick(h.deps)
+      await drain()
+      expect(browser.searches).toHaveLength(visits)
+      // Twice is no harm.
+      expect(await stopInvestigator(h.deps, '')).toMatchObject({ rounds: 0 })
+      await startInvestigator(h.deps)
+      expect(await investigatorFor(h.deps, 'local')).toBe('on')
+      expect((await scan()).status).toBe('done')
+      h.deps.env.investigator.mode = 'shadow'
+      await stopInvestigator(h.deps, '')
+      expect(await investigatorFor(h.deps, 'local')).toBe('off')
+    })
+  })
+
   it('withdrawing or pausing in the middle stops the visits at once', async () => {
     await start({ lead: false })
     const real = browser.search.bind(browser)
@@ -823,5 +904,14 @@ describe.skipIf(!DATABASE_URL)('the investigator', { timeout: 60_000 }, () => {
     expect([first!.status, second!.status]).toEqual(['done', 'done'])
     expect(first!.round).toMatchObject({ ended: 'nothing_left' })
     expect(second!.round).toBeNull()
+    // The operator's stop stands over the list. INVESTIGATOR=off alone does not: that is how one account is switched on.
+    const { investigatorFor } = await import('../src/investigator.ts')
+    const { startInvestigator, stopInvestigator } = await import('../src/case-work.ts')
+    const modes = () => Promise.all(ids.map((id) => investigatorFor(h.deps, id)))
+    expect(await modes()).toEqual(['on', 'off'])
+    await stopInvestigator(h.deps, 'why')
+    expect(await modes()).toEqual(['off', 'off'])
+    await startInvestigator(h.deps)
+    expect(await modes()).toEqual(['on', 'off'])
   })
 })

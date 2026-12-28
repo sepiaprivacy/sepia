@@ -201,6 +201,18 @@ How to update: [docs/self-host.md](docs/self-host.md#updating).
 
 ### Fixed
 
+- **A relative's city, phone number or age is never taken for yours.** On a listing's own page they count only where they are clearly the person's. What stands on
+  the line or in the card of somebody else, below any other name, or could be either's, proves nothing. Listings may be asked about that were called yours before. When a listing you approved
+  is looked at again, a detail that cannot be told to be yours is not held against it: the removal goes on, and you are not asked twice.
+- **No letter, form or link goes out after a yes was taken back.** When an address shows somebody else or your legal name changed, waiting steps for that listing
+  are called off, and a letter reads the yes again right before it goes, as forms and links did.
+- **One reading of a page by a model no longer deletes a "possible" listing.** Plain code has to read the same, or you are asked.
+- **A form that asks for a human check or refuses our browser is not gone back to**, with the investigator off too. Before, it was tried again 1, 3 and 7 days
+  later. You get the form on a card, once, ready for your own browser. If something was pressed before the check, Sepia waits for the site's email first, because a request may have
+  gone out. Still up after you sent it, it goes to the operator's list. The database gets two columns for this (`form_closed_at`, `form_card_at`), filled from what is known.
+- **When the form went out and none of our looks could read the page,** you are asked to look yourself, and the company gets a letter where it takes one. Before, nothing followed.
+- A listing whose page answers 404 or 410 and names nobody of that surname counts as gone when it is looked at after an opt-out.
+- **An opt-out can no longer make an account, sign in or pay, whatever a model wants.** The browser service refuses the addresses, fields and buttons for that. Update it together with the API.
 - **A model that searches a site sees where its links lead.** It never did, so on sites plain code cannot read it had to guess the address of a listing.
   What it reports is now checked against the page: an address or a detail the page does not print is dropped, and a listing it left out is added.
 - **A web form is never sent twice in one go.** When a form came back unchanged, a browser model could press "send" again.
@@ -248,6 +260,9 @@ How to update: [docs/self-host.md](docs/self-host.md#updating).
 
 - The health check also emails when requests sit on the stuck list, replies wait for a sender decision, or
   people-search opt-outs were given up on, for three days or more.
+- **`ops investigator stop [reason]`** stops the investigator for everybody at once, accounts in `INVESTIGATOR_ALLOW` included, without a restart. `ops investigator start` lets it
+  work again, and `ops status` says which it is. `INVESTIGATOR=off` still leaves it on for that list.
+- `INVESTIGATOR_ROUND_USD` now counts the removal forms and mailed links of a round too. Paid searching stops sooner for them. No approved removal waits for this limit.
 - New commands: `people-search retry <site id>`, `ops clear-stop <profile id>`.
 - This update has a database migration: run `pnpm --filter @sepia/api migrate` after updating.
 

@@ -739,6 +739,13 @@ export function factProves(fact: { confirmedByPerson: boolean; rejectedByPerson?
   return !fact.rejectedByPerson && (fact.confirmedByPerson || independentSources(fact.provenOn) >= 2)
 }
 
+/** Details a page prints that cannot be told to be its person's: they may be a relative's or a neighbour's. */
+export interface Elsewhere {
+  locations: string[]
+  ages: number[]
+  phones: string[]
+}
+
 /**
  * Is what a listing's address shows now still the record it showed before? A site can reuse an address: the next
  * person with that name moves into the slot once a record is removed, or the link only meant "third result". So an
@@ -746,8 +753,10 @@ export function factProves(fact: { confirmedByPerson: boolean; rejectedByPerson?
  * a different name, an age three or more years off, another middle name or suffix means another person. Where that
  * leaves it open, the two must share a city or a relative, unless one of them shows neither.
  * `readAt` is when `before` was read, so its age is compared as a birth year.
+ * `elsewhere`: what the page prints too, though it is unclear whose it is. It never proves who somebody is, but a detail
+ * we knew that is still on the page is no sign of another person either.
  */
-export function sameRecord(before: MatchCandidate, after: MatchCandidate, opts: { now?: number; readAt?: number } = {}): boolean {
+export function sameRecord(before: MatchCandidate, after: MatchCandidate, opts: { now?: number; readAt?: number; elsewhere?: Elsewhere } = {}): boolean {
   const now = opts.now ?? Date.now()
   if (nameStrength(before.name, after.name) < 2) return false
   const places = (c: MatchCandidate) => c.locations.map(parsePlace).filter((p) => p.city)
@@ -767,5 +776,14 @@ export function sameRecord(before: MatchCandidate, after: MatchCandidate, opts: 
   const shows = (c: MatchCandidate) => places(c).length > 0 || c.relatives.length > 0
   if (!shows(before) || !shows(after)) return true
   const samePlace = places(after).some((p) => places(before).some((q) => p.city === q.city && (!p.state || !q.state || p.state === q.state)))
-  return samePlace || after.relatives.some((r) => before.relatives.some((k) => nameStrength(k, r) === 2))
+  if (samePlace || after.relatives.some((r) => before.relatives.some((k) => nameStrength(k, r) === 2))) return true
+  const e = opts.elsewhere
+  if (!e) return false
+  const digits = (p: string) => p.replace(/\D/g, '').slice(-10)
+  const years = asProfile.birthYear ? new Date(now).getUTCFullYear() - asProfile.birthYear : null
+  return (
+    e.locations.map(parsePlace).some((p) => places(before).some((q) => p.city === q.city && (!p.state || !q.state || p.state === q.state))) ||
+    (years !== null && e.ages.some((a) => Math.abs(a - years) <= 1)) ||
+    e.phones.some((p) => (before.phones ?? []).some((k) => digits(k).length === 10 && digits(k) === digits(p)))
+  )
 }

@@ -7,8 +7,20 @@ import { loginsFor } from './notices.ts'
 import { isReviewProfile } from './review-ids.ts'
 import type { Deps } from './wiring.ts'
 
-/** INVESTIGATOR for this person: `on` for an account on INVESTIGATOR_ALLOW, else what the switch says. */
+/** The operator's switch in the database (`ops investigator stop`). It stands over every setting, and every process obeys it at once. */
+export const INVESTIGATOR_STOP_STATE = 'investigator_stopped'
+/** Null: it was never used. `at`: when it was last turned, either way. */
+export async function investigatorStop(deps: Pick<Deps, 'store'>): Promise<{ on: boolean; reason: string; at: number } | null> {
+  const v = (await deps.store.getOpsState(INVESTIGATOR_STOP_STATE))?.value
+  return v ? { on: v.on === true, reason: typeof v.reason === 'string' ? v.reason : '', at: Number(v.at) || 0 } : null
+}
+
+/** INVESTIGATOR for this person: `on` for an account on INVESTIGATOR_ALLOW, else what the switch says. `off` for everybody once stopped. */
 export async function investigatorFor(deps: Pick<Deps, 'env' | 'store'>, userId: string): Promise<InvestigatorMode> {
+  const mode = await settingFor(deps, userId)
+  return mode !== 'off' && (await investigatorStop(deps))?.on ? 'off' : mode
+}
+async function settingFor(deps: Pick<Deps, 'env' | 'store'>, userId: string): Promise<InvestigatorMode> {
   const { mode, allow } = deps.env.investigator
   if (deps.env.auditOnly || isReviewProfile(userId)) return 'off'
   if (mode === 'on' || !allow.length) return mode

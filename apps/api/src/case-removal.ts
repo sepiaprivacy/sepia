@@ -5,15 +5,16 @@
 //   recheck            the listing's page again. Gone: also a fresh search of the site for the same person
 //   send_letter        the first deletion letter to the company, ahead of its turn
 //   hand_over_removal  a card with the page, what to type and a button, for a site that turns our browser away
+//   hand_over_look     a card that asks whether the listing is still there, when none of our looks could read its page
 //   hand_over_search   a ready search the person opens themselves, and a place for the address they find
 //
 // The lead chooses between them (case-work.ts). What must hold whoever chooses is here and in the store: the person's
 // consent and plan read again right before anything goes out, one key per submission, no second try while the first is
 // unclear, and "gone" only from a page that says so.
 
-import { browserModelConfigured, checkBudget, handoffTask, isPeopleSearchRef, listingIdOfRef, NEEDS_LABEL, OPT_OUT_ROUNDS, optOutValues, readConfig, UNCONFIRMED_WAIT_DAYS, verifyPage, type RemovalEnd } from '@sepia/agent'
+import { browserModelConfigured, checkBudget, handoffTask, isPeopleSearchRef, listingIdOfRef, mayHaveGoneOut, NEEDS_LABEL, OPT_OUT_ROUNDS, optOutValues, readConfig, UNCONFIRMED_WAIT_DAYS, verifyPage, type RemovalEnd } from '@sepia/agent'
 import { coveredWith, optOutTarget, searchable, siteNeeds, type PeopleSearchSite } from '@sepia/broker-data/people-search'
-import { HANDOVER_ANSWERS, LISTING_ANSWERS, WEB_ENGINE_NAMES, type CaseEvidence, type Task, type TaskHandover, type WebEngine } from '@sepia/contracts'
+import { HANDOVER_ANSWERS, LISTING_ANSWERS, LOOK_ANSWERS, WEB_ENGINE_NAMES, type CaseEvidence, type Task, type TaskHandover, type WebEngine } from '@sepia/contracts'
 import { composeWebQuery, RECHECK_DAYS, sameRecord } from '@sepia/core'
 import { normalizeListingUrl, type ClaimedIntent, type Customer, type IntentResult, type ListingRecord, type RecoveredIntent } from '@sepia/db'
 import { mayAct } from './authorization.ts'
@@ -21,9 +22,10 @@ import { removalAccess, sharedLimitOf } from './billing.ts'
 import { awayUntil, clearingSearches, FROM_PERSON, judgeFor, knownPerson, letterBrokerFor, listingState, loadCase, nameIsCommon, onSite, pagesShut, queryable, queryFacts, takesCity, variantsFor, type CaseFile, type JobDetail } from './case-file.ts'
 import { calledOff, noAnswer, place, placeOf, roomFor, siteResult, stillWanted } from './case-work.ts'
 import { allowRemoval } from './identity.ts'
-import { investigatorFor } from './investigator.ts'
-import { listingPageLine, listingPageState, samePage, type PageState } from './people-search-proof.ts'
-import { ANSWERED, awaitsApproval, MAX_LISTINGS, scanMayUseAi, searchWithRetry, SENT } from './people-search.ts'
+import { investigatorFor, investigatorStop } from './investigator.ts'
+import { listingPageLine, listingPageState, pageIsAway, samePage, type PageState } from './people-search-proof.ts'
+import { ANSWERED, awaitsApproval, MAX_LISTINGS, scanMayUseAi, searchWithRetry, SENT, stillUp } from './people-search.ts'
+import { TURN_EXPIRE_SECONDS } from './jobs.ts'
 import { withLock } from './runtime.ts'
 import { getSite } from './sites.ts'
 import type { Deps } from './wiring.ts'
@@ -69,11 +71,22 @@ const toResult = (r: RemovalEnd): IntentResult => ({
   ...(r.evidence ? { evidence: r.evidence } : {}), ...(r.submission ? { submission: r.submission } : {}), ...(r.costUsd ? { costUsd: r.costUsd } : {}), ...(r.retryAt ? { retryAt: r.retryAt } : {}),
 })
 
+/**
+ * The operator let the investigator go again a moment ago. A turn that began before still sends forms itself, perhaps for this very
+ * listing: the case waits until it is over. Turns that begin later leave these listings alone.
+ */
+async function turnStillRuns(deps: Deps, userId: string): Promise<boolean> {
+  const stop = await investigatorStop(deps)
+  if (!stop || stop.on || Date.now() - stop.at > TURN_EXPIRE_SECONDS * 1000) return false
+  return !(await withLock(deps, `sepia-turn:${userId}`, async () => {}))
+}
+
 /** The last checks before something goes out in the person's name. The store reads the signature once more with the key. */
 async function mayGoOut(deps: Deps, job: ClaimedIntent, needsModel: boolean): Promise<IntentResult | null> {
   if (!(await stillWanted(deps, job))) return calledOff()
   const now = await removalStanding(deps, job.userId)
   if (now.state !== 'on') return { status: 'put_back', outcome: `removal_${now.state}`, retryAt: Date.now() + 15 * MINUTE }
+  if (await turnStillRuns(deps, job.userId)) return { status: 'put_back', outcome: 'busy', retryAt: Date.now() + 5 * MINUTE }
   return needsModel && !now.model ? { status: 'put_back', outcome: 'budget', retryAt: Date.now() + 60 * MINUTE } : null
 }
 
@@ -160,10 +173,14 @@ export async function letterJob(deps: Deps, job: ClaimedIntent): Promise<IntentR
   const broker = customer?.jurisdiction ? letterBrokerFor(site, customer.jurisdiction) : undefined
   if (!broker) return ended('no_address', 'the company has no address for letters')
   let r: RemovalEnd | undefined
+  let approved = false
   const free = await withLock(deps, `sepia-turn:${userId}`, async () => {
-    r = await deps.removal.firstLetter({ userId, brokerId: broker.id, begin: () => store.beginSubmission(job.id, job.token) })
+    // The letter is about this listing. Code can take the yes back too: the address shows somebody else, or the legal name changed.
+    approved = (await store.getListing(userId, job.listingId!))?.approved === true
+    if (approved) r = await deps.removal.firstLetter({ userId, brokerId: broker.id, begin: () => store.beginSubmission(job.id, job.token), ready: () => mayStillGoOut(deps, job) })
   })
   if (!free) return { status: 'put_back', outcome: 'busy', retryAt: Date.now() + 3 * MINUTE }
+  if (!approved) return ended('answered_meanwhile', 'the yes to that listing was taken back')
   const sent = r!.ref && r!.status === 'done' ? await store.lastOutbound(userId, r!.ref) : null
   return toResult({ ...r!, ...(sent ? { evidence: { kind: 'message', id: sent.id } } : {}) })
 }
@@ -197,10 +214,13 @@ export async function recheckJob(deps: Deps, job: ClaimedIntent, c: CaseFile): P
   let verdict: PageState = page.outcome === 'read' ? listingPageState(text, names, site, moved) : 'unreadable'
   // A name in a side box ("others named so") is not this listing.
   if (verdict === 'listed' && listingPageState(page.lines.flatMap((l) => (l.kind === 'main' ? [l.text] : [])).join('\n'), names, site, moved) !== 'listed') verdict = 'unreadable'
+  // Not found, by its status: the same proof `openListing` takes, and never where the page names somebody of that name.
+  if (page.outcome === 'read' && verdict === 'unreadable' && pageIsAway(page.proof?.httpStatus, text, names)) verdict = 'gone'
   if (verdict === 'listed') {
     // An address is not a person: another record there now is asked about, never removed on the old yes.
-    const { candidate } = await verifyPage({ harness: null, model: '', maxCostUsd: 0, lines: page.lines, names, relatives: listing.relatives })
-    if (candidate && !sameRecord(listing, candidate, { now: c.now, readAt: listing.lastSeenAt })) {
+    // Another one only where nothing we knew is on the page any more, or a detail that is clearly theirs does not fit.
+    const { candidate, elsewhere } = await verifyPage({ harness: null, model: '', maxCostUsd: 0, lines: page.lines, names, relatives: listing.relatives })
+    if (candidate && !sameRecord(listing, candidate, { now: c.now, readAt: listing.lastSeenAt, elsewhere })) {
       const id = await store.addSearchAttempt(userId, { scanId: c.scanId, siteId: site.id, listingId: listing.id, label: '', outcome: 'read', notes: '', screenshot: null, proof: { startUrl: listing.listingUrl, finalUrl, pageTitle: null, searchedName: listing.name, searchedPlace: null, startedAt, finishedAt: Date.now(), answer: null, browser: page.proof?.browser ?? null } })
       // Drops the old yes, keeps what the address shows now, and asks (`place`).
       await place(deps, c, judgeFor(deps, c), site, { ...candidate, phones: candidate.phones ?? [], listingUrl: listing.listingUrl, screenshot: page.screenshot })
@@ -219,6 +239,7 @@ export async function recheckJob(deps: Deps, job: ClaimedIntent, c: CaseFile): P
     await settle(deps, userId, listing.id, 'sent', attemptId)
     await store.setListingStatus(userId, listing.id, 'removed')
     // It went without the step the person had a card for: nothing is asked of them any more.
+    // The question whether it is still there closed with the status.
     if (listing.status === 'manual' && listing.taskId && c.openTasks.has(listing.taskId)) await store.resolveTask(userId, listing.taskId, null)
     const again = await searchAfresh(deps, job, c, site, listing).catch((err) => (deps.log.error('the search after a removal failed', { userId, siteId: site.id, err }), { found: null, costUsd: 0 }))
     const more = { none: ` A new search of ${site.name} did not show you either.`, other: ` A new search of ${site.name} showed another listing that may be you.`, same: ` ${site.name}'s search still names it; that usually goes by itself.` }
@@ -234,14 +255,18 @@ export async function recheckJob(deps: Deps, job: ClaimedIntent, c: CaseFile): P
     // Sites take days. It is sent again only when nobody knew whether it had gone, or after the last planned look.
     const over = state.removal === 'unclear' || state.rechecks + 1 >= RECHECK_DAYS.length
     if (!over) return { status: 'done', outcome: 'still_there', evidence, ...said(`{L:${listing.id}} is still up; sites take days, so it is looked at again`) }
-    const attempts = listing.attempts + 1
-    const gaveUp = attempts >= OPT_OUT_ROUNDS
-    await store.setListingStatus(userId, listing.id, gaveUp ? 'failed' : 'confirmed', { attempts, retryAt: null, confirmMailAt: null })
-    await store.addEvent(userId, { actor: 'system', kind: 'ps_still_listed', ref: null, summary: `Your listing on ${site.name} is still up after the opt-out. ${gaveUp ? 'The form does not help there, so your agent looks for another way.' : 'Your agent sends it again.'}`, data: { listingId: listing.id, siteId: site.id, attempts, gaveUp } })
+    const attempts = await outlived(deps, userId, listing, site, 'system')
     return { status: 'done', outcome: 'outlived_opt_out', evidence, ...said(`{L:${listing.id}} is still up, so that try did not work (${attempts} of ${OPT_OUT_ROUNDS})`) }
   }
   const away = page.outcome === 'captcha_failed' ? 'human_check' : page.outcome === 'blocked' ? 'refused' : 'unreadable'
   return { status: 'failed', outcome: away, evidence, ...said(away === 'unreadable' ? 'the page could not be read as an answer; it is looked at again later' : `the site does not let us look${listing.status === 'opted_out' ? '; it did confirm the removal' : ''}. That proves nothing either way`) }
+}
+
+/** Seen still up after its opt-out, by us or by the person: that try did not work. Returns how many did not. */
+async function outlived(deps: Deps, userId: string, listing: ListingRecord, site: PeopleSearchSite, by: 'system' | 'user'): Promise<number> {
+  const { attempts, gaveUp, next } = await stillUp(deps, userId, listing)
+  await deps.store.addEvent(userId, { actor: by, kind: 'ps_still_listed', ref: null, summary: `${by === 'user' ? `You looked: your listing on ${site.name}` : `Your listing on ${site.name}`} is still up after the opt-out. ${gaveUp ? 'The form does not help there, so your agent looks for another way.' : next}`, data: { listingId: listing.id, siteId: site.id, attempts, gaveUp } })
+  return attempts
 }
 
 /**
@@ -296,13 +321,44 @@ export async function handOverRemovalJob(deps: Deps, job: ClaimedIntent, c: Case
   if ((await removalStanding(deps, userId)).state !== 'on') return { status: 'put_back', outcome: 'removal_waits', retryAt: Date.now() + 15 * MINUTE }
   const blocker = siteNeeds(site)
   const needs = blocker === 'phone' || blocker === 'account' ? blocker : 'site'
-  const card = handoffTask(needs, site)
+  const card = handoffTask(needs, site, { sent: mayHaveGoneOut(listing) })
   const also = coveredWith(site).filter((s) => c.listings.some((l) => l.siteId === s.id && l.approved && l.status !== 'removed')).map((s) => s.name)
   const id = await store.addTask(userId, { ref: null, ...card, body: also.length ? `${card.body} The company says one request there also covers ${also.join(' and ')}.` : card.body })
   await store.setListingStatus(userId, listing.id, 'manual', { needs, retryAt: null })
   await store.setListingTask(userId, listing.id, id)
+  if (needs === 'site') await store.noteForm(userId, listing.id, { cardAt: Date.now() })
   await store.addEvent(userId, { actor: 'agent', kind: 'ps_handoff', ref: null, summary: `${site.name}'s opt-out needs ${NEEDS_LABEL[needs]}. A card has everything ready.`, data: { listingId: listing.id, siteId: site.id, reason: needs } })
   return { status: 'done', outcome: 'handed_over', evidence: { kind: 'task', id }, ...said(`the person has a card for {L:${listing.id}} with the page and what to type`) }
+}
+
+/** Asks the person to look with their own browser. The request went out, and that nobody of ours could look is no word against it. */
+export async function handOverLookJob(deps: Deps, job: ClaimedIntent, c: CaseFile): Promise<IntentResult> {
+  const { store } = deps
+  const { userId } = c
+  const site = getSite(job.siteId!)!
+  const listing = await store.getListing(userId, job.listingId!)
+  if (!listing?.approved || !SENT.includes(listing.status)) return ended('answered_meanwhile', 'there is nothing to look at any more')
+  if ((await removalStanding(deps, userId)).state !== 'on') return { status: 'put_back', outcome: 'removal_waits', retryAt: Date.now() + 15 * MINUTE }
+  const id = await store.addTask(userId, {
+    ref: null, kind: 'question', title: `Is your listing on ${site.name} still there?`,
+    body: `We asked ${site.name} to remove this listing. We looked at its page several times since and could not read it, so we do not know whether it is gone. Your own browser may show it. Open the page and tell us what you see.`,
+    options: Object.values(LOOK_ANSWERS),
+  })
+  await store.setListingTask(userId, listing.id, id)
+  await store.addEvent(userId, { actor: 'agent', kind: 'ps_handoff', ref: null, summary: `Sepia could not read the page of your listing on ${site.name}, so it cannot say whether the listing is gone. A card asks you to look.`, data: { listingId: listing.id, siteId: site.id, reason: 'look' } })
+  return { status: 'done', outcome: 'handed_over', evidence: { kind: 'task', id }, ...said(`the person was asked to look at {L:${listing.id}} with their own browser`) }
+}
+
+/** What they saw. "Gone" is their word and is kept as that: only a page we read ourselves proves it. */
+export async function applyLookAnswer(deps: Deps, userId: string, listing: ListingRecord, taskId: string, answer: string | null): Promise<void> {
+  const site = getSite(listing.siteId)
+  // Something else has settled it since the card went up.
+  if (!site || !listing.approved || !SENT.includes(listing.status)) return
+  // Asked about an earlier request: what they saw says nothing about the one that went out since.
+  const askedAt = (await deps.store.getTask(userId, taskId))?.createdAt ?? 0
+  if (listing.submittedAt !== null && askedAt < listing.submittedAt) return
+  if (answer === LOOK_ANSWERS.up) await outlived(deps, userId, listing, site, 'user')
+  else await deps.store.addEvent(userId, { actor: 'user', kind: 'ps_looked_yourself', ref: null, summary: answer === LOOK_ANSWERS.gone ? `You looked at your listing on ${site.name} and saw that it is gone. Sepia could not read the page itself.` : `You looked at your listing on ${site.name} and could not tell whether it is still there.`, data: { listingId: listing.id, siteId: site.id, gone: answer === LOOK_ANSWERS.gone } })
 }
 
 export async function handOverSearchJob(deps: Deps, job: ClaimedIntent, c: CaseFile): Promise<IntentResult> {
@@ -355,9 +411,15 @@ export async function searchSiteOf(deps: Pick<Deps, 'store'>, userId: string, ta
 }
 
 /** What a card that hands over a step shows besides its text. Made when it is looked at, so nothing personal is kept on the card. */
-export async function presentHandover(deps: Deps, userId: string, task: Task, listing: ListingRecord | null): Promise<{ link: Task['link']; handover: TaskHandover; outcomes: Record<string, string> } | null> {
+export async function presentHandover(deps: Deps, userId: string, task: Task, listing: ListingRecord | null): Promise<{ link: Task['link']; handover: TaskHandover | null; outcomes: Record<string, string> } | null> {
   if (listing) {
     const site = getSite(listing.siteId)
+    if (site && task.options.includes(LOOK_ANSWERS.up))
+      return {
+        link: { label: `Open the listing on ${site.name}`, url: listing.listingUrl },
+        handover: null,
+        outcomes: { [LOOK_ANSWERS.gone]: 'We note that you saw it gone. We do not count it as proven, because we could not read the page ourselves.', [LOOK_ANSWERS.up]: 'We ask for its removal again, or look for another way.', [LOOK_ANSWERS.unsure]: 'We note that. It proves nothing either way.' },
+      }
     const profile = listing.needs === 'site' && listing.status === 'manual' ? await deps.store.getProfile(userId) : null
     if (!site || !profile) return null
     const values = optOutValues(profile, listing.listingUrl, site, site.formRequires ? await deps.store.getSearchHints(userId) : {})

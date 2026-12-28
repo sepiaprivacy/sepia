@@ -52,7 +52,7 @@ export interface RemovalWork {
   optOut(o: { userId: string; listingId: string; begin: BeginSubmission; ready?: () => Promise<boolean> }): Promise<RemovalEnd>
   confirmLink(o: { userId: string; listingId: string; begin: BeginSubmission; ready?: () => Promise<boolean> }): Promise<RemovalEnd>
   /** The first deletion letter to one company, ahead of its turn in the daily queue and counted like any other. Not beside an agent turn. */
-  firstLetter(o: { userId: string; brokerId: string; begin: BeginSubmission }): Promise<RemovalEnd>
+  firstLetter(o: { userId: string; brokerId: string; begin: BeginSubmission; ready?: () => Promise<boolean> }): Promise<RemovalEnd>
 }
 
 /** Listings an opt-out may be sent for: approved, and not settled, handed on or somebody else's. */
@@ -125,6 +125,7 @@ export function createRemovalWork(deps: Omit<AgentRunnerDeps, 'harness'> & { har
     const needs = siteNeeds(site)
     if (needs === 'inactive') return failed('site_gone', 'that site no longer runs a people search')
     if (needs) return hand(turn, listing, site, needs)
+    if (listing.formClosedAt != null) return failed('form_shut', "the site's form turned our browser away before; it is not opened again")
     if (!urlOnSite(listing.listingUrl, site)) return failed('bad_address', "the listing's address is not on that site")
     const details = (await store.getSearchHints?.(userId)) ?? {}
     const hints = site.formRequires ? details : {}
@@ -145,6 +146,9 @@ export function createRemovalWork(deps: Omit<AgentRunnerDeps, 'harness'> & { har
     const note = (kind: string, summary: string, data: Record<string, unknown> = {}) => store.addEvent(userId, { actor: 'agent', kind, ref: null, summary, data: { listingId, siteId: site.id, ...data } })
 
     if (result.outcome === 'unavailable' && !maybeSent(result)) return { status: 'retry', outcome: 'our_side', said: 'our own browser was not available; nothing was sent', submission: 'not_sent', retryAt: now + 10 * 60_000, costUsd }
+
+    // Written on the listing: whoever goes on with it, now or in some weeks, does not send our browser to that form again.
+    if (turnedAway(result)) await store.noteForm!(userId, listingId, { closedAt: now })
 
     // Code decides whether the right record was acted on, for every run that may have been sent (tools.ts).
     const sent = result.outcome === 'submitted' || maybeSent(result)
@@ -253,7 +257,7 @@ export function createRemovalWork(deps: Omit<AgentRunnerDeps, 'harness'> & { har
     return failed(turnedAway(result) ?? (reached ? 'link_failed' : 'link_not_opened'), 'the link could not be finished by our browser; the person has it on a card', { evidence, costUsd, submission: sent ? 'unclear' : 'not_sent' })
   }
 
-  async function firstLetter({ userId, brokerId, begin }: { userId: string; brokerId: string; begin: BeginSubmission }): Promise<RemovalEnd> {
+  async function firstLetter({ userId, brokerId, begin, ready }: Parameters<RemovalWork['firstLetter']>[0]): Promise<RemovalEnd> {
     const turn = await open(userId)
     if (!turn) return failed('answered_meanwhile', 'the profile is gone')
     const mine = (await store.listRequests(userId)).filter((r) => r.brokerId === brokerId)
@@ -267,6 +271,7 @@ export function createRemovalWork(deps: Omit<AgentRunnerDeps, 'harness'> & { har
     if (!ctx?.broker.email) return failed('no_address', 'the company has no address for letters')
     const key = await begin()
     if (!key.ok) return noKey(key.why)
+    if (ready && !(await ready())) return notReady()
     await store.saveRequest(userId, draft)
     try {
       await sendLetter(ctx, 'request')

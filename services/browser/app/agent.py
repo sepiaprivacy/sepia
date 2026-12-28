@@ -98,6 +98,8 @@ class RunFacts:
 	stopped_at_check: bool = False
 	# What the final page is, when it is a human check or a refusal and nothing else (answer.in_the_way).
 	page_kind: Literal['captcha_failed', 'blocked'] | None = None
+	# The run ended before a sign-up, a login or a payment, which code refused (walls.py).
+	wall: Literal['account', 'payment'] | None = None
 
 
 @dataclass
@@ -166,6 +168,12 @@ def decide_outcome(f: RunFacts) -> Decision:
 		outcome = 'blocked'
 		reason = 'refused'
 		notes.append('The site refused to show the page.')
+	elif f.wall and not f.submit_pressed and not f.ours and (f.report is None or f.report.outcome in ('submitted', 'failed', 'not_found', 'blocked')):
+		# Code saw the wall, so it says what is missing, whatever the model reports.
+		outcome = 'blocked'
+		reason = 'missing_data'
+		missing = (f.wall,)
+		notes.append(f'The site wants {"an account" if f.wall == "account" else "a payment"} there. Nothing was sent.')
 	elif f.report is not None:
 		outcome = f.report.outcome
 		missing = tuple(dict.fromkeys(f.report.missing))
@@ -356,7 +364,7 @@ async def run_fill(req: FillRequest, settings: Settings, llm: Any | None = None)
 	meter = Meter()
 	view = PageView()  # the last look at the page
 	stopped: PageAnswer | None = None  # what stood in the way before any agent ran
-	tools = GuardedTools(req.values, own_mode=own_mode, person_wait_seconds=settings.person_wait_seconds, watch=str(req.identify.get('name') or '') or None, record=wanted_record(req.identify, req.values))
+	tools = GuardedTools(req.values, own_mode=own_mode, person_wait_seconds=settings.person_wait_seconds, watch=str(req.identify.get('name') or '') or None, record=wanted_record(req.identify, req.values), form_start=req.url)
 
 	def result(outcome: FormOutcome, notes: str, *, final_url: str | None = None, shot: str | None = None, steps: int = 0, confirmation: str = '', reason: str = '', missing: tuple[Missing, ...] = (), answer: str = '') -> FillResult:
 		return FillResult(
@@ -514,6 +522,7 @@ async def run_fill(req: FillRequest, settings: Settings, llm: Any | None = None)
 			ours=ours,
 			over_cost=meter.over_ceiling,
 			stopped_at_check=tools.check_seen or (stopped is not None and stopped.kind == 'captcha_failed'),
+			wall=tools.wall,
 			page_kind=last.kind if last is not None and last.kind in ('captcha_failed', 'blocked') else None,  # type: ignore[arg-type]
 		)
 	)

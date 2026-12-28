@@ -20,6 +20,7 @@ from .evidence import page_text
 from .prompt import FormReport, allowed_texts, normalize, value_keys
 from .seen import SNAPSHOT_JS, ClickedBlock, PageSeen, WantedRecord, another_record, clicked_block, page_seen, surname_of
 from .waits import current_person_wait
+from .walls import FOCUSED_FORM_JS, Field, Wall, address_wall, button_wall, form_of, form_wall, label_of, wall_refusal
 
 log = logging.getLogger('sepia.browser.guard')
 
@@ -217,7 +218,10 @@ class GuardedTools(Tools):
 	click in `clicked` (memory only), so the record a run says it chose can be checked against them.
 
 	With `record` (the approved listing's link and facts), a click inside another person's row or card is refused
-	before it happens, and counted in `refused_records`."""
+	before it happens, and counted in `refused_records`.
+
+	With `form_start` (form jobs: the address the opt-out begins at), nothing is typed, chosen or sent on a page or in a form that
+	makes an account, signs in or takes money (walls.py). `wall` says which it was, until something else may be filled in."""
 
 	def __init__(
 		self,
@@ -230,6 +234,7 @@ class GuardedTools(Tools):
 		budget: JobBudget | None = None,
 		watch: str | None = None,
 		record: WantedRecord | None = None,
+		form_start: str | None = None,
 	):
 		super().__init__(exclude_actions=list(EXCLUDED_ACTIONS), output_model=output_model)
 		self._allowed = allowed_texts(values)
@@ -246,6 +251,11 @@ class GuardedTools(Tools):
 		# Pages that could not be read or kept. With any, "no page showed the person" can no longer be said.
 		self.pages_missed = 0
 		self._url_guard = url_guard
+		self._form_start = form_start
+		# The person's own name and listing are no sign of a payment, whatever they are called (walls.py).
+		self._names = tuple(n for n in (watch, values.get('fullName')) if isinstance(n, str) and n.strip())
+		self._listing = str(values.get('listingUrl') or '')
+		self.wall: Wall | None = None
 		self._last_ok_url: str | None = None
 		self._own_mode = own_mode
 		self._person_wait_seconds = person_wait_seconds
@@ -282,6 +292,14 @@ class GuardedTools(Tools):
 				if refusal:
 					self.blocked_inputs += int(self._own_mode)
 					return ActionResult(error=refusal)
+			if name in _ACTING and self._form_start is not None:
+				wall = await self._wall_at(name, params, browser_session)
+				if wall:
+					self.wall = wall
+					log.warning('refused a step of an opt-out that would make an account, sign in or pay')
+					return ActionResult(error=wall_refusal(wall))
+				if name == 'input':
+					self.wall = None
 			if name == 'upload_file':  # belt and braces: it is excluded from the schema already
 				return ActionResult(error='File uploads are disabled. If the form requires a document, stop and report it as missing.')
 			if name == 'input':
@@ -372,6 +390,37 @@ class GuardedTools(Tools):
 			return self._stop_at_check()
 		# A widget that asks for nothing right now is still not the agent's to click.
 		return _LEFT_TO_A_PERSON if on_widget else None
+
+	async def _wall_at(self, name: str, params: dict[str, Any], browser_session: Any) -> Wall | None:
+		"""Would this action make an account, sign in or pay, or is it on a page for that? Going back is always free."""
+		start = self._form_start
+		assert start is not None
+		if name == 'go_back':
+			return None
+		if name == 'navigate':
+			return address_wall(str(params.get('url', '')), start, names=self._names, listing=self._listing)
+		if name == 'send_keys' and not _presses(params):
+			return None
+		here = address_wall(await _current_url(browser_session) or '', start, names=self._names, listing=self._listing)
+		if here:
+			return here
+		login = address_wall(start, 'https://elsewhere.invalid/') == 'account'
+		if name == 'send_keys':
+			form = await _read(browser_session, FOCUSED_FORM_JS)
+			if not isinstance(form, dict):
+				return self.wall  # nothing has the focus: what was refused before is still what is there
+			return button_wall(str(form.get('own') or ''), login_is_the_way=login, names=self._names) or form_wall([Field(**f) for f in form.get('fields') or []], list(form.get('buttons') or []), login_is_the_way=login, names=self._names)
+		node = await self._clicked_node(params, browser_session)
+		if node is None:
+			return None
+		if name == 'click':
+			if not _button(node):
+				return None  # a box to tick or a field to stand in sends nothing
+			own = button_wall(label_of(node), login_is_the_way=login, names=self._names)
+			# A link leaves the form alone, so only its words count.
+			if own or any(_tag(n) == 'a' for n in _above(node, 5)):
+				return own
+		return form_wall(*form_of(node), login_is_the_way=login, names=self._names)
 
 	def _stop_at_check(self) -> str:
 		self.check_seen = True
@@ -647,6 +696,17 @@ def _sends_past_widget(node: Any) -> bool:
 def _presses(params: dict[str, Any]) -> bool:
 	"""Enter or Space: the keys that press what has the focus."""
 	return str(params.get('keys', '')).split('+')[-1].strip().lower() in ('enter', 'space')
+
+
+async def _read(browser_session: Any, expression: str) -> Any:
+	"""What an expression gives on the page, or None when it cannot be read."""
+	try:
+		cdp = await browser_session.get_or_create_cdp_session()
+		res = await cdp.cdp_client.send.Runtime.evaluate(params={'expression': expression, 'returnByValue': True}, session_id=cdp.session_id)
+		return res.get('result', {}).get('value')
+	except Exception:
+		log.warning('could not read the form that has the focus')  # no traceback: it can carry the CDP address
+		return None
 
 
 async def _truthy(browser_session: Any, expression: str) -> bool:

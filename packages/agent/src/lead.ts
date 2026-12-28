@@ -34,7 +34,7 @@ export interface CaseView {
 }
 
 /** Steps toward getting one listing taken down. Each needs the person's yes to that listing. */
-export const REMOVAL_STEPS = ['opt_out', 'confirm_link', 'recheck', 'send_letter', 'hand_over_removal'] as const
+export const REMOVAL_STEPS = ['opt_out', 'confirm_link', 'recheck', 'send_letter', 'hand_over_removal', 'hand_over_look'] as const
 export type RemovalStep = (typeof REMOVAL_STEPS)[number]
 
 export type LeadAction =
@@ -94,7 +94,7 @@ Web search asks a search engine from our own browser. You compose the query from
 Removal, once the person said that a listing is theirs:
 - opt_out sends the site's form. confirm_link opens the link the site mailed: without it most sites do nothing. Code opens it by itself as soon as it is there.
 - Then sites need days. Each listing says when its next look is planned. Code makes it on that day, so there is nothing to do or to wait for until then. recheck looks earlier, a day after the last step at the soonest.
-- A form that went out is not sent again, by us or by the person, unless a look showed that the listing is still up. That a site does not let us look proves nothing either way.
+- A form that went out is not sent again, by us or by the person, unless a look showed that the listing is still up. That a site does not let us look proves nothing either way. When all planned looks are over and none could read the page, hand_over_look asks the person to look with their own browser.
 - When a form fails, think about why. It did not load: it is tried again on a later day (wait puts such a step off). The site refuses us or asks for a human check: go another way. send_letter writes to the company, where it has an address and no letter yet. hand_over_removal gives the person a card with the page and what to type. It costs them time, so it is for a form that never got through.
 - A listing that comes back is removed again. The same owner may run another site.
 
@@ -239,6 +239,7 @@ export async function runLead(o: { harness: AgentHarness; model: string; desk: L
     tool('recheck', "Look at a listing's page again after an opt-out: gone, still there, or not to be seen.", Listing, (a) => ({ do: 'recheck', ...a })),
     tool('send_letter', 'Write to the company behind a listing. Code writes the letter.', Listing, (a) => ({ do: 'send_letter', ...a })),
     tool('hand_over_removal', "Give the person the last step of a removal that our browser cannot take: the site's page, what to type, and a button.", Listing, (a) => ({ do: 'hand_over_removal', ...a })),
+    tool('hand_over_look', "Ask the person to look at a listing's page with their own browser, when the form went out and none of our looks could read the page.", Listing, (a) => ({ do: 'hand_over_look', ...a })),
     tool('hand_over_search', 'Give the person a ready search on a site that turns our browser away. They hand in the address of the listing they find.', Closed, (a) => ({ do: 'hand_over_search', ...a })),
     tool('wait', 'Put off a step of a removal that is open now, after a form that failed, and say why. It is done then. Not for running jobs or answers: just stop, and you are woken.', Wait, (a) => ({ do: 'wait', direction: lineId(a.direction), days: Math.min(WAIT_DAYS, Math.round(a.days)), why: a.why })),
     tool('drop', 'Say that something code would do next is not worth it. It is not offered again.', Drop, (a) => ({ do: 'drop', direction: lineId(a.direction), why: a.why })),

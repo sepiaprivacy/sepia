@@ -114,6 +114,11 @@ export interface FrontierListing {
    * listing may go because of it, so it is looked at on the same days. `rechecks` then counts from here.
    */
   askedOtherwiseAt?: number | null
+  /**
+   * After the form went out and our own looks showed nothing, the person was asked to look with their own browser. `open`: no answer
+   * yet. `gone`: they saw that it is gone. `unsure`: they could not tell. Seen still up, it is a removal that did not work.
+   */
+  ownLook?: 'open' | 'gone' | 'unsure' | null
   /** The last look at its site, of any kind, ended in a refusal or a human check: nobody goes back to its page before this time. */
   awayUntil?: number | null
 }
@@ -176,6 +181,8 @@ export type DirectionKind =
   | 'web_search'
   /** The person runs a ready-made search on their own device, or finishes a removal only they can. */
   | 'hand_over_search' | 'hand_over_removal'
+  /** The person looks at a listing's page with their own browser, where ours could not read it. */
+  | 'hand_over_look'
   | 'send_letter'
 
 export type DirectionReason =
@@ -184,7 +191,7 @@ export type DirectionReason =
   | 'confirm_match' | 'only_person_can_say' | 'page_did_not_settle_it' | 'page_cannot_be_read'
   | 'page_may_settle_it' | 'page_may_show_more'
   | 'never_searched' | 'other_name' | 'past_city' | 'found_fact' | 'retry_search' | 'search_again'
-  | 'site_turned_us_away' | 'person_has_to_finish' | 'removal_keeps_failing'
+  | 'site_turned_us_away' | 'person_has_to_finish' | 'removal_keeps_failing' | 'looks_unreadable'
   | 'web_lead' | 'challenged'
 
 export interface Direction {
@@ -238,6 +245,7 @@ const BASE: Record<DirectionKind, number> = {
   search_site: 4000,
   web_search: 3500,
   hand_over_removal: 3000,
+  hand_over_look: 2500,
   send_letter: 2000,
   hand_over_search: 1000,
 }
@@ -312,7 +320,7 @@ export function frontier(c: FrontierCase, limits: Partial<FrontierLimits> = {}):
       return false
     }
     const { points, ...rest } = d
-    const visitsSite = !['ask_person', 'hand_over_search', 'hand_over_removal', 'send_letter'].includes(d.kind)
+    const visitsSite = !['ask_person', 'hand_over_search', 'hand_over_removal', 'hand_over_look', 'send_letter'].includes(d.kind)
     open.push({ nameId: null, cityId: null, listingId: null, needsModel: false, ...rest, visitsSite, rank: BASE[d.kind] + clamp(points, 999) })
     return true
   }
@@ -405,7 +413,10 @@ export function frontier(c: FrontierCase, limits: Partial<FrontierLimits> = {}):
     if (blind) close({ ...ref, key: lookKey, kind: 'recheck' }, away !== null ? 'turned_away' : 'retries_used', away)
     if ((l.removal === 'sent' || l.removal === 'unclear') && !again && !blind) {
       const d = { ...ref, key: lookKey, kind: 'recheck' as const }
-      if (due === null) return
+      if (due === null) {
+        nobodyCouldLook(l, site)
+        return
+      }
       if (!c.consent.search) close(d, 'no_consent')
       else if (away) {
         close(d, 'turned_away', Math.max(away, due))
@@ -448,6 +459,23 @@ export function frontier(c: FrontierCase, limits: Partial<FrontierLimits> = {}):
       else if (at > c.now) close(d, 'not_due', at)
       else offer({ ...d, reason: 'recheck_due', points: clamp((c.now - at) / DAY, 400) })
     }
+  }
+
+  /**
+   * The form went out, the planned looks are over and the last one could not read the page. That says nothing about the form, so it is
+   * not sent again and not handed over. The person's own browser may see what ours could not, and the company can be written to.
+   */
+  function nobodyCouldLook(l: FrontierListing, site: FrontierSite) {
+    if (l.removal !== 'sent' || l.lastRecheck !== 'cannot_confirm' || l.ownLook === 'gone') return
+    const ref = { siteId: l.siteId, listingId: l.id }
+    const look = { ...ref, key: directionKey.listing('hand_over_look', l.id, l.submittedAt ?? 0), kind: 'hand_over_look' as const }
+    if (!c.consent.remove) {
+      close(look, 'no_consent')
+      return
+    }
+    if (l.ownLook) close(look, l.ownLook === 'open' ? 'question_open' : 'handed_over')
+    else offer({ ...look, reason: 'looks_unreadable', points: 0 })
+    if (site.letter === 'available') offer({ ...ref, key: directionKey.listing('send_letter', l.id), kind: 'send_letter', reason: 'looks_unreadable', points: 0 })
   }
 
   /** Sites that one opt-out covers get one opt-out, and the person one card: the best of them stays open. */

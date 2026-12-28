@@ -23,6 +23,7 @@ import { nameParts, normalizeText, parsePlace, WEB, type Direction, type Missing
 import type { Db } from './client.ts'
 import type { Cipher } from './crypto.ts'
 import type { ListingDetails } from './people-search.ts'
+import { spentUnder } from './spend.ts'
 import { caseFactLinks, caseFacts, caseIntents, caseSubmissions, customers, formRuns, messages, peopleSearchAttempts, peopleSearchListings, peopleSearchOptOuts, spend, tasks } from './schema.ts'
 
 type Tx = Parameters<Parameters<Db['transaction']>[0]>[0]
@@ -184,7 +185,7 @@ export interface ClaimOptions {
   perPerson?: number
 }
 
-export type StopWhy = 'consent_withdrawn' | 'not_theirs' | 'listing_gone' | 'fact_withdrawn' | 'paused' | 'deleting' | 'goal_closed' | 'too_late' | 'switched_off' | 'web_search_declined'
+export type StopWhy = 'consent_withdrawn' | 'not_theirs' | 'listing_gone' | 'fact_withdrawn' | 'paused' | 'deleting' | 'goal_closed' | 'too_late' | 'switched_off' | 'web_search_declined' | 'yes_taken_back'
 
 export interface IntentResult {
   /**
@@ -210,7 +211,7 @@ export type SubmissionRefusal =
   | 'lost'
   /** No signature, withdrawn, paused, stopped by the person, or being deleted. */
   | 'no_consent'
-  /** The job was called off while it ran. */
+  /** The job was called off while it ran, or the yes to its listing was taken back. */
   | 'stopped'
   /** An earlier one for the same thing is open, or nobody knows how it ended. */
   | 'unsettled'
@@ -323,7 +324,7 @@ export interface CaseStore {
   beginSubmission(id: string, token: string): Promise<{ ok: true; key: string } | { ok: false; why: SubmissionRefusal }>
   /**
    * Sets money aside for one model search, right before it: allowed when what was spent under `ref`, what other running jobs of
-   * this person have set aside, and this search fit into `limitUsd`. A search is counted as dear as the dearest under `ref`, and at
+   * this person have set aside or are about to cost, and this search fit into `limitUsd`. Forms and links of removals count and are never asked. A search is counted as dear as the dearest under `ref`, and at
    * least `searchUsd`. Asked again by the same job (a second try) it replaces its own. `busy`: another job holds the rest for now.
    */
   reserveUsd(id: string, token: string, o: { ref: string; searchUsd: number; limitUsd: number }): Promise<'ok' | 'busy' | 'none'>
@@ -333,8 +334,11 @@ export interface CaseStore {
   recoverIntents(): Promise<RecoveredIntent[]>
   /** Calls off waiting jobs and tells running ones to end. `acting`: only those that act in the person's name. */
   stopIntents(userId: string, o: { why: StopWhy; acting?: boolean; listingId?: string }): Promise<{ stopped: number; asked: number }>
-  /** Calls off everything of everybody: the investigator was switched off. Jobs that ran are ended by the next `recoverIntents`. */
-  stopAllIntents(why: StopWhy): Promise<{ stopped: number; asked: number }>
+  /**
+   * Calls off everything of everybody: the investigator was switched off. `workersGone`: whoever ran a job is no more, so it is ended by the
+   * next `recoverIntents`. Without it running jobs are told to end, and each writes down itself how it did.
+   */
+  stopAllIntents(why: StopWhy, o?: { workersGone?: boolean }): Promise<{ stopped: number; asked: number }>
   /** People with an approved listing that may need a step now: an opt-out to send, or one out whose page has not been seen gone. */
   removalsUnderWay(): Promise<string[]>
   /** Submissions that are open or unclear, oldest first. */
@@ -400,7 +404,9 @@ export const lockCase = (tx: Pick<Db, 'execute'>, userId: string) => tx.execute(
 /** Calls off jobs in the caller's transaction. */
 async function stopWhere(tx: Pick<Db, 'update'>, where: SQL | undefined, why: StopWhy, t: number): Promise<{ stopped: number; asked: number }> {
   const stopped = await tx.update(caseIntents).set({ status: 'stopped', outcome: why, updatedAt: t, finishedAt: t }).where(and(where, inArray(caseIntents.status, ['queued', 'open']))).returning({ id: caseIntents.id })
-  const asked = await tx.update(caseIntents).set({ stopWhy: why, updatedAt: t }).where(and(where, eq(caseIntents.status, 'running'), isNull(caseIntents.stopWhy))).returning({ id: caseIntents.id })
+  // Somebody else's listing outweighs any other reason: nothing that was seen of it may be kept (`finishIntent`).
+  const fresh = why === 'not_theirs' || why === 'listing_gone' ? undefined : isNull(caseIntents.stopWhy)
+  const asked = await tx.update(caseIntents).set({ stopWhy: why, updatedAt: t }).where(and(where, eq(caseIntents.status, 'running'), fresh)).returning({ id: caseIntents.id })
   return { stopped: stopped.length, asked: asked.length }
 }
 
@@ -408,6 +414,15 @@ async function stopWhere(tx: Pick<Db, 'update'>, where: SQL | undefined, why: St
 export async function stopForConsent(tx: Pick<Db, 'update' | 'execute'>, userId: string, scope: 'all' | 'acting', why: StopWhy, t: number): Promise<void> {
   await lockCase(tx, userId)
   await stopWhere(tx, and(eq(caseIntents.userId, userId), scope === 'acting' ? eq(caseIntents.acts, true) : undefined), why, t)
+}
+
+/**
+ * For whatever takes back the yes to a listing, in its transaction and before the listing changes: what waits for it is called off,
+ * and what runs is told to end before anything goes out.
+ */
+export async function stopForListing(tx: Pick<Db, 'update' | 'execute'>, userId: string, listingId: string, t: number): Promise<void> {
+  await lockCase(tx, userId)
+  await stopWhere(tx, and(eq(caseIntents.userId, userId), eq(caseIntents.listingId, listingId), eq(caseIntents.shadow, false)), 'yes_taken_back', t)
 }
 
 /** For `saveSearchHints`: in the transaction that keeps their no to search engines, so no query outlives it. */
@@ -932,7 +947,8 @@ export function createCaseStore(db: Db, cipher: Cipher, now: () => number, opts:
 
         let about = i.siteId
         if (i.listingId) {
-          const [l] = await tx.select({ key: peopleSearchListings.listingKey }).from(peopleSearchListings).where(and(eq(peopleSearchListings.userId, i.userId), eq(peopleSearchListings.id, i.listingId), ne(peopleSearchListings.status, 'rejected')))
+          // Without the person's yes to it now, nothing goes out for it, whoever asks.
+          const [l] = await tx.select({ key: peopleSearchListings.listingKey }).from(peopleSearchListings).where(and(eq(peopleSearchListings.userId, i.userId), eq(peopleSearchListings.id, i.listingId), ne(peopleSearchListings.status, 'rejected'), isNotNull(peopleSearchListings.approvedAt)))
           if (!l) return { ok: false, why: 'stopped' }
           about = l.key
         }
@@ -959,8 +975,10 @@ export function createCaseStore(db: Db, cipher: Cipher, now: () => number, opts:
         const [who] = await tx.select({ userId: caseIntents.userId }).from(caseIntents).where(and(eq(caseIntents.id, id), eq(caseIntents.claimToken, token), eq(caseIntents.status, 'running')))
         if (!who) return 'none'
         await lockCase(tx, who.userId)
-        const [paid] = await tx.select({ all: sql<string>`coalesce(sum(${spend.microUsd}), 0)`, dearest: sql<string>`coalesce(max(${spend.microUsd}) filter (where ${spend.kind} = 'scan'), 0)` }).from(spend).where(and(eq(spend.userId, who.userId), eq(spend.ref, o.ref)))
-        const [held] = await tx.select({ n: sql<string>`coalesce(sum(${caseIntents.reservedMicros}), 0)` }).from(caseIntents).where(and(eq(caseIntents.userId, who.userId), eq(caseIntents.status, 'running'), ne(caseIntents.id, id)))
+        const [paid] = await tx.select({ all: sql<string>`coalesce(sum(${spend.microUsd}), 0)`, dearest: sql<string>`coalesce(max(${spend.microUsd}) filter (where ${spend.kind} = 'scan'), 0)`, form: sql<string>`coalesce(max(${spend.microUsd}) filter (where ${spend.kind} = 'opt_out'), 0)` }).from(spend).where(spentUnder(who.userId, o.ref))
+        // A form or link that runs has set nothing aside, because nothing holds it back. Its money is left free by the searches.
+        const form = Math.max(toMicro(o.searchUsd), Number(paid?.form ?? 0))
+        const [held] = await tx.select({ n: sql<string>`coalesce(sum(case when ${caseIntents.kind} in ('opt_out', 'confirm_link') then ${form}::bigint else ${caseIntents.reservedMicros} end), 0)` }).from(caseIntents).where(and(eq(caseIntents.userId, who.userId), eq(caseIntents.status, 'running'), ne(caseIntents.id, id)))
         const [need, limit, all, others] = [Math.max(toMicro(o.searchUsd), Number(paid?.dearest ?? 0)), toMicro(o.limitUsd), Number(paid?.all ?? 0), Number(held?.n ?? 0)]
         const ok = all < limit && all + others + need <= limit
         await tx.update(caseIntents).set({ reservedMicros: ok ? need : 0 }).where(eq(caseIntents.id, id))
@@ -1043,11 +1061,11 @@ export function createCaseStore(db: Db, cipher: Cipher, now: () => number, opts:
       })
     },
 
-    async stopAllIntents(why) {
+    async stopAllIntents(why, { workersGone = false } = {}) {
       return db.transaction(async (tx) => {
         const t = now()
         const r = await stopWhere(tx, eq(caseIntents.shadow, false), why, t)
-        await tx.update(caseIntents).set({ leaseUntil: t - 1 }).where(eq(caseIntents.status, 'running'))
+        if (workersGone) await tx.update(caseIntents).set({ leaseUntil: t - 1 }).where(eq(caseIntents.status, 'running'))
         return r
       })
     },
@@ -1104,7 +1122,7 @@ export function createCaseStore(db: Db, cipher: Cipher, now: () => number, opts:
       const handed = (kind: 'removal' | 'search', join: SQL) =>
         db.execute<{ n: number; oldest: string | null }>(sql`select count(*)::int as n, min(t.created_at) as oldest from tasks t where t.status = 'open' and ${join}`).then(([r]) => ({ kind, waiting: r?.n ?? 0, oldestAt: r?.oldest == null ? null : Number(r.oldest) }))
       const handOvers = await Promise.all([
-        handed('removal', sql`exists (select 1 from people_search_listings l where l.user_id = t.user_id and l.task_id = t.id and l.status = 'manual')`),
+        handed('removal', sql`(exists (select 1 from people_search_listings l where l.user_id = t.user_id and l.task_id = t.id and l.status = 'manual') or exists (select 1 from case_intents h where h.user_id = t.user_id and h.kind = 'hand_over_look' and h.evidence_kind = 'task' and h.evidence_id = t.id))`),
         handed('search', sql`exists (select 1 from case_intents h where h.user_id = t.user_id and h.kind = 'hand_over_search' and h.evidence_kind = 'task' and h.evidence_id = t.id)`),
       ])
       const [cost] = await db.execute<{ cases: number; usd: string | null; lead: string | null }>(sql`
