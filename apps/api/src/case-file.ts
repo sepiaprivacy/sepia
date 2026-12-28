@@ -4,8 +4,8 @@
 
 import { appliesTo, brokers } from '@sepia/broker-data'
 import { coveredWith, getSite as catalogSite, peopleSearchSites, registryBrokerFor, siteForHost, siteNeeds, type PeopleSearchSite } from '@sepia/broker-data/people-search'
-import { isPeopleSearchRef, listingIdOfRef, OPT_OUT_ROUNDS, searchVariants, type CaseView, type SearchVariant } from '@sepia/agent'
-import { WEB_ENGINE_NAMES, type RoundState, type SearchHintsInput, type WebEngine } from '@sepia/contracts'
+import { formHandedOver, isPeopleSearchRef, listingIdOfRef, OPT_OUT_ROUNDS, searchVariants, type CaseView, type SearchVariant } from '@sepia/agent'
+import { LOOK_ANSWERS, WEB_ENGINE_NAMES, type RoundState, type SearchHintsInput, type WebEngine } from '@sepia/contracts'
 import {
   composeWebQuery, ENGINE_REST_MS, FRONTIER_LIMITS, factProves, frontier, isCommonName, isRelativeName, listingGaps, matchListing, nameCommonness, nameParts, plainWebQueries, recheckDueAt, RECHECK_DAYS, relatedName, sameRecord, webAddsNothing, webDirection, webQueryKey,
   type Direction, type DirectionKind, type FactStanding, type Frontier, type FrontierCase, type FrontierListing, type FrontierSearch, type Judgement, type MatchCandidate, type MatchProfile, type QueryFact, type SearchEnd, type WebQuery,
@@ -31,7 +31,7 @@ const HISTORY_MS = 90 * DAY
 export const FROM_PERSON = 'you'
 
 /** Steps toward a removal, and those handed to the person. They go on between rounds, for as long as a listing is up. */
-export const REMOVAL_KINDS: ReadonlySet<DirectionKind> = new Set(['confirm_link', 'opt_out', 'recheck', 'send_letter', 'hand_over_removal', 'hand_over_search'])
+export const REMOVAL_KINDS: ReadonlySet<DirectionKind> = new Set(['confirm_link', 'opt_out', 'recheck', 'send_letter', 'hand_over_removal', 'hand_over_look', 'hand_over_search'])
 /** What the person asked for with their yes: done at once, unless the lead gives a reason to wait. */
 export const MUST_DO: ReadonlySet<DirectionKind> = new Set(['confirm_link', 'opt_out'])
 /** Ready searches given to one person: open at once, and in all in `HISTORY_MS`, by code alone and with the lead. */
@@ -80,6 +80,8 @@ export interface CaseFile {
   taken: IntentDetailRecord[]
   pageLooks: { listingId: string; outcome: string; at: number }[]
   openTasks: ReadonlySet<string>
+  /** Per listing the person was asked to look at themselves: when, and what they saw. Null: no answer yet. */
+  ownLooks: ReadonlyMap<string, { at: number; answer: string | null }>
   consent: { search: boolean; remove: boolean }
   removal: RemovalStanding
   /** Listings with an unread confirmation email. */
@@ -324,13 +326,15 @@ export function listingState(l: ListingRecord, c: CaseFile): FrontierListing {
     // A demand for an ID is refused in writing: that is the letters' work now.
     : l.status === 'manual' || l.status === 'id_refused' ? 'person'
     : l.status === 'failed' ? 'failed' : 'none'
-  const card = c.history.find((j) => j.kind === 'hand_over_removal' && j.listingId === l.id && j.status === 'done')?.finishedAt ?? null
+  // Also a card the older flow gave them, while the investigator was off.
+  const card = c.history.find((j) => j.kind === 'hand_over_removal' && j.listingId === l.id && j.status === 'done')?.finishedAt ?? (formHandedOver(l) ? l.formCardAt : null)
   const asked = Math.max(c.lettersSentAt.get(l.siteId) ?? 0, card ?? 0)
   // A letter that was out before anybody knew of the listing counts from their yes.
   const askedOtherwiseAt = l.approved && asked && !['sent', 'unclear', 'gone'].includes(removal) ? Math.max(asked, l.approvedAt ?? 0) : null
   const since = askedOtherwiseAt ?? l.submittedAt
   const checks = looks.filter((x) => ['gone', 'listed', 'unreadable'].includes(x.outcome) && since !== null && x.at > since)
   const last = checks.at(-1)
+  const own = c.ownLooks.get(l.id)
   const tried = c.history.filter((j) => j.kind === 'opt_out' && j.siteId && (j.siteId === l.siteId || (site && coveredWith(site).some((x) => x.id === j.siteId))) && j.finishedAt !== null)
   return {
     id: l.id,
@@ -349,13 +353,15 @@ export function listingState(l: ListingRecord, c: CaseFile): FrontierListing {
     retryAt: removal === 'unclear' ? null : l.retryAt,
     // Given up earlier: another way is due, not the same form again.
     removalFailures: l.status === 'failed' ? Math.max(l.attempts, OPT_OUT_ROUNDS) : l.attempts,
-    removalTurnedAway: tried.some((j) => j.outcome === 'human_check' || j.outcome === 'refused' || (j.outcome === 'form_wants_more' && l.attempts >= 2)),
+    removalTurnedAway: l.formClosedAt !== null || tried.some((j) => j.outcome === 'human_check' || j.outcome === 'refused' || (j.outcome === 'form_wants_more' && l.attempts >= 2)),
     confirmLink: c.mail.has(l.id) && SENT.includes(l.status) && !open.some((x) => x.kind === 'confirm_link'),
     recheckedAt: last?.at ?? null,
     rechecks: checks.length,
     lastRecheck: last ? (last.outcome === 'gone' ? 'gone' : last.outcome === 'listed' ? 'still_there' : 'cannot_confirm') : null,
     handedOver: card !== null,
     askedOtherwiseAt,
+    // One that was asked after an earlier form says nothing about this one.
+    ownLook: !own || own.at < (l.submittedAt ?? 0) ? null : own.answer === null ? 'open' : own.answer === LOOK_ANSWERS.gone ? 'gone' : 'unsure',
     awayUntil: awayUntil(c, l.siteId),
   }
 }
@@ -518,6 +524,12 @@ export async function loadCase(deps: Deps, userId: string, scanId: string, open:
   const measured = answers.filter((s) => s.answered + s.turnedAway >= 3)
   const rate = new Map(measured.map((s) => [s.siteId, s.answered / (s.answered + s.turnedAway)]))
   const jobs = all.filter((j) => !j.goal && !j.shadow)
+  const ownLooks = new Map<string, { at: number; answer: string | null }>()
+  for (const j of jobs) {
+    if (j.kind !== 'hand_over_look' || j.status !== 'done' || !j.listingId || !j.evidence) continue
+    const task = await store.taskAnswer(userId, j.evidence.id)
+    ownLooks.set(j.listingId, { at: j.finishedAt!, answer: task?.status === 'open' ? null : (task?.answer ?? LOOK_ANSWERS.unsure) })
+  }
   const theirs = listings.filter((l) => l.approved && l.status !== 'rejected' && l.status !== 'removed')
   const waitsForMail = theirs.some((l) => l.confirmMailAt !== null && SENT.includes(l.status))
   const mail = new Set(waitsForMail ? (await store.unhandledInbound(userId)).flatMap((m) => (m.authentic && isPeopleSearchRef(m.ref) ? [listingIdOfRef(m.ref)] : [])) : [])
@@ -529,6 +541,7 @@ export async function loadCase(deps: Deps, userId: string, scanId: string, open:
     taken: jobs.filter((j) => ['queued', 'running', 'dropped'].includes(j.status)),
     pageLooks,
     openTasks: new Set(openTasks.map((t) => t.id)),
+    ownLooks,
     consent: { search: customer.status !== 'paused' && customer.status !== 'deleting' && customer.stoppedByPersonAt == null, remove: removal.state === 'on' },
     web: { standing, used: mine.length, engines: web.engines.map((id) => ({ id, ready: !resting.has(id) })) },
     answerRates: rate,
@@ -627,11 +640,12 @@ function sayRemoval(l: ListingRecord, s: FrontierListing, c: CaseFile): string |
   // What is under way says it best: while a form is being sent nobody knows yet how it ends.
   const job = c.taken.find((j) => j.listingId === l.id && (j.status === 'running' || j.status === 'queued') && REMOVAL_KINDS.has(j.kind as DirectionKind))
   if (job) {
-    const doing: Partial<Record<DirectionKind, string>> = { opt_out: 'its form', confirm_link: 'the link the site mailed', recheck: 'a look at its page', send_letter: 'a letter to the company', hand_over_removal: 'a card for the person' }
+    const doing: Partial<Record<DirectionKind, string>> = { opt_out: 'its form', confirm_link: 'the link the site mailed', recheck: 'a look at its page', send_letter: 'a letter to the company', hand_over_removal: 'a card for the person', hand_over_look: 'a card that asks the person to look' }
     const wait = job.runAfter > c.now + HOUR ? `planned in ${Math.max(1, Math.round((job.runAfter - c.now) / DAY))} days` : 'under way now'
     return `${doing[job.kind as DirectionKind] ?? 'a step'} is ${wait}`
   }
   const looked = s.lastRecheck ? `, last look${days(s.recheckedAt)}: ${s.lastRecheck.replace(/_/g, ' ')}` : ''
+  const own = s.ownLook ? { open: ', the person was asked to look themselves', gone: ', the person looked and says it is gone', unsure: ', the person looked and could not tell' }[s.ownLook] : ''
   const back = l.returnedAt !== null ? ', it came back after it was gone' : ''
   const now =
     s.removal === 'gone' ? 'gone, its page said so'
@@ -647,7 +661,7 @@ function sayRemoval(l: ListingRecord, s: FrontierListing, c: CaseFile): string |
   const due = s.removal === 'gone' ? null : (recheckDueAt(s) ?? (asked !== null && step !== undefined ? asked + step * DAY : null))
   const away = (s.awayUntil ?? 0) > c.now
   const next = s.confirmLink || due === null ? '' : away ? ', the site does not let us look' : due > c.now ? `, next look planned in ${Math.max(1, Math.round((due - c.now) / DAY))} days` : ', a look is due'
-  return `${now}${looked}${next}${back}${c.letters.get(l.siteId) === 'available' ? ', a letter can be sent' : c.letters.get(l.siteId) === 'sent' ? ', the company has a letter' : ''}`
+  return `${now}${looked}${own}${next}${back}${c.letters.get(l.siteId) === 'available' ? ', a letter can be sent' : c.letters.get(l.siteId) === 'sent' ? ', the company has a letter' : ''}`
 }
 
 export function toView(deps: Pick<Deps, 'env'>, c: CaseFile, b: Board, ids: ShortIds, left: { jobs: number }): CaseView {

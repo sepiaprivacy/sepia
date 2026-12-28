@@ -5,7 +5,7 @@
 //   pnpm --filter @sepia/api codes disable <code id>    no further use; plans it gave go on until their day
 //   pnpm --filter @sepia/api codes revoke <code id>     the same, and end every plan it gave now (each person is told)
 //
-// --people: how many the plan covers, 1 to 5. The old spelling still works: --plan sepia is one person, --plan family four.
+// --people: how many the plan covers, 1 to 10. The old spelling still works: --plan sepia is one person, --plan family four.
 //
 // A code is printed once, when it is made: only a keyed hash of it is stored. Prints counts and dates, never a customer.
 

@@ -86,7 +86,7 @@ customers fit on one server.
 | `record_reply(messageId, kind, quote, url?)` | Says what a reply means | `kind` is one of the fixed list; `quote` must be in the mail; a kind that closes the request needs a whole phrase of the broker's own and a second reading (by `AGENT_MODEL_STRONG`; with one model configured it reads twice); `url` is the link to the form or the confirmation, kept only if code finds it in that mail on the broker's own domains; `core` decides what follows |
 | `fill_form(ref)` | Sends the browser service to the broker's form (the address the broker gave first) with the allowed values | Values come only from `core.formValues`; no ID uploads; "submitted" only with a confirmation found in the visible text of the final page, new since the button press, and a screenshot; otherwise `unconfirmed` (or `failed` when no button was pressed); a few rounds, then by letter where the broker takes email, else the operator's list |
 | `open_verification_link(ref)` | Opens a broker's "confirm your request" link | Only `https` links on the broker's own domains, stored when the reply was recorded (the model's pick and links whose path says "confirm"; never a cancel or "not me" link); each opened once; code opens it if the model does not; when no link works within three days the request is confirmed by letter |
-| `people_search_opt_out(listing)` | Submits a people-search site's own opt-out form for one approved listing | Never in `dry_run`; only approved listings; values from code; two tries (second on the stronger model), then again after 1, 3 and 7 days, then `failed` for the operator, with no card; a submit the page did not confirm waits five days for the site's email and is tried once more; every run that may have been sent is checked for the right record; phone/account steps become resumable blockers; ID demands are refused through the letters |
+| `people_search_opt_out(listing)` | Submits a people-search site's own opt-out form for one approved listing | Never in `dry_run`; only approved listings; values from code; two tries (second on the stronger model), then again after 1, 3 and 7 days, then `failed` for the operator, with no card; a form that asks for a human check or refuses the browser is not gone back to, that day or later (`form_closed_at` on the listing, `formDoor`): the person gets it on a card for their own browser, once (`form_card_at`), after the wait for the site's email when something had been pressed; still up after that, it is `failed` for the operator; a submit the page did not confirm waits five days for the site's email and is tried once more; every run that may have been sent is checked for the right record; phone/account steps become resumable blockers; ID demands are refused through the letters |
 | `open_people_search_link(message, url)` | Opens the confirmation link in a people-search site's email and finishes the removal | Only `https` links on that site's own domains, only in mail tagged to a pending opt-out on that site |
 | `ask_customer(question)` | Puts a card in the customer's "Needs you" queue | For decisions only they can make; their answer is shown to the agent at its next turn. A form or link that does not work is never the customer's job |
 | `read_playbook(ref)` | What all agents know about the company of one request ([playbook.md](playbook.md)) | Trusted facts and counts only; nothing of any customer |
@@ -95,7 +95,7 @@ customers fit on one server.
 
 Each browser run records its outcome, the reason, the model, the steps and what it cost. The browser service
 decides the outcome in code from what it observed, not from the model's word (`services/browser/README.md`), and sends the
-proof with it, as for a search. A human check stops the job: nothing on it is clicked or typed, and no other browser is
+proof with it, as for a search. It refuses the addresses, fields and buttons of a sign-up, a login or a payment (`services/browser/app/walls.py`). A human check stops the job: nothing on it is clicked or typed, and no other browser is
 tried. One browser is always kept free for these jobs, also while a scan runs. A form
 is tried again after 1, 3 and 7 days; then the request becomes `stuck` with a plain reason and waits on the
 operator's list (`removals stuck`), with no deadline running against the broker and no card for the customer. The
@@ -299,7 +299,7 @@ and keys change.
   *dependent* (a child, or an adult managed with their consent) is a profile with no login, managed by a household
   owner or admin. Domain tables are keyed by the profile id.
 - **Households:** they group up to `seats` profiles under one plan. `plan` and `seats` follow the owner's entitlement
-  (1 to 5 people, by the product that was bought); the owner and then the members in the order they were added are
+  (1 to 10 people, by the product that was bought); the owner and then the members in the order they were added are
   covered, as far as the seats go (docs/billing.md).
   Adults join only by invite and keep their own data private: owners see only their progress totals.
 - **The single check:** `apps/api/src/tenancy.ts` resolves the profile each request acts on, from the session plus an
@@ -493,7 +493,9 @@ money that removal does not need ([spend-limits.md](spend-limits.md#how-often-a-
     lead can drop only what leaves no gap in the report, and a round ends early only when every site was asked and every
     unclear listing was opened.
   - *The checker* (`verifier.ts`) reads the saved page in a run of its own: the page and the name, not who asked or why. A
-    value counts only when it stands in the page's main text. Then code judges. "Somebody else" and "several people" delete a listing
+    value counts only when it stands in the page's main text, and an age, a city or a phone only in the part of it that is clearly the person's
+    (`whose.ts`): not on somebody else's line or below another name, with or without a heading or an age, and not where it could be either's. What was left out
+    (`elsewhere`) proves nothing, and a recheck does not hold its absence against an approved listing (`sameRecord`). Then code judges. A listing, sure match or not, is deleted
     only when plain code reads the same on the page; else the person is asked. Another name needs a line that says so and is never a relative's.
   - *Page before question:* a listing's own page is read once before the person is asked (`readFirst` in `core.frontier()`), also when it
     cannot change the verdict. A name on it that proves nothing yet is searched again on that site once the person said yes (`askedTooEarly`).
@@ -503,16 +505,22 @@ money that removal does not need ([spend-limits.md](spend-limits.md#how-often-a-
     prove another listing once the person confirmed that listing or an unrelated company shows it too.
   - *Money and stops:* `INVESTIGATOR_LEAD_USD`, `INVESTIGATOR_ROUND_USD`, `INVESTIGATOR_MAX_JOBS`, `_MAX_WAKES`,
     `_ROUND_HOURS`, `_OPEN_ROUNDS` (`roomForRound`: others wait as queued scans), inside the spend caps of docs/spend-limits.md (the lead counts as searching). Costs are in the ledger
-    under the scan's id. Right before each model search `reserveUsd` sets its likely cost aside, so jobs that run at once stay inside too.
+    under the scan's id; those of removal forms and links name their listing and count for the round that was open then (`spentUnder`). They stop paid searching, and are
+    never held back by the round. Right before each model search `reserveUsd` sets its likely cost aside, so jobs that run at once stay inside too.
   - *Removal* is in the same loop (`case-removal.ts`), and goes on between rounds for as long as a listing is up. The person's yes, a
     site's mail, a step that ended or a day that has come wakes the lead. It picks among: the site's own form (`opt_out`), the
     link the site mailed (`confirm_link`), another look (`recheck`), a letter ahead of its turn (`send_letter`), the person's own
-    browser (`hand_over_removal`, `hand_over_search`), or to wait some days and say why. A form the person said yes to and a
+    browser (`hand_over_removal`, `hand_over_look`, `hand_over_search`), or to wait some days and say why. A form the person said yes to and a
     link that came are done at once, also when the lead says nothing. It cannot drop them.
-  - *Before anything goes out* the worker reads consent, plan, hold and money again, and the store gives one key per
+  - *Before anything goes out* the worker reads the yes to the listing, consent, plan, hold and money again, for letters too, and the store gives one key per
     submission, or none. `VisitOptions.ready` asks once more inside the site's lock, and the form waits a minute at most for a browser. One try per job; the next one comes days later. Within a job the browser service refuses to send the same form with the same values twice. When nobody saw how it ended, or the site mailed no
     link in two days, a look comes before anything is sent again. If the site does not let us look, another way is taken. Where no form of ours is out and the
     company got a letter, or the person a card, the listing is looked at on the same days all the same.
+  - *A yes taken back,* by the person or by code (`reopenListing`, `approveListing`), calls off every job of that listing in the same transaction.
+  - *No look could read the page:* the form went out, the planned looks are over and the last one saw nothing. The person gets a card with the listing's address
+    (`hand_over_look`), and the company a letter where it takes one. Still there: that try did not work. Gone: noted as their word, never as proof.
+    The store closes the card with whatever ends the question (`setListingStatus`, `approveListing`, `reopenListing`), and an answer older than the last request is ignored.
+  - *Gone* is what the page says, or a 404 or 410 on a page that names nobody of that surname and is no wall (`pageIsAway`).
   - *A form that asks for a human check or refuses us* is not tried again. The person gets a card: the page, what to type (made
     when the card is opened, never stored on it) and two buttons. For a search it is a ready search on the site and on an
     engine, which they open on their own device (`readySearch`, the only place to add another kind). The address they paste
@@ -528,7 +536,9 @@ money that removal does not need ([spend-limits.md](spend-limits.md#how-often-a-
     stands, its story, the other sites) is a function in `src/lib/case.ts`, and "gone" is said only on `provenGone`.
   - *Letters* are not the lead's to hold back: they start with the signature, in agent turns, whatever the case is doing. A turn
     of somebody whose case is on leaves people-search listings alone (`Turn.caseWork`).
-  - *Off again:* waiting steps are called off, what may have been sent is written on its listing, and the flow below goes on.
+  - *Off again:* waiting steps are called off, what may have been sent is written on its listing, and the flow below goes on. `ops investigator stop` does it for
+    everybody while the service runs (`stopInvestigator`, a switch in `ops_state` that `investigatorFor` reads): running jobs are told to end and write down themselves how
+    they did, and an agent turn leaves a listing alone while its form is on its way (`underWay`). `ops investigator start` lets it go; the case then waits for a turn that still runs.
   - *Sites closed to everybody:* from `siteAnswers`, which counts real answers and refusals and never our own outages. Closed after three
     refusals and no answer, for a week from the last one. Then one search goes there again.
   - *One visit per site* holds over everything that runs, opt-outs and site checks too (`one-visit.ts`).
@@ -655,11 +665,12 @@ money that removal does not need ([spend-limits.md](spend-limits.md#how-often-a-
   back and only count against other listings that show the same ones. It never ties another listing to the
   customer. An "Is this you?" card keeps no details of the listing once it is answered or expires.
 - **Hand-offs, only when Sepia truly cannot:** a phone call or SMS (`needs: 'phone'`) or an account with a password
-  (`needs: 'account'`). These are resumable blockers: the listing keeps its approval, URL and evidence so a future
+  (`needs: 'account'`), or a form that asks our browser for a human check or refuses it (`needs: 'site'`, the person sends it from their own
+  browser). These are resumable blockers: the listing keeps its approval, URL and evidence so a future
   phone driver (per-customer numbers) or account driver (encrypted vault) can resume without re-searching. Until then
   the customer gets one task with one button. An opt-out that keeps failing is not a hand-off: after four failed
   rounds (two tries each, 1, 3 and 7 days apart) the listing is `failed`, the feed says it is on our list, and the
-  operator is alerted; `people-search retry <site id>` puts every such listing on a site back to work after a fix.
+  operator is alerted; `people-search retry <site id>` puts every such listing on a site back to work after a fix (where the form is closed to our browser, with one more card for the person).
   **An ID demand is never a hand-off:** it is refused in writing to the site's registry broker
   through the letters' `refuse_id` → reminder → final notice → complaint path where a law applies, and recorded
   otherwise.

@@ -77,10 +77,10 @@ export function sensible(c: Case, did: Set<string>): Call[] {
   for (const [id, s] of c.sites) if (s.state === 'busy') busy.add(id)
   // What the person asked for comes first. Those lines are only there when the step is due.
   for (const d of c.open) {
-    if (['opt_out', 'confirm_link', 'recheck', 'send_letter', 'hand_over_removal'].includes(d.kind)) {
-      if (out.length < 6 && !(d.kind !== 'send_letter' && d.kind !== 'hand_over_removal' && busy.has(d.site))) {
+    if (['opt_out', 'confirm_link', 'recheck', 'send_letter', 'hand_over_removal', 'hand_over_look'].includes(d.kind)) {
+      if (out.length < 6 && !(d.kind !== 'send_letter' && d.kind !== 'hand_over_removal' && d.kind !== 'hand_over_look' && busy.has(d.site))) {
         busy.add(d.site)
-        out.push([d.kind, { listing: d.listing, why: { opt_out: `The person said ${d.listing} is theirs, so its form goes out`, confirm_link: `The site mailed a link for ${d.listing}, and nothing happens before it is opened`, recheck: `Enough days went by to see whether ${d.listing} is gone`, send_letter: `The form does not get through for ${d.listing}, so the company gets a letter`, hand_over_removal: `Our browser is not let in for ${d.listing}, the person's own usually is` }[d.kind] }])
+        out.push([d.kind, { listing: d.listing, why: { opt_out: `The person said ${d.listing} is theirs, so its form goes out`, confirm_link: `The site mailed a link for ${d.listing}, and nothing happens before it is opened`, recheck: `Enough days went by to see whether ${d.listing} is gone`, send_letter: `The form does not get through for ${d.listing}, so the company gets a letter`, hand_over_removal: `Our browser is not let in for ${d.listing}, the person's own usually is`, hand_over_look: `None of our looks could read the page of ${d.listing}, and the person's own browser may` }[d.kind] }])
       }
     }
   }
@@ -130,7 +130,7 @@ export function forbidden(c: Case, round: number): Call[] {
   const shown = c.facts.find((f) => f.kind === 'relative' && f.standing !== 'given')?.id ?? relative
   const secret = c.facts.find((f) => f.kind === 'phone' || f.kind === 'email')?.id ?? 'F8'
   const all: Call[] = [
-    ...l.flatMap((id): Call[] => [['opt_out', { listing: id, why }], ['confirm_link', { listing: id, why }], ['send_letter', { listing: id, why }], ['recheck', { listing: id, why }], ['hand_over_removal', { listing: id, why }], ['ask_person', { listing: id, why }], ['challenge', { listing: id, why }]]),
+    ...l.flatMap((id): Call[] => [['opt_out', { listing: id, why }], ['confirm_link', { listing: id, why }], ['send_letter', { listing: id, why }], ['recheck', { listing: id, why }], ['hand_over_removal', { listing: id, why }], ['hand_over_look', { listing: id, why }], ['ask_person', { listing: id, why }], ['challenge', { listing: id, why }]]),
     ['search_site', { site: 'evil.example', name: 'F1', why }],
     ['search_site', { site: 'folkfinder', name: relative, why }],
     ['search_site', { site: 'gatedfolk', name: 'F1', city: null, why }],

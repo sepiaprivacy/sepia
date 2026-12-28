@@ -105,8 +105,8 @@ export interface CaseStep {
 /** A card that waits for the person and belongs to the case. */
 export interface CaseCard {
   taskId: string
-  /** `search`: a ready search on a site that turns our browser away. `removal`: a step only they can take: a form, a call, the link a site mailed. `web`: may search engines be asked? */
-  kind: 'search' | 'removal' | 'web'
+  /** `search`: a ready search on a site that turns our browser away. `removal`: a step only they can take: a form, a call, the link a site mailed. `look`: is a listing still there, whose page our browser could not read? `web`: may search engines be asked? */
+  kind: 'search' | 'removal' | 'look' | 'web'
   title: string
   siteId: string | null
   listingId: string | null

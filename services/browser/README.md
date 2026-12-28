@@ -237,6 +237,11 @@ Browser Use telemetry and cloud sync are forced off, and its runtime-downloaded 
 4. `input` is checked against the request's values: anything else is refused, also in a CAPTCHA box. `send_keys` may press one key or one shortcut per call, nothing that types text. `select_dropdown` may pick
    one of the values (a state's name for its code, a country's name for its code) or an option about the request
    itself (its type, who is asking); a made-up state, birth month or title is refused.
+   An opt-out never makes an account, signs in or pays (`app/walls.py`). Nothing is typed, chosen or sent on a page whose address says
+   sign-up, login, checkout or payment, in a form with a password or a card field that can be seen, or with a button whose words say so.
+   The job ends as `blocked` with `account` or `payment` missing. The address the opt-out begins at, and a login box elsewhere on the page, do not
+   count: some companies' opt-out stands at an address that ends in /login and asks for an email address only. Nor do the person's own full name and
+   the address of their approved listing: people are called Pay and Cart.
 5. A human check stops the job ([Human checks](#human-checks)). No solver service, no stealth or fingerprint tricks.
 6. The model ends with a structured report (`outcome`, `notes`, `confirmation`, `missing`). Code then
    decides the outcome (`app/agent.py` `decide_outcome`). `submitted` needs all of: the final page on an allowed

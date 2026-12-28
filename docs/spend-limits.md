@@ -34,7 +34,9 @@ the ledger only.
 `packages/agent/src/budget.ts`, checked before every agent turn, web form, scan, listing research and opt-out.
 The investigator's lead and its checker (`INVESTIGATOR`, ledger kind `lead`) count as searching, inside the scans' share. One round of it has
 two limits of its own, `INVESTIGATOR_LEAD_USD` and `INVESTIGATOR_ROUND_USD`. Between rounds, when only removal is worked on, the first holds
-for a calendar month. The forms and links themselves count as opt-outs, as they do without it.
+for a calendar month. The forms and links themselves count as opt-outs, as they do without it. Those of an open round count towards
+`INVESTIGATOR_ROUND_USD` too: paid searching stops sooner for them, and no approved removal waits for that limit
+([investigator.md](investigator.md#what-a-round-may-cost)).
 
 The numbers are the defaults for somebody who runs Sepia with their own AI key. Whoever runs it as a service sets their own.
 
@@ -89,6 +91,11 @@ person's $60 in any 12 months and $15 in any 30 days, and **$50 and $15 more for
 | 3 | $160 | $45 | $26.67, $7.50 |
 | 4 | $210 | $60 | $26.25, $7.50 |
 | 5 | $260 | $75 | $26.00, $7.50 |
+| 6 | $310 | $90 | $25.83, $7.50 |
+| 7 | $360 | $105 | $25.71, $7.50 |
+| 8 | $410 | $120 | $25.63, $7.50 |
+| 9 | $460 | $135 | $25.56, $7.50 |
+| 10 | $510 | $150 | $25.50, $7.50 |
 
 - **Who shares it:** the person who has the plan, and every dependent and adult with a place on it. A plan from an access code
   counts like a bought one. A member with a plan of their own is not in it: that plan pays for them. Nor is somebody the plan

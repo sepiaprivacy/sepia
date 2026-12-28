@@ -324,7 +324,16 @@ Both are off until you turn them on (docs/ARCHITECTURE.md "The investigator").
    policy names them. Read the engines' terms first: Google's do not allow automated searches. Then `WEB_SEARCH=on`. Each
    person gets a card, and nobody is searched for there without a yes.
 
-Turning a switch off again needs a restart, which ends the rounds that were open. The daily run then searches in the ordinary way.
+Turning a switch off again needs a restart, which ends the rounds that were open. The daily run then searches in the ordinary way. `INVESTIGATOR=off` leaves
+it on for the accounts in `INVESTIGATOR_ALLOW`. To stop it for everybody at once, without a restart:
+
+```sh
+dc exec -T api pnpm -s --filter @sepia/api ops investigator stop "why"
+```
+
+No step begins after that, waiting steps are called off and open rounds end. A form the browser is filling at that moment ends by itself (some minutes
+at most). Searches and removals go on without the investigator. It stays stopped over restarts and updates until `ops investigator start`. It does not hold letters or
+forms: that is `ops hold-letters on`.
 
 ## The phone apps
 

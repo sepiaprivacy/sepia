@@ -258,7 +258,7 @@ describe.skipIf(!DATABASE_URL)('who has no shared limit', { timeout: 60_000 }, (
       const id = (await h.callAs<Me>(token, 'GET', '/api/me')).json.user!.id
       expect(await h.agentDeps.shared(id)).toBeNull() // no household yet
       await h.callAs(token, 'POST', '/api/household', { name: 'Home' })
-      expect(await h.agentDeps.shared(id)).toEqual({ payerId: id, memberIds: [id], people: 5 })
+      expect(await h.agentDeps.shared(id)).toEqual({ payerId: id, memberIds: [id], people: 10 })
     } finally {
       await h.close()
     }

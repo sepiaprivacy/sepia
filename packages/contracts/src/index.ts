@@ -1529,6 +1529,8 @@ export const ConfirmListingInput = z.object({ isMe: z.boolean() })
 export const LISTING_ANSWERS = { yes: "Yes, that's me", no: 'Not me', done: 'I did it' } as const
 /** Further answers on a card that hands a step to the person's own browser. */
 export const HANDOVER_ANSWERS = { couldNot: 'It did not work', nothing: 'I found nothing there', skip: 'Skip this site' } as const
+/** What the person saw on a listing's page that our own browser could not read. */
+export const LOOK_ANSWERS = { gone: 'It is gone', up: 'It is still there', unsure: 'I could not tell' } as const
 /** The address of a listing the person found themselves. */
 export const PasteListingInput = z.object({ url: z.string().trim().min(8).max(2000) })
 export type PasteListingInput = z.infer<typeof PasteListingInput>
@@ -1573,7 +1575,7 @@ export const entitlementsFor = (people: number): string[] => (people === 1 ? [EN
 
 /**
  * The store product (and RevenueCat package) for a plan of this size. Apple and Google sell a subscription once, with no
- * quantity, so each size is a product of its own in one group: `sepia_yearly`, `sepia_2_yearly` … `sepia_5_yearly`.
+ * quantity, so each size is a product of its own in one group: `sepia_yearly`, `sepia_2_yearly` … `sepia_10_yearly`.
  */
 export const productId = (people: number): string => `${size(people)}_yearly`
 /** The same on Google Play: a subscription for each size, each with the base plan `yearly`. */

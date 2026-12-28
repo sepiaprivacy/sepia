@@ -430,6 +430,17 @@ describe('the record at an address, then and now', () => {
     // Same name, no age to go by, and nothing in common: other places, other relatives.
     expect(same({ age: null, locations: ['Reno, NV'], relatives: ['Bob Stranger'] })).toBe(false)
   })
+
+  it('a known detail that is on the page, though it is unclear whose, keeps it open; one that is clearly the person\'s still decides', () => {
+    const after = { ...was, age: null, locations: ['Reno, NV'], relatives: ['Bob Stranger'] }
+    const with_ = (elsewhere: { locations?: string[]; ages?: number[]; phones?: string[] }, a: MatchCandidate = after, before: MatchCandidate = was) => sameRecord(before, a, { now: NOW, readAt: NOW, elsewhere: { locations: [], ages: [], phones: [], ...elsewhere } })
+    expect(with_({})).toBe(false)
+    expect(with_({ locations: ['Tulsa, OK'], ages: [73] })).toBe(false)
+    expect(with_({ locations: [was.locations[0]!] })).toBe(true)
+    expect(with_({ ages: [was.age!] })).toBe(true)
+    expect(with_({ phones: ['510.555.0100'] }, after, { ...was, phones: ['(510) 555-0100'] })).toBe(true)
+    expect(with_({ locations: [was.locations[0]!] }, { ...after, age: 73 })).toBe(false)
+  })
 })
 
 describe('another name of the same person', () => {

@@ -5,7 +5,7 @@
 // reason: it never saw a value, its ids are written out (`plainWhy`), and one that still holds machine words is replaced by
 // the fixed reason of that step.
 
-import { HANDOVER_ANSWERS, type CaseCard, type CaseNow, type CaseStep } from '@sepia/contracts'
+import { HANDOVER_ANSWERS, LOOK_ANSWERS, type CaseCard, type CaseNow, type CaseStep } from '@sepia/contracts'
 import { listNames, WEB, type DirectionKind, type DirectionReason } from '@sepia/core'
 import type { FactRecord, IntentDetailRecord } from '@sepia/db'
 import { dependentName } from './about.ts'
@@ -62,6 +62,8 @@ function sentences(j: Job, facts: ReadonlyMap<string, FactRecord>, w: Who): Say 
       return { doing: `Writing to the company behind ${site}`, done: `Wrote to the company behind ${site}`, tried: `Tried to write to the company behind ${site}`, plan: `Write to the company behind ${site}` }
     case 'hand_over_removal':
       return { doing: `Getting ${site}'s removal form ready for ${w.your} own browser`, done: `Got ${site}'s removal form ready for ${w.your} own browser`, plan: `Get ${site}'s removal form ready for ${w.your} own browser` }
+    case 'hand_over_look':
+      return { doing: `Asking whether the ${site} listing is still there`, done: `Asked whether the ${site} listing is still there`, plan: `Ask whether the ${site} listing is still there` }
     case 'hand_over_search':
       return { doing: `Getting a search on ${site} ready for ${w.your} own browser`, done: `Got a search on ${site} ready for ${w.your} own browser`, plan: `Get a search on ${site} ready for ${w.your} own browser` }
   }
@@ -91,6 +93,7 @@ const reasons = (w: Who): Record<DirectionReason, string | null> => ({
   site_turned_us_away: 'The site does not let our browser in.',
   person_has_to_finish: 'This step needs a person.',
   removal_keeps_failing: "The site's form keeps failing.",
+  looks_unreadable: 'We looked several times and could not read the page. That does not say whether the request worked.',
   web_lead: 'A search engine may show a page the site does not show us.',
   challenged: 'The first answer rested on little, so it is checked again.',
 })
@@ -270,6 +273,7 @@ export async function caseNow(deps: Deps, userId: string, now = Date.now()): Pro
   const cards = tasks.flatMap((t): CaseCard[] => {
     if (isWebQuestion(t)) return [{ taskId: t.id, kind: 'web', title: t.title, siteId: null, listingId: null }]
     if (t.kind === 'question' && t.options.includes(HANDOVER_ANSWERS.nothing)) return [{ taskId: t.id, kind: 'search', title: t.title, siteId: jobs.find((j) => j.kind === 'hand_over_search' && j.evidence?.id === t.id)?.siteId ?? null, listingId: null }]
+    if (t.options.includes(LOOK_ANSWERS.up)) return listings.filter((x) => x.taskId === t.id && x.approved).map((l) => ({ taskId: t.id, kind: 'look', title: t.title, siteId: l.siteId, listingId: l.id }))
     // Also the link a site mailed that only their own browser gets through.
     const l = listings.find((x) => x.taskId === t.id && (x.status === 'manual' || (t.kind === 'verify_email' && x.status === 'awaiting_email')))
     return l ? [{ taskId: t.id, kind: 'removal', title: t.title, siteId: l.siteId, listingId: l.id }] : []

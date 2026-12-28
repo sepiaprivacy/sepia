@@ -129,6 +129,11 @@ export function createMemoryStore(options: { brokerFor: (brokerId: string) => Br
       if (extra.recordKnown !== undefined) l.recordKnown = extra.recordKnown
       if (extra.pickChecked !== undefined) l.pickChecked = extra.pickChecked
     },
+    async noteForm(userId, lid, { closedAt, cardAt }) {
+      const l = store.listings.find((x) => x.userId === userId && x.id === lid)
+      if (l && closedAt !== undefined) l.formClosedAt = closedAt
+      if (l && cardAt !== undefined) l.formCardAt = cardAt
+    },
     async setListingTask(userId, lid, taskId) {
       const l = store.listings.find((x) => x.userId === userId && x.id === lid)
       if (l) l.taskId = taskId

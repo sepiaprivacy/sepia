@@ -4,13 +4,15 @@
 
 import { createHash, randomUUID } from 'node:crypto'
 import { and, asc, desc, eq, gte, inArray, isNotNull, isNull, lt, ne, notInArray, or, sql } from 'drizzle-orm'
-import { RECIPE_MODEL } from '@sepia/contracts'
-import type { FillProof, FillResult, ListingNeeds, ListingStatus, MatchVerdict, PageLine, PeopleSearchMode, RoundState, ScanTrigger, SearchHintsInput, SearchProof, SearchWhy } from '@sepia/contracts'
+import { type FillProof, type FillResult, type ListingNeeds, type ListingStatus, LOOK_ANSWERS, type MatchVerdict, type PageLine, type PeopleSearchMode, RECIPE_MODEL, type RoundState, type ScanTrigger, type SearchHintsInput, type SearchProof, type SearchWhy } from '@sepia/contracts'
 import { nameParts, type MissingFact, type UsedFact } from '@sepia/core'
-import { forgetListingsInCase, stopWebSearches, type StopWhy } from './cases.ts'
+import { forgetListingsInCase, stopForListing, stopWebSearches, type StopWhy } from './cases.ts'
 import type { Db } from './client.ts'
 import type { Cipher } from './crypto.ts'
 import { brokerStats, dependentAttestations, peopleSearchAttempts, peopleSearchListings, peopleSearchNames, peopleSearchOptOuts, peopleSearchProfiles, peopleSearchResults, peopleSearchScans, tasks, unknownSites } from './schema.ts'
+
+/** The site was asked to remove the listing, and nothing has settled it yet. */
+const ASKED: readonly ListingStatus[] = ['submitted', 'awaiting_email', 'opted_out']
 
 /** Extra fields a status change may carry. */
 export interface ListingStatusExtra {
@@ -192,6 +194,9 @@ export interface ListingRecord extends ListingDetails {
   recordKnown: boolean
   /** The form that was sent, or may have been, passed the right-record check (schema.ts). */
   pickChecked: boolean
+  /** When the site's form turned our browser away, and when the person got that form on a card (schema.ts). */
+  formClosedAt: number | null
+  formCardAt: number | null
   /** When the listing's own page was read and no longer showed the person. */
   removedAt: number | null
   /** When it was last seen again after it had been gone. Null: it never came back. */
@@ -250,9 +255,12 @@ export interface PeopleSearchStore {
   peopleSearchMode(userId: string): Promise<PeopleSearchMode>
   listListings(userId: string, statuses?: readonly ListingStatus[]): Promise<ListingRecord[]>
   getListing(userId: string, id: string): Promise<ListingRecord | null>
+  /** Also closes the question whether the listing is still there, when what it asks about is over: another status, or a new request. */
   setListingStatus(userId: string, id: string, status: ListingStatus, extra?: ListingStatusExtra): Promise<void>
   addOptOutRun(userId: string, listingId: string, run: { kind: 'opt_out' | 'verify'; result: FillResult; dryRun: boolean }): Promise<string>
   setListingTask(userId: string, id: string, taskId: string | null): Promise<void>
+  /** Writes down that the site's form turned our browser away, or that the person got it on a card. It leaves the listing's status alone. */
+  noteForm(userId: string, id: string, at: { closedAt?: number; cardAt?: number | null }): Promise<void>
   /** broker_stats for a site (key `ps:<siteId>`): how searches and opt-outs fare, and the model that last succeeded. */
   recordSiteStat(siteId: string, outcome: FillResult['outcome'] | 'searched' | 'search_failed', model: string): Promise<void>
   // API
@@ -361,7 +369,7 @@ export interface PeopleSearchStore {
   /** The operator's view of how each site fares across all customers since a time. Counts only, no personal data. */
   peopleSearchHealth(since: number): Promise<PeopleSearchHealth>
   /** Approved listings on one site whose opt-out Sepia gave up on, over all customers: ids only, for the operator's retry. */
-  failedListings(siteId: string): Promise<{ userId: string; id: string }[]>
+  failedListings(siteId: string): Promise<{ userId: string; id: string; formClosedAt: number | null }[]>
   // Who is being searched (apps/api/src/identity.ts)
   /** Notes that an account had a name searched. `name` is hashed here; only the hash is stored. */
   recordSearchedName(accountId: string, name: string): Promise<void>
@@ -445,6 +453,8 @@ export function createPeopleSearchStore(
       confirmMailAt: row.confirmMailAt,
       recordKnown: row.recordKnown,
       pickChecked: row.pickChecked,
+      formClosedAt: row.formClosedAt,
+      formCardAt: row.formCardAt,
       removedAt: row.removedAt,
       returnedAt: row.returnedAt,
       screenshotKey: row.screenshotKey,
@@ -510,6 +520,13 @@ export function createPeopleSearchStore(
     // First and last name, as the matcher compares relatives: a middle name or initial does not make another person.
     relatives: (of.relatives ?? []).map((r) => nameParts(r)).filter((p) => !!p).map((p) => cipher.digest(`name|${p.first} ${p.last.join('')}`)),
   })
+  /** The card that asks the person whether a listing is still there: over once something else has settled that. */
+  async function closeLook(tx: Pick<Db, 'update'>, userId: string, lid: string) {
+    await tx
+      .update(tasks)
+      .set({ status: 'dismissed', resolvedAt: now() })
+      .where(and(eq(tasks.userId, userId), eq(tasks.status, 'open'), sql`${tasks.options} @> ${JSON.stringify([LOOK_ANSWERS.up])}::jsonb`, sql`${tasks.id} = (select ${peopleSearchListings.taskId} from ${peopleSearchListings} where ${peopleSearchListings.userId} = ${userId} and ${peopleSearchListings.id} = ${lid})`))
+  }
   async function scrubListingQuestion(userId: string, taskId: string) {
     await db.update(tasks).set({ body: cipher.encrypt(ANSWERED_QUESTION_BODY) }).where(and(eq(tasks.userId, userId), eq(tasks.id, taskId), eq(tasks.kind, 'confirm_listing')))
   }
@@ -586,6 +603,7 @@ export function createPeopleSearchStore(
       if (extra.returnedAt !== undefined) set.returnedAt = extra.returnedAt
       // "removed" is a claim: it carries the time the listing's page was read and found gone.
       set.removedAt = status === 'removed' && !extra.unproven ? now() : null
+      if (!ASKED.includes(status) || extra.submittedAt != null) await closeLook(db, userId, lid)
       await db.update(peopleSearchListings).set(set).where(and(eq(peopleSearchListings.userId, userId), eq(peopleSearchListings.id, lid)))
     },
     async recordSiteStat(siteId, outcome, model) {
@@ -612,18 +630,34 @@ export function createPeopleSearchStore(
         })
     },
     async approveListing(userId, lid, approved) {
-      await db
-        .update(peopleSearchListings)
-        .set({ approvedAt: approved ? now() : null, updatedAt: now() })
-        .where(and(eq(peopleSearchListings.userId, userId), eq(peopleSearchListings.id, lid)))
+      await db.transaction(async (tx) => {
+        if (!approved) {
+          await stopForListing(tx, userId, lid, now())
+          await closeLook(tx, userId, lid)
+        }
+        await tx
+          .update(peopleSearchListings)
+          .set({ approvedAt: approved ? now() : null, updatedAt: now() })
+          .where(and(eq(peopleSearchListings.userId, userId), eq(peopleSearchListings.id, lid)))
+      })
     },
     async reopenListing(userId, lid, reasons) {
       const [row] = await db.select({ details: peopleSearchListings.details }).from(peopleSearchListings).where(and(eq(peopleSearchListings.userId, userId), eq(peopleSearchListings.id, lid)))
       if (!row) return
       const details = encJson({ ...decJson<ListingDetails>(row.details), reasons, facts: undefined, missing: undefined })
+      await db.transaction(async (tx) => {
+        await stopForListing(tx, userId, lid, now())
+        await closeLook(tx, userId, lid)
+        await tx
+          .update(peopleSearchListings)
+          .set({ status: 'found', verdict: 'possible', approvedAt: null, taskId: null, attempts: 0, retryAt: null, needs: null, recordKnown: false, pickChecked: false, formCardAt: null, details, updatedAt: now() })
+          .where(and(eq(peopleSearchListings.userId, userId), eq(peopleSearchListings.id, lid)))
+      })
+    },
+    async noteForm(userId, lid, { closedAt, cardAt }) {
       await db
         .update(peopleSearchListings)
-        .set({ status: 'found', verdict: 'possible', approvedAt: null, taskId: null, attempts: 0, retryAt: null, needs: null, recordKnown: false, pickChecked: false, details, updatedAt: now() })
+        .set({ ...(closedAt !== undefined ? { formClosedAt: closedAt } : {}), ...(cardAt !== undefined ? { formCardAt: cardAt } : {}), updatedAt: now() })
         .where(and(eq(peopleSearchListings.userId, userId), eq(peopleSearchListings.id, lid)))
     },
     async setListingTask(userId, lid, taskId) {
@@ -952,7 +986,7 @@ export function createPeopleSearchStore(
     },
     async failedListings(siteId) {
       return db
-        .select({ userId: peopleSearchListings.userId, id: peopleSearchListings.id })
+        .select({ userId: peopleSearchListings.userId, id: peopleSearchListings.id, formClosedAt: peopleSearchListings.formClosedAt })
         .from(peopleSearchListings)
         .where(and(eq(peopleSearchListings.siteId, siteId), eq(peopleSearchListings.status, 'failed'), sql`${peopleSearchListings.approvedAt} is not null`))
     },

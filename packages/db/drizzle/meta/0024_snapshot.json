@@ -1,6 +1,6 @@
 {
-  "id": "e1e55963-1db7-4edf-9728-5e5bfa28e3ed",
-  "prevId": "cd123a44-5e7f-47eb-80cf-200c618a7e72",
+  "id": "cd123a44-5e7f-47eb-80cf-200c618a7e72",
+  "prevId": "e5cfa00f-49b7-498a-a4fd-75adda898032",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
@@ -3366,6 +3366,18 @@
           "type": "bigint",
           "primaryKey": false,
           "notNull": true
+        },
+        "form_closed_at": {
+          "name": "form_closed_at",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "form_card_at": {
+          "name": "form_card_at",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": false
         }
       },
       "indexes": {
@@ -4430,110 +4442,6 @@
       "checkConstraints": {},
       "isRLSEnabled": false
     },
-    "public.playbook_pending": {
-      "name": "playbook_pending",
-      "schema": "",
-      "columns": {
-        "id": {
-          "name": "id",
-          "type": "bigserial",
-          "primaryKey": true,
-          "notNull": true
-        },
-        "subject": {
-          "name": "subject",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "kind": {
-          "name": "kind",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "value_hash": {
-          "name": "value_hash",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "source": {
-          "name": "source",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "day": {
-          "name": "day",
-          "type": "bigint",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "witness": {
-          "name": "witness",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "proof_key": {
-          "name": "proof_key",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        }
-      },
-      "indexes": {
-        "playbook_pending_proof": {
-          "name": "playbook_pending_proof",
-          "columns": [
-            {
-              "expression": "value_hash",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "proof_key",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": true,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "playbook_pending_subject": {
-          "name": "playbook_pending_subject",
-          "columns": [
-            {
-              "expression": "subject",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "witness",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        }
-      },
-      "foreignKeys": {},
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {},
-      "isRLSEnabled": false
-    },
     "public.playbook_recipes": {
       "name": "playbook_recipes",
       "schema": "",
@@ -4898,12 +4806,6 @@
           "type": "bigint",
           "primaryKey": false,
           "notNull": true
-        },
-        "witness": {
-          "name": "witness",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
         }
       },
       "indexes": {
@@ -5168,12 +5070,6 @@
           "primaryKey": false,
           "notNull": true,
           "default": false
-        },
-        "dead_address": {
-          "name": "dead_address",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
         },
         "verify": {
           "name": "verify",

@@ -129,6 +129,9 @@ describe('where a listing stands', () => {
     expect(say(l())).toBe('Removal sent Dec 21. Not confirmed gone yet.')
     expect(say(l({ optOut: { ...sent, outcome: 'unconfirmed' } }))).toBe('The removal went out Dec 21, but the site did not say that it arrived. Not confirmed gone yet.')
     expect(say(l(), { c: cas({ now: [step({ kind: 'confirm_link', state: 'now' })] }) })).toBe('Removal sent Dec 21. Its email came, and we are opening the link in it.')
+    const look: CaseCard = { taskId: 't', kind: 'look', title: '', siteId: 'a', listingId: 'l' }
+    expect(stands(l(), A, about({ c: cas({ cards: [look] }) }))).toEqual({ place: 'you', text: 'We asked for its removal and could not read its page since. Your own browser may show whether it is still there.' })
+    expect(asks(report([]), cas({ cards: [look] }))).toMatchObject([{ id: 't', kind: 'step' }])
     expect(stands(l(), A, about({ c: cas({ cards: [{ taskId: 't', kind: 'removal', title: '', siteId: 'a', listingId: 'l' }] }) }))).toMatchObject({ place: 'you' })
     expect(say(listing({ status: 'opted_out' }), later(29))).toBe('The site confirmed our request Dec 21. We check tomorrow.')
   })

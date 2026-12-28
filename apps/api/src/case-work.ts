@@ -22,10 +22,10 @@ import { normalizeListingUrl, ProfileGoneError, type ClaimedIntent, type FoundAs
 import { createHash } from 'node:crypto'
 import { normName } from './authorization.ts'
 import { askedOnWeb, boardOf, closedSites, enginesFirst, givenFacts, isKinsName, judgeFor, keepWhy, loadCase, nameIsCommon, nameTextOf, MUST_DO, onSite, pagesShut, queryable, queryFacts, REMOVAL_KINDS, resting, SEARCHES_HANDED, searchesPerSite, searchesThere, shortIds, shownFacts, siteOfHost, standings, isTheirs, takesCity, toView, variantsFor, type Board, type CaseFile, type JobDetail, type Judge, type SetAside, type ShortIds } from './case-file.ts'
-import { confirmLinkJob, handOverRemovalJob, handOverSearchJob, letterJob, noteMayHaveSent, optOutJob, recheckJob } from './case-removal.ts'
+import { confirmLinkJob, handOverLookJob, handOverRemovalJob, handOverSearchJob, letterJob, noteMayHaveSent, optOutJob, recheckJob } from './case-removal.ts'
 import { allowOtherNames } from './identity.ts'
-import { askAboutWebSearch, investigatorFor, TOLD, webStanding } from './investigator.ts'
-import { listingPageState, samePage } from './people-search-proof.ts'
+import { askAboutWebSearch, INVESTIGATOR_STOP_STATE, investigatorFor, TOLD, webStanding } from './investigator.ts'
+import { listingPageState, pageIsAway, samePage } from './people-search-proof.ts'
 import {
   ANSWERED, askIsThisYou, checkGone, dropApproval, isDue, isOurs, lastFullScanAt, MAX_LISTINGS, MAX_RETRY_SCANS, NOT_SEARCHABLE, onListingSeen, POSTPONED, scanMayUseAi, scanSites, searchTurns, searchWithRetry, startScan, tellScanDone, wakeAgentIfDue, type ScanCounts,
 } from './people-search.ts'
@@ -67,7 +67,7 @@ const SEARCH_STEPS = 8
 /** The kinds of work this program has a worker for. A direction of another kind is not offered. */
 const WORKERS: Partial<Record<Direction['kind'], (deps: Deps, job: ClaimedIntent, c: CaseFile) => Promise<IntentResult>>> = {
   search_site: searchSite, web_search: webSearch, open_listing: openListing, ask_person: askPerson,
-  opt_out: optOutJob, confirm_link: confirmLinkJob, recheck: recheckJob, send_letter: letterJob, hand_over_removal: handOverRemovalJob, hand_over_search: handOverSearchJob,
+  opt_out: optOutJob, confirm_link: confirmLinkJob, recheck: recheckJob, send_letter: letterJob, hand_over_removal: handOverRemovalJob, hand_over_look: handOverLookJob, hand_over_search: handOverSearchJob,
 }
 const KINDS: ReadonlySet<string> = new Set(Object.keys(WORKERS))
 
@@ -302,6 +302,7 @@ function newsOf(c: CaseFile): string {
 
 export async function runLeadJob(deps: Deps, job: LeadJobData): Promise<void> {
   if (job.shadow) {
+    if ((await investigatorFor(deps, job.userId)) !== 'shadow') return
     await runShadow(deps, job.userId, job.shadow)
     return
   }
@@ -393,7 +394,7 @@ async function stepCase(deps: Deps, userId: string): Promise<void> {
     const run = await askLead(deps, () => c!, () => board, room, async () => {
       c = (await loadCase(deps, userId, scan.id, round))!
       board = boardOf(deps, c, KINDS, { allowModel: mayModel })
-    }, purse, async () => (await store.getScan(userId, scan.id))?.status !== 'running', searchesLeft)
+    }, purse, async () => (await store.getScan(userId, scan.id))?.status !== 'running' || (await investigatorFor(deps, userId)) !== 'on', searchesLeft)
     round.seen = seen
     round.idle = run.sent === 0
     round.wakes++
@@ -485,7 +486,7 @@ async function betweenRounds(deps: Deps, userId: string, scanId: string): Promis
   const failing = wakes.length >= LEAD_ERRORS && wakes.slice(-LEAD_ERRORS).every((w) => w.outcome === 'error' && w.at > c!.now - 6 * HOUR)
   let left = false
   if (deps.harness && c.removal.model && wakes.length < cfg.maxWakes && spent.lead < cfg.leadUsd && !failing) {
-    const run = await askLead(deps, () => c!, () => board, room, reload, cfg.leadUsd - spent.lead, async () => (await store.getCustomer(userId))?.status === 'paused')
+    const run = await askLead(deps, () => c!, () => board, room, reload, cfg.leadUsd - spent.lead, async () => (await store.getCustomer(userId))?.status === 'paused' || (await investigatorFor(deps, userId)) !== 'on')
     log.info('lead woken', { userId, between: true, sent: run.sent, dropped: run.dropped, refused: run.refused, finished: run.finished, stop: run.stop, costUsd: run.costUsd, ...(run.error ? { error: run.error.slice(0, 200) } : {}) })
     if (run.sent) await deps.jobs.nudgeCaseWork(run.sent)
     await reload()
@@ -498,7 +499,7 @@ async function betweenRounds(deps: Deps, userId: string, scanId: string): Promis
 }
 
 /** What the lead may leave undone without a gap: asking the person for their time, and a letter that goes out by itself later. */
-const mayDrop = (d: Direction) => d.kind === 'hand_over_removal' || d.kind === 'hand_over_search' || d.kind === 'send_letter'
+const mayDrop = (d: Direction) => d.kind === 'hand_over_removal' || d.kind === 'hand_over_look' || d.kind === 'hand_over_search' || d.kind === 'send_letter'
 
 /** The goal a job serves. A step that belongs to none stands by itself. */
 async function goalOf(deps: Deps, c: CaseFile, d: Pick<Direction, 'kind' | 'listingId'>): Promise<string | null> {
@@ -577,6 +578,7 @@ const REFUSED: Record<string, string> = {
   no_letter: 'That company has a letter already, or no address for one, or no letters go out now.',
   handed_already: 'The person had a card for that lately. They are not asked for the same step twice.',
   went_out: 'The form went out and no look showed the listing still up. A card would ask the person to do again what is done. That a site does not let us look is no sign that it is still there.',
+  look_ourselves: 'Our own looks come first. The person is asked only when the form went out, every planned look is over and the last one could not read the page.',
   not_closed: 'That site lets us in, or a listing there is known. Search it yourself.',
   engines_first: 'A search engine can still be asked about that site. The person comes after that.',
   enough_handed: 'The person has enough of these cards for now.',
@@ -627,6 +629,7 @@ function desk(deps: Deps, file: () => CaseFile, board: () => Board, room: number
     if (kind === 'confirm_link') return !s.confirmLink ? 'no_link' : !c.removal.model ? 'no_money' : 'resting'
     if (kind === 'opt_out') return !c.removal.model ? 'no_money' : s.removalTurnedAway || closed === 'retries_used' ? 'form_shut' : s.removal === 'unclear' ? 'look_first' : s.removal === 'sent' ? 'sent_already' : 'resting'
     if (kind === 'send_letter') return c.letters.get(c.listings.find((l) => l.id === id)!.siteId) === 'available' ? null : 'no_letter'
+    if (kind === 'hand_over_look') return s.ownLook ? 'handed_already' : 'look_ourselves'
     if (closed === 'handed_over' || s.handedOver) return 'handed_already'
     if (s.removal === 'sent' && s.lastRecheck !== 'still_there') return 'went_out'
     // Before our own browser has met any trouble there, the person's time is not asked for.
@@ -641,6 +644,7 @@ function desk(deps: Deps, file: () => CaseFile, board: () => Board, room: number
       case 'confirm_link':
       case 'recheck':
       case 'send_letter':
+      case 'hand_over_look':
       case 'hand_over_removal': {
         const listing = c.listings.find((l) => l.id === ids.listingId(action.listing))
         if (!listing || listing.status === 'rejected') return refuse(action, 'no_such_listing')
@@ -1065,10 +1069,7 @@ async function openListing(deps: Deps, job: ClaimedIntent, c: CaseFile): Promise
     await store.dropUnanswered(userId, [listing.id])
     return { status: 'done', outcome, evidence: { kind: 'attempt', id }, detail: { said } satisfies JobDetail }
   }
-  // A page that names the person is there, whatever its status says.
-  const main = page.lines.flatMap((l) => (l.kind === 'main' ? [l.text] : [])).join('\n')
-  const missing = (proof.httpStatus === 404 || proof.httpStatus === 410) && listingPageState(main, names, site, moved) !== 'listed'
-  if (listingPageState(text, names, site, moved) === 'gone' || missing) return drop('not_there_now', 'the page says there is no such listing any more')
+  if (listingPageState(text, names, site, moved) === 'gone' || pageIsAway(proof.httpStatus, text, names)) return drop('not_there_now', 'the page says there is no such listing any more')
 
   const cfg = deps.env.investigator
   const spent = await spentOn(deps, c)
@@ -1105,8 +1106,8 @@ async function openListing(deps: Deps, job: ClaimedIntent, c: CaseFile): Promise
   }
   const judge = judgeFor(deps, c)
   const { judgement } = judge.of(site, listing.listingUrl, shown)
-  if (judgement.verdict === 'no' && listing.verdict === 'match' && checked.by === 'model') {
-    // What was a sure match falls only when plain code reads the same on the page.
+  if (judgement.verdict === 'no' && checked.by === 'model') {
+    // A listing falls, sure match or not, only when plain code reads the same on the page. Otherwise the person says whether it is them.
     const { candidate } = await verifyPage({ harness: null, model, maxCostUsd: 0, lines: page.lines, names: [c.legalName, ...names], relatives })
     if (!candidate || judge.of(site, listing.listingUrl, { ...shown, name: candidate.name, age: candidate.age, locations: candidate.locations, relatives: candidate.relatives, phones: candidate.phones ?? [] }).judgement.verdict !== 'no') return disputed()
   }
@@ -1266,19 +1267,69 @@ async function useResults(deps: Deps, c: CaseFile, answer: { res: WebSearchResul
 /** The investigator was switched off for everybody: rounds that were open end here, or their scans would show as running for ever. */
 export async function endOpenRounds(deps: Deps): Promise<number> {
   const open = await deps.store.runningRounds()
-  for (const { userId, scanId, round } of open) {
-    const goal = (await deps.store.intentOutlines(userId, { statuses: ['open'], limit: 20 })).find((i) => i.kind === 'find_listings')
-    if (goal) await deps.store.closeGoal(userId, goal.id, { status: 'dropped', outcome: 'switched_off' })
-    await deps.store.forgetWebPages(userId, scanId)
-    await deps.store.forgetDetails(userId, round.since)
-    await deps.store.updateScan(userId, scanId, { status: 'failed', finishedAt: Date.now(), round: { ...round, ended: 'stopped' } })
-  }
+  for (const r of open) await endStopped(deps, r)
   if (open.length) deps.log.info('open rounds ended: the investigator is off', { rounds: open.length })
   // Steps toward removals too. Whoever ran one is gone with the last process: what may have been sent is written on its
   // listing, and today's flow, which goes by the listings, takes over from there.
-  await deps.store.stopAllIntents('switched_off')
+  await deps.store.stopAllIntents('switched_off', { workersGone: true })
   await noteMayHaveSent(deps, await deps.store.recoverIntents())
   return open.length
+}
+
+async function endStopped(deps: Deps, { userId, scanId, round }: { userId: string; scanId: string; round: RoundState }): Promise<void> {
+  const goal = (await deps.store.intentOutlines(userId, { statuses: ['open'], limit: 20 })).find((i) => i.kind === 'find_listings')
+  if (goal) await deps.store.closeGoal(userId, goal.id, { status: 'dropped', outcome: 'switched_off' })
+  await deps.store.forgetWebPages(userId, scanId)
+  await deps.store.forgetDetails(userId, round.since)
+  await deps.store.updateScan(userId, scanId, { status: 'failed', finishedAt: Date.now(), round: { ...round, ended: 'stopped' } })
+}
+
+/** How long the stop waits for a lead that is choosing its next steps. It is told to end before the next one. */
+const LEAD_WAIT_MS = 5_000
+
+/**
+ * The operator stops it for everybody at once, also for accounts on INVESTIGATOR_ALLOW, while the service runs (ops-cli.ts). The switch comes
+ * first: from then on no step begins, in any process. What waits is called off. A form that is in the browser already ends by itself and
+ * writes down how; nothing that has not gone out goes out. Then today's flow takes the open removals over.
+ * `left`: rounds whose lead was still busy. They end with its next step.
+ */
+export async function stopInvestigator(deps: Deps, reason = ''): Promise<{ rounds: number; left: number; called: number; running: number }> {
+  const { store, log } = deps
+  await store.setOpsState(INVESTIGATOR_STOP_STATE, { on: true, reason: reason.slice(0, 200), at: Date.now() })
+  log.warn('the investigator is stopped for everybody', { reason: reason.slice(0, 200) })
+  const { stopped: called, asked: running } = await store.stopAllIntents('switched_off')
+  const open = await store.runningRounds()
+  let left = 0
+  for (const { userId, scanId } of open) {
+    const end = async () => {
+      const r = (await store.runningRounds()).find((x) => x.scanId === scanId)
+      if (r) await endStopped(deps, r)
+    }
+    const until = Date.now() + LEAD_WAIT_MS
+    let done = await withLock(deps, `sepia-lead:${userId}`, end)
+    while (!done && Date.now() < until) {
+      await new Promise((r) => setTimeout(r, 250))
+      done = await withLock(deps, `sepia-lead:${userId}`, end)
+    }
+    if (done) continue
+    left++
+    await deps.jobs.enqueueLead(userId)
+  }
+  for (const userId of await store.removalsUnderWay()) await wakeAgentIfDue(deps, userId)
+  return { rounds: open.length - left, left, called, running }
+}
+
+/** Lets it go again, for whom the settings say. Open removals go on in the case; a new round opens on its day. Returns how many were woken. */
+export async function startInvestigator(deps: Deps): Promise<number> {
+  await deps.store.setOpsState(INVESTIGATOR_STOP_STATE, { on: false, reason: '', at: Date.now() })
+  deps.log.warn('the investigator may work again')
+  let woken = 0
+  for (const userId of await deps.store.removalsUnderWay()) {
+    if ((await investigatorFor(deps, userId)) !== 'on') continue
+    await deps.jobs.enqueueLead(userId)
+    woken++
+  }
+  return woken
 }
 
 // ───────────── every minute ─────────────

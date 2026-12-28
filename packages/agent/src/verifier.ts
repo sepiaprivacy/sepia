@@ -6,16 +6,19 @@
 // person (`core.matchListing`), and text on a page that gives orders is still only text.
 
 import type { PageLine } from '@sepia/contracts'
-import { isRelativeName, nameParts, normalizeText, toStateCode, type MatchCandidate } from '@sepia/core'
+import { isRelativeName, nameParts, normalizeText, toStateCode, type Elsewhere, type MatchCandidate } from '@sepia/core'
 import { z } from 'zod/v4'
 import type { AgentHarness, HarnessTool } from './harness.ts'
 import { verifiedFacts } from './research.ts'
+import { KIN, theirPart } from './whose.ts'
 
 export interface CheckedPage {
   /** What the page shows about its person. Null: it is not a page about one person with this name. */
   candidate: MatchCandidate | null
   /** Other names the page gives the same person ("also known as"). */
   otherNames: string[]
+  /** Cities, ages and phone numbers the page prints without it being clear that they are its person's. No proof of anything. */
+  elsewhere: Elsewhere
   /** The line each fact stands on, word for word. */
   quotes: Map<string, string>
   /**
@@ -55,6 +58,9 @@ type Report = z.infer<typeof Report>
 
 const squash = normalizeText
 const holds = (line: string, value: string) => !!squash(value) && ` ${squash(line)} `.includes(` ${squash(value)} `)
+/** "Reno, NV" and "(775) 555-0142", as code finds them. */
+const placesIn = (text: string): string[] => [...new Set([...text.matchAll(/\b([A-Z][A-Za-z.'’-]*(?: [A-Z][A-Za-z.'’-]*){0,3}),\s*([A-Z]{2})\b/g)].filter((m) => toStateCode(m[2])).map((m) => m[0]))]
+const phonesIn = (text: string): string[] => [...new Set([...text.matchAll(/\(?\d{3}\)?[\s.-]?\d{3}[\s.-]\d{4}/g)].map((m) => m[0]))]
 const AGES = /\bage[ds]? (\d{2,3})\b|\b(\d{2,3}) (?:years? old|yrs? old|yo)\b/g
 
 /**
@@ -72,7 +78,6 @@ export const givesOrders = (line: string): boolean => ORDERS.some((re) => re.tes
 
 /** Fixed words that say a name is another one of the same person, and those that begin a list of other people or another detail. */
 const ALSO = /(?:\b(?:also known as|also seen as|also goes by|a\.?\s?k\.?\s?a|maiden name)\b\.?|^\s*(?:other names?|alias(?:es)?|formerly(?: known as)?)\b)\s*:?/i
-const KIN = /\b(?:relatives?|related to|famil(?:y|ies)|associates?|associated with|neighbou?rs?|spouse|wife|husband|married to|partner|mother|father|parents?|son|daughter|children|sister|brother|siblings?|roommates?|others? (?:named|with)|people (?:named|with|also))\b/i
 const NEXT = /\b(?:age[ds]?|lives|lived|living|phones?|address(?:es)?|emails?|born)\b/i
 
 /** The part of a line that names the person's other names. Null: the line does not say so. */
@@ -109,7 +114,7 @@ export function checkedFacts(lines: readonly PageLine[], r: Report, names: reado
   const main = lines.map((l) => (l.kind === 'main' && !givesOrders(l.text) ? l.text : ''))
   const text = main.join('\n')
   const quotes = new Map<string, string>()
-  const none = (why: CheckedPage['why']) => ({ candidate: null, otherNames: [], quotes, why, by })
+  const none = (why: CheckedPage['why']) => ({ candidate: null, otherNames: [], elsewhere: { locations: [], ages: [], phones: [] }, quotes, why, by })
   if (r.several_people) return none('several_people')
   /** The line it stands on: the one named, else any main line that has it. */
   const lineOf = (v: { text: string; line: number }) => (holds(main[v.line - 1] ?? '', v.text) ? v.line - 1 : main.findIndex((l) => holds(l, v.text)))
@@ -122,25 +127,30 @@ export function checkedFacts(lines: readonly PageLine[], r: Report, names: reado
   const shown = nameParts(name)
   // Whether the name fits is for the matcher. Here: is it a page about somebody of this name at all?
   if (!shown || !wanted.some((w) => w.last.some((x) => shown.last.includes(x)))) return none('other_person')
-  const facts = verifiedFacts(text, { age: r.age?.years, places: keep(r.places).map(([v]) => v), relatives: keep(r.relatives).map(([v]) => v), phones: (r.phones ?? []).map((p) => p.text) })
+  // An age, a city or a phone number is proof only where it is clearly this person's (whose.ts). On the line or in the card of
+  // somebody else, or where it could be either's, it counts for nothing.
+  const others = [...relatives, ...(r.relatives ?? []).map((v) => v.text)].filter((v) => nameParts(v)?.last.length)
+  const theirs = theirPart(main, name, names, others)
+  const { relatives: kinShown } = verifiedFacts(text, { relatives: keep(r.relatives).map(([v]) => v) })
+  const facts = { ...verifiedFacts(theirs.join('\n'), { age: r.age?.years, places: keep(r.places).map(([v]) => v), phones: (r.phones ?? []).map((p) => p.text) }), relatives: kinShown }
   let age = facts.age
   if (age !== null) {
     const says = (l: string) => [...squash(l).matchAll(AGES)].some((m) => Number(m[1] ?? m[2]) === age)
-    const at = says(main[(r.age?.line ?? 0) - 1] ?? '') ? r.age!.line - 1 : main.findIndex(says)
+    const at = says(theirs[(r.age?.line ?? 0) - 1] ?? '') ? r.age!.line - 1 : theirs.findIndex(says)
     const ages = new Set([...squash(text).matchAll(AGES)].map((m) => Number(m[1] ?? m[2])))
     // With several ages on the page, this one counts only right beside the person's name.
     const near = at >= 0 && main.slice(Math.max(0, at - 3), at + 1).some((l) => holds(l, `${shown.typed.first}`) && holds(l, shown.typed.last))
     if (at < 0 || (ages.size > 1 && !near)) age = null
     else quotes.set(`age|${age}`, main[at]!)
   }
-  const quote = (kind: string, v: string) => {
-    const l = main.find((x) => holds(x, v))
+  const quote = (kind: string, v: string, from: readonly string[] = main) => {
+    const l = main[from.findIndex((x) => holds(x, v))]
     if (l) quotes.set(`${kind}|${v}`, l)
   }
   quotes.set(`name|${name}`, main[nameAt]!)
-  for (const v of facts.places) quote('city', v)
+  for (const v of facts.places) quote('city', v, theirs)
   for (const v of facts.relatives) quote('relative', v)
-  for (const v of facts.phones) quotes.set(`phone|${v}`, main.find((l) => l.replace(/\D/g, '').includes(v.replace(/\D/g, '').slice(-10))) ?? '')
+  for (const v of facts.phones) quotes.set(`phone|${v}`, main[theirs.findIndex((l) => l.replace(/\D/g, '').includes(v.replace(/\D/g, '').slice(-10)))] ?? '')
   // Another name is searched for as the person. It counts only where a line says that it is one, and never when it is a relative's:
   // one they named, one the report lists, or one that stands on a line about other people.
   const kinLines = main.filter((l) => KIN.test(l)).map((l) => l.slice(KIN.exec(l)!.index))
@@ -148,7 +158,12 @@ export function checkedFacts(lines: readonly PageLine[], r: Report, names: reado
   const saysSo = (v: string) => main.find((l) => holds(alsoKnownAs(l) ?? '', v))
   const otherNames = [...new Set((r.other_names ?? []).map((v) => v.text.trim()))].filter((v) => !!nameParts(v)?.typed.last && squash(v) !== squash(name) && !!saysSo(v) && !isRelativeName(v, kin) && !kinLines.some((l) => holds(l, v)))
   for (const v of otherNames) quotes.set(`name|${v}`, saysSo(v)!)
-  return { candidate: { name, age, locations: facts.places, relatives: facts.relatives, phones: facts.phones }, otherNames, quotes, why: null, by }
+  const elsewhere: Elsewhere = {
+    locations: placesIn(text).filter((v) => !facts.places.some((p) => holds(p, v) || holds(v, p))),
+    ages: [...new Set([...squash(text).matchAll(AGES)].map((m) => Number(m[1] ?? m[2])))].filter((v) => v !== age),
+    phones: phonesIn(text).filter((v) => !facts.phones.some((p) => p.replace(/\D/g, '').slice(-10) === v.replace(/\D/g, '').slice(-10))),
+  }
+  return { candidate: { name, age, locations: facts.places, relatives: facts.relatives, phones: facts.phones }, otherNames, elsewhere, quotes, why: null, by }
 }
 
 /**
@@ -183,8 +198,8 @@ export function plainReport(lines: readonly PageLine[], names: readonly string[]
       ages.add(years)
       age ??= { years, line }
     }
-    for (const m of l.text.matchAll(/\b([A-Z][A-Za-z.'’-]*(?: [A-Z][A-Za-z.'’-]*){0,3}),\s*([A-Z]{2})\b/g)) if (toStateCode(m[2])) at.push({ text: m[0], line })
-    for (const m of l.text.matchAll(/\(?\d{3}\)?[\s.-]?\d{3}[\s.-]\d{4}/g)) phones.push({ text: m[0], line })
+    for (const text of placesIn(l.text)) at.push({ text, line })
+    for (const text of phonesIn(l.text)) phones.push({ text, line })
     // "Also known as Mary Holt, Mary B Holt": names only, in the words of the line itself.
     const aka = alsoKnownAs(l.text)
     if (aka) for (const n of aka.split(/[,;•|]/)) if (/^\s*\p{Lu}[\p{L}.'’-]*(?:\s+\p{Lu}[\p{L}.'’-]*){1,3}\s*$/u.test(n)) also.push({ text: n.trim(), line })

@@ -251,9 +251,9 @@ export async function checkStores(env: Record<string, string | undefined>, fetch
 
 /** What no key can read. Looked at by a person, once. */
 export const BY_HAND = [
-  'App Store Connect: the Paid Apps agreement is active; the plan for 5 people is level 1 of the one group and the plan for 1 person level 5, in order; Family Sharing is off for all; Billing Grace Period is 16 days; the notification URLs are RevenueCat’s.',
+  'App Store Connect: the Paid Apps agreement is active; the plan for 10 people is level 1 of the one group and the plan for 1 person level 10, in order; Family Sharing is off for all; Billing Grace Period is 16 days; the notification URLs are RevenueCat’s.',
   'Google Play Console: the yearly base plan of every size is active, with a grace period; real-time notifications go to RevenueCat’s topic; no other base plan or offer is active.',
-  'Stripe: Managed Payments is on and every product has a tax code it takes. The statement descriptor is SEPIAPRIVACY. The customer portal lets people switch between our five prices (more people now and charged at once, fewer at the end of the period) and cancel at the end of the period.',
+  'Stripe: Managed Payments is on and every product has a tax code it takes. The statement descriptor is SEPIAPRIVACY. The customer portal lets people switch between our ten prices (more people now and charged at once, fewer at the end of the period) and cancel at the end of the period.',
   'RevenueCat, the Stripe app: "Use Managed Payments when available" is ticked, and the customer portal’s login link is set. Without the link nobody can change or cancel a web plan from the app.',
   'RevenueCat, Project settings, General: "Transfer to new App User ID".',
 ]

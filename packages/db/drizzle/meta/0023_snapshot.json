@@ -1,6 +1,6 @@
 {
-  "id": "cd123a44-5e7f-47eb-80cf-200c618a7e72",
-  "prevId": "e5cfa00f-49b7-498a-a4fd-75adda898032",
+  "id": "e5cfa00f-49b7-498a-a4fd-75adda898032",
+  "prevId": "f27cd203-c90d-4f72-82af-8aae2ab6cd8d",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
@@ -3366,6 +3366,18 @@
           "type": "bigint",
           "primaryKey": false,
           "notNull": true
+        },
+        "form_closed_at": {
+          "name": "form_closed_at",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "form_card_at": {
+          "name": "form_card_at",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": false
         }
       },
       "indexes": {
@@ -4412,182 +4424,6 @@
           "columns": [
             {
               "expression": "witness",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        }
-      },
-      "foreignKeys": {},
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {},
-      "isRLSEnabled": false
-    },
-    "public.playbook_recipes": {
-      "name": "playbook_recipes",
-      "schema": "",
-      "columns": {
-        "id": {
-          "name": "id",
-          "type": "text",
-          "primaryKey": true,
-          "notNull": true
-        },
-        "subject": {
-          "name": "subject",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "address": {
-          "name": "address",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "provider": {
-          "name": "provider",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "asker": {
-          "name": "asker",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "body": {
-          "name": "body",
-          "type": "jsonb",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "body_key": {
-          "name": "body_key",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "status": {
-          "name": "status",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "ended": {
-          "name": "ended",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "proven": {
-          "name": "proven",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "default": 1
-        },
-        "failed": {
-          "name": "failed",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "default": 0
-        },
-        "why": {
-          "name": "why",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "misfits": {
-          "name": "misfits",
-          "type": "jsonb",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "'{}'::jsonb"
-        },
-        "learned_at": {
-          "name": "learned_at",
-          "type": "bigint",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "proven_at": {
-          "name": "proven_at",
-          "type": "bigint",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "last_run": {
-          "name": "last_run",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        }
-      },
-      "indexes": {
-        "playbook_recipes_body": {
-          "name": "playbook_recipes_body",
-          "columns": [
-            {
-              "expression": "address",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "asker",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "body_key",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": true,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "playbook_recipes_provider": {
-          "name": "playbook_recipes_provider",
-          "columns": [
-            {
-              "expression": "provider",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "status",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "playbook_recipes_subject": {
-          "name": "playbook_recipes_subject",
-          "columns": [
-            {
-              "expression": "subject",
               "isExpression": false,
               "asc": true,
               "nulls": "last"

@@ -12,7 +12,7 @@
 //   expiry takes effect without any job running.
 // - Who gets removal (`removalAccess`): everyone while BILLING_MODE=beta and in self mode (nobody with AUDIT_ONLY); otherwise an account with
 //   its own paid plan, or an active member (adult or dependent) of a household whose owner's plan has a place for them
-//   (`coveredBy`, `placesOf`). There is one plan, for 1 to 5 people, and the product that was bought says how many. Free accounts
+//   (`coveredBy`, `placesOf`). There is one plan, for 1 to 10 people, and the product that was bought says how many. Free accounts
 //   keep the audit: the people-search scan and the report. The answer carries how the plan is paid, which sets the
 //   pace of the work (docs/billing.md, "Pacing").
 // - A plan can also come from an access code (access-codes.ts): free, for a set time, with no store behind it. It is

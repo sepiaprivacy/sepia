@@ -26,7 +26,7 @@ const loadFonts = () =>
 export interface Card { title: string; rest?: string }
 
 export const CARDS: Record<string, Card> = {
-  home: { title: 'Disappear.', rest: 'Let Sepia do the paperwork.' },
+  home: { title: 'Anyone can look up where you live.', rest: 'Stop being sold.' },
   pricing: { title: 'A free audit.', rest: 'Then Sepia writes to the brokers.' },
   'how-it-works': { title: 'Letters, replies, deadlines.', rest: 'Every step on record.' },
   security: { title: 'You’re trusting us with the thing you want hidden.' },

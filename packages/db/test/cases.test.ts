@@ -92,6 +92,7 @@ describe.skipIf(!DATABASE_URL)('cases (Postgres)', () => {
   /** An opt-out that is claimed and may send. */
   async function claimedOptOut(userId: string, siteId = 'alpha') {
     const l = await listing(userId, siteId)
+    await store.approveListing(userId, l, true)
     await store.addIntents(userId, [about('opt_out', siteId, l)])
     const c = (await claim({ userId }))!
     return { listingId: l, c }
@@ -428,6 +429,7 @@ describe.skipIf(!DATABASE_URL)('cases (Postgres)', () => {
     it('after the key was out: it is not sent again until a look settles it', async () => {
       const u = await person()
       const l = await listing(u, 'alpha')
+      await store.approveListing(u, l, true)
       const [i] = await store.addIntents(u, [about('opt_out', 'alpha', l)])
       const w = worker('crash-after')
       const held = await w.first()
@@ -557,9 +559,27 @@ describe.skipIf(!DATABASE_URL)('cases (Postgres)', () => {
       }
     })
 
+    it('the yes to a listing taken back: its waiting jobs are called off, one that runs gets no key, others go on', async () => {
+      const u = await person()
+      const { listingId, c } = await claimedOptOut(u)
+      const other = await listing(u, 'beta')
+      const [letter, elsewhere] = await store.addIntents(u, [about('send_letter', 'alpha', listingId), about('recheck', 'beta', other)])
+      await store.reopenListing(u, listingId, ['It shows somebody else.'])
+      expect(await statusOf(letter!.id!)).toEqual({ status: 'stopped', outcome: 'yes_taken_back' })
+      expect(await store.beginSubmission(c.id, c.token)).toEqual({ ok: false, why: 'stopped' })
+      expect(await store.renewIntent(c.id, c.token, LEASE)).toEqual({ state: 'stop', why: 'yes_taken_back' })
+      expect((await statusOf(elsewhere!.id!)).status).toBe('queued')
+      // It turns out to be a stranger's while the job still runs: nothing seen of it is kept.
+      await store.approveListing(u, listingId, false)
+      await store.setListingStatus(u, listingId, 'rejected')
+      await store.forgetListing(u, listingId)
+      expect(await store.renewIntent(c.id, c.token, LEASE)).toEqual({ state: 'stop', why: 'not_theirs' })
+    })
+
     it('without a signature nothing acts, and it works where none is needed', async () => {
       const u = await person({ signed: false })
       const l = await listing(u, 'alpha')
+      await store.approveListing(u, l, true)
       await store.addIntents(u, [about('opt_out', 'alpha', l)])
       expect(await claim()).toBeNull()
       const self = createStore(db, { cipher: createCipher(KEY), now: () => clock, signatureNeeded: false })

@@ -3,8 +3,8 @@
 One plan on iOS, Android and the web, with **one entitlement per account** that the API enforces. Its price and what it
 includes: [PRICING.md](PRICING.md). The numbers in code: `packages/core/src/plan.ts`.
 
-**One plan, for 1 to 5 people, by the year only.** A starting price, not on sale yet: $69 a year for one person and $49 for each
-person added ($118, $167, $216, $265). The product that was bought says how many people it covers, and the API decides from that who
+**One plan, for 1 to 10 people, by the year only.** A starting price, on sale on the web since 2026-12-28: $69 a year for one person and $49 for each
+person added ($118 for two, and so on to $510 for ten). The product that was bought says how many people it covers, and the API decides from that who
 is covered. A plan called Family, for four people, was planned once and never sold: its codes, product ids and entitlement are
 still read as "4 people" ([below](#names-from-before)). No monthly plan is sold for now
 ([what the code still does about one, and how to add it back](#monthly-plans-are-not-sold)).
@@ -49,11 +49,16 @@ group.
 
 | People | App Store product and RevenueCat package | Google Play | Stripe | Entitlements it grants | App Store level |
 |---|---|---|---|---|---|
-| 1 | `sepia_yearly` | `sepia:yearly` | `sepia_yearly_web` | `sepia` | 5 |
-| 2 | `sepia_2_yearly` | `sepia_2:yearly` | `sepia_2_yearly_web` | `sepia`, `sepia_2` | 4 |
-| 3 | `sepia_3_yearly` | `sepia_3:yearly` | `sepia_3_yearly_web` | `sepia`, `sepia_3` | 3 |
-| 4 | `sepia_4_yearly` | `sepia_4:yearly` | `sepia_4_yearly_web` | `sepia`, `sepia_4` | 2 |
-| 5 | `sepia_5_yearly` | `sepia_5:yearly` | `sepia_5_yearly_web` | `sepia`, `sepia_5` | 1 |
+| 1 | `sepia_yearly` | `sepia:yearly` | `sepia_yearly_web` | `sepia` | 10 |
+| 2 | `sepia_2_yearly` | `sepia_2:yearly` | `sepia_2_yearly_web` | `sepia`, `sepia_2` | 9 |
+| 3 | `sepia_3_yearly` | `sepia_3:yearly` | `sepia_3_yearly_web` | `sepia`, `sepia_3` | 8 |
+| 4 | `sepia_4_yearly` | `sepia_4:yearly` | `sepia_4_yearly_web` | `sepia`, `sepia_4` | 7 |
+| 5 | `sepia_5_yearly` | `sepia_5:yearly` | `sepia_5_yearly_web` | `sepia`, `sepia_5` | 6 |
+| 6 | `sepia_6_yearly` | `sepia_6:yearly` | `sepia_6_yearly_web` | `sepia`, `sepia_6` | 5 |
+| 7 | `sepia_7_yearly` | `sepia_7:yearly` | `sepia_7_yearly_web` | `sepia`, `sepia_7` | 4 |
+| 8 | `sepia_8_yearly` | `sepia_8:yearly` | `sepia_8_yearly_web` | `sepia`, `sepia_8` | 3 |
+| 9 | `sepia_9_yearly` | `sepia_9:yearly` | `sepia_9_yearly_web` | `sepia`, `sepia_9` | 2 |
+| 10 | `sepia_10_yearly` | `sepia_10:yearly` | `sepia_10_yearly_web` | `sepia`, `sepia_10` | 1 |
 
 **Never give a Stripe product the App Store's id.** RevenueCat lists what a person has by product id. With one id in both
 stores, somebody who has both looks as if they had one, and a refund of the one would read as the end of the other. With ids of
@@ -100,7 +105,7 @@ without RevenueCat. Nothing was tried through RevenueCat, and nothing with real 
 RevenueCat gives a product [the id it has in Stripe](https://www.revenuecat.com/docs/web/integrations/stripe/multi-price-migration):
 the product's (`prod_…`), or the price's (`price_…`) in a setup that goes by price. Neither says anything about a plan.
 
-- **Better: ids of ours,** `sepia_yearly_web` to `sepia_5_yearly_web`. Stripe's API takes an id of your own for a product, and sold
+- **Better: ids of ours,** `sepia_yearly_web` to `sepia_10_yearly_web`. Stripe's API takes an id of your own for a product, and sold
   products with such ids as Managed Payments (tried with the names without `_web`). A price's id cannot be chosen, and which of the
   two RevenueCat then reports is **not tried**: `store-check` shows it.
 - **Else `STRIPE_PRODUCTS`** on the API: `prod_abc=1,prod_def=2,…`, product or price ids, each with its number of people. All are
@@ -281,12 +286,12 @@ Read in the stores' own words on 2026-12-25. They change: read them again before
 **Today, with no store keys.** The iPhone app has the free audit and says "plans are not in this app yet": no price, no
 button, no code. Android says that plans cannot be bought yet and takes a code. A plan somebody has works in both. This
 breaks no rule we found, but Apple decides at review, and an app that unlocks something it does not sell invites a question.
-**Our advice: submit the iPhone app for the first time together with the five subscriptions**, not before.
+**Our advice: submit the iPhone app for the first time together with the ten subscriptions**, not before.
 
 **The stores' own codes**, for giving a plan away inside their rules:
 
 - *App Store*: [offer codes](https://developer.apple.com/documentation/storekit/supporting-offer-codes-in-your-app) on
-  any of the five subscriptions, for example free for a year. Single-use or one word for many, up to 1,000,000 a quarter
+  any of the ten subscriptions, for example free for a year. Single-use or one word for many, up to 1,000,000 a quarter
   per app. People redeem them in the App Store or with a link. The plan **renews at the full price** unless they cancel,
   which our own codes never do: say so wherever you give one out. Afterwards they open Your plan in the app, which picks it up.
 - *Google Play*: [promo codes](https://support.google.com/googleplay/android-developer/answer/6321495) give a free trial
@@ -322,7 +327,7 @@ never charges.
 
 ```sh
 pnpm --filter @sepia/api codes create --people 1 --uses 10 --days 90 --label friends
-#   --people 1 to 5   --uses 1 to 10000   --days 1 to 1098   optional: --label TEXT
+#   --people 1 to 10   --uses 1 to 10000   --days 1 to 1098   optional: --label TEXT
 #   --code WORD (a word you choose, 8+ letters or digits)   --until YYYY-MM-DD (the last day it can be used; default 90 days)
 pnpm --filter @sepia/api codes list               # uses left, how many people have a plan from it, last day, worst-case AI cost
 pnpm --filter @sepia/api codes disable <code id>  # no further use; plans it gave go on until their day
@@ -589,7 +594,7 @@ starts an agent turn, not even for mail to its Sepia address, until a request of
 ## The way to live
 
 In this order: each step needs the one before it. You do the steps with accounts, contracts, passwords and money. Product
-ids are the ones the code expects (`packages/contracts` `productId`, `playProductId`). Create only the five yearly products in each store. **Use the
+ids are the ones the code expects (`packages/contracts` `productId`, `playProductId`). Create only the ten yearly products in each store. **Use the
 prices as they are on that day** ([PRICING.md](PRICING.md)): a product's price can be changed later, but people who bought keep the old one or have to agree.
 
 ### 1. Accounts and contracts
@@ -605,15 +610,20 @@ prices as they are on that day** ([PRICING.md](PRICING.md)): a product's price c
 ### 2. App Store Connect
 
 1. The app with bundle id `com.sepiaprivacy.app`. App → Subscriptions → one **subscription group**, "Sepia".
-2. Five auto-renewable subscriptions, and no others:
+2. Ten auto-renewable subscriptions, and no others:
 
    | Product id | Level | Duration | Price (US) | Display name |
    |---|---|---|---|---|
-   | `sepia_5_yearly` | **1** | 1 year | $265.00 | Sepia Privacy for 5 people |
-   | `sepia_4_yearly` | **2** | 1 year | $216.00 | Sepia Privacy for 4 people |
-   | `sepia_3_yearly` | **3** | 1 year | $167.00 | Sepia Privacy for 3 people |
-   | `sepia_2_yearly` | **4** | 1 year | $118.00 | Sepia Privacy for 2 people |
-   | `sepia_yearly` | **5** | 1 year | $69.00 | Sepia Privacy |
+   | `sepia_10_yearly` | **1** | 1 year | $510.00 | Sepia Privacy for 10 people |
+   | `sepia_9_yearly` | **2** | 1 year | $461.00 | Sepia Privacy for 9 people |
+   | `sepia_8_yearly` | **3** | 1 year | $412.00 | Sepia Privacy for 8 people |
+   | `sepia_7_yearly` | **4** | 1 year | $363.00 | Sepia Privacy for 7 people |
+   | `sepia_6_yearly` | **5** | 1 year | $314.00 | Sepia Privacy for 6 people |
+   | `sepia_5_yearly` | **6** | 1 year | $265.00 | Sepia Privacy for 5 people |
+   | `sepia_4_yearly` | **7** | 1 year | $216.00 | Sepia Privacy for 4 people |
+   | `sepia_3_yearly` | **8** | 1 year | $167.00 | Sepia Privacy for 3 people |
+   | `sepia_2_yearly` | **9** | 1 year | $118.00 | Sepia Privacy for 2 people |
+   | `sepia_yearly` | **10** | 1 year | $69.00 | Sepia Privacy |
 
    More people have to be **above** fewer: that makes adding a person an upgrade (now) and the other way a downgrade (at renewal).
 3. **Family Sharing: off** for all of them. Shared, one $69 plan would be a plan for six Sepia accounts.
@@ -628,7 +638,7 @@ prices as they are on that day** ([PRICING.md](PRICING.md)): a product's price c
 
 1. Play needs an uploaded build that has the billing library before products can be made: upload a `production` build to the
    internal testing track first (apps/app/README.md "Store builds").
-2. Monetize → Subscriptions: five subscriptions, **`sepia`**, **`sepia_2`**, **`sepia_3`**, **`sepia_4`** and **`sepia_5`**, each with
+2. Monetize → Subscriptions: ten subscriptions, **`sepia`** and **`sepia_2`** to **`sepia_10`**, each with
    one auto-renewing **base plan** with the id **`yearly`** (P1Y) at the prices above. RevenueCat calls them `sepia:yearly`,
    `sepia_2:yearly` and so on. No offers.
 3. On each base plan: a **grace period**, and account hold.
@@ -647,13 +657,14 @@ the same list again in the **live** account. Nothing is copied from one to the o
    or an email to us, answered within 48 hours.
 3. Settings → Business → Public details: the support email address somebody reads, and the **statement descriptor `SEPIAPRIVACY`** in one
    word. Behind `LINK.COM* ` there is room for 12 characters, and `SEPIA PRIVACY` is cut (tried).
-4. **Five products**, each with one yearly price and the tax code `txcd_10103000` (software as a service, personal use; the closest
+4. **Ten products**, each with one yearly price and the tax code `txcd_10103000` (software as a service, personal use; the closest
    one, to be confirmed with Stripe's answer). With our own ids, which the dashboard cannot give. This script was not run as it stands:
 
    ```sh
    # STRIPE_KEY: a restricted key with "Products: Write" and "Prices: Write". Type it in, and delete it in Stripe afterwards.
    for p in 'sepia_yearly_web|Sepia Privacy|6900' 'sepia_2_yearly_web|Sepia Privacy for 2 people|11800' 'sepia_3_yearly_web|Sepia Privacy for 3 people|16700' \
-            'sepia_4_yearly_web|Sepia Privacy for 4 people|21600' 'sepia_5_yearly_web|Sepia Privacy for 5 people|26500'; do
+            'sepia_4_yearly_web|Sepia Privacy for 4 people|21600' 'sepia_5_yearly_web|Sepia Privacy for 5 people|26500' \
+            'sepia_6_yearly_web|Sepia Privacy for 6 people|31400' 'sepia_7_yearly_web|Sepia Privacy for 7 people|36300' 'sepia_8_yearly_web|Sepia Privacy for 8 people|41200' 'sepia_9_yearly_web|Sepia Privacy for 9 people|46100' 'sepia_10_yearly_web|Sepia Privacy for 10 people|51000'; do
      IFS='|' read -r id name cents <<< "$p"
      curl -fsS https://api.stripe.com/v1/products -u "$STRIPE_KEY:" -d id="$id" --data-urlencode name="$name" -d tax_code=txcd_10103000
      curl -fsS https://api.stripe.com/v1/prices -u "$STRIPE_KEY:" -d product="$id" -d currency=usd -d unit_amount="$cents" \
@@ -667,7 +678,7 @@ the same list again in the **live** account. Nothing is copied from one to the o
    | Setting | Value | Why |
    |---|---|---|
    | Login link | **Activate** and copy it (`https://billing.stripe.com/p/login/…`) | For RevenueCat, step 5 |
-   | Switch plan | **On**, with the five products | Off by default: nobody could add a person |
+   | Switch plan | **On**, with the ten products (the most it takes) | Off by default: nobody could add a person |
    | Prorate subscription updates | **On, invoiced immediately** | Off by default: more people would cost nothing until the renewal |
    | Manage downgrades | **At the end of the billing period** | "Update immediately" by default |
    | Update quantities, promotion codes, pause | Off | Not sold. A pause looks like a failed payment to RevenueCat |
@@ -695,11 +706,11 @@ the same list again in the **live** account. Nothing is copied from one to the o
      `customer.subscription.updated`, `customer.subscription.deleted`, `charge.refunded`, `invoice.updated`. Its signing secret goes back
      into RevenueCat. News of changes and refunds then comes sooner.
 2. App Store Connect → App Information → **App Store Server Notifications**: version 2, both URLs as RevenueCat shows them.
-3. **Entitlements**: exactly `sepia`, `sepia_2`, `sepia_3`, `sepia_4` and `sepia_5`.
-4. Import the fifteen products. Every one → **`sepia`**, and each one for more than one person → the entitlement of its size too
+3. **Entitlements**: exactly `sepia` and `sepia_2` to `sepia_10`.
+4. Import the thirty products. Every one → **`sepia`**, and each one for more than one person → the entitlement of its size too
    ([the table](#sizes-products-and-entitlements)). A Stripe product with no entitlement would take the money and give nothing.
-5. One **offering**, `default`, current, with five custom packages: **`sepia_yearly`**, **`sepia_2_yearly`** to
-   **`sepia_5_yearly`**, each with the matching product of all three stores (and of the Stripe sandbox).
+5. One **offering**, `default`, current, with ten custom packages: **`sepia_yearly`**, **`sepia_2_yearly`** to
+   **`sepia_10_yearly`**, each with the matching product of all three stores (and of the Stripe sandbox).
 6. Project settings → General → Transferring purchases: **Transfer to new App User ID** (the default). A plan then goes to who
    restores it with the Apple or Google account that is charged for it, also after they deleted their Sepia account.
    "Keep with original" would leave those people charged with no plan. The price of it: one plan can be moved from person to
@@ -772,7 +783,7 @@ web renewal cannot be tried. RevenueCat → Webhooks → "Send test event" answe
 
 ### 9. The phone apps go to the stores, with the subscriptions
 
-1. `production` builds with both keys. In App Store Connect, **add all five subscriptions to the version** before submitting: the
+1. `production` builds with both keys. In App Store Connect, **add all ten subscriptions to the version** before submitting: the
    first subscriptions are reviewed with an app version, and a build whose products are not approved shows "The prices could
    not be read".
 2. App Privacy and Data safety: Purchases and User ID, linked to the person, for app functionality, not for tracking

@@ -5,7 +5,7 @@ import { randomUUID } from 'node:crypto'
 import { and, desc, eq, gte, inArray, isNotNull, isNull, or, sql } from 'drizzle-orm'
 import { biggerInWindow, type PlanSize } from '@sepia/core'
 import type { Db } from './client.ts'
-import { spend } from './schema.ts'
+import { peopleSearchScans, spend } from './schema.ts'
 
 /** `lead`: choosing the next step of a case, and checking a page for it. `strategy`: the strategist's look at a company, for no customer. */
 export type SpendKind = 'turn' | 'form' | 'scan' | 'research' | 'opt_out' | 'lead' | 'strategy'
@@ -56,6 +56,13 @@ export interface SpendReport {
   /** Dollars by broker or people-search site, most expensive first. */
   targets: { target: string; runs: number; usd: number }[]
 }
+
+/**
+ * What counts under one `ref`. For the round of a case (its scan) also the forms and mailed links of removals that went out while it was
+ * open: their rows name the listing they were for. Between rounds there is no scan, so they stand by themselves.
+ */
+export const spentUnder = (userId: string, ref: string) =>
+  and(eq(spend.userId, userId), or(eq(spend.ref, ref), and(eq(spend.kind, 'opt_out'), sql`exists (select 1 from ${peopleSearchScans} where ${peopleSearchScans.userId} = ${userId} and ${peopleSearchScans.id} = ${ref} and ${spend.at} >= ${peopleSearchScans.startedAt} and ${spend.at} <= coalesce(${peopleSearchScans.finishedAt}, ${spend.at}))`)))
 
 export interface SpendStore {
   addSpend(userId: string, e: SpendEntry): Promise<void>
@@ -134,7 +141,7 @@ export function createSpendStore(db: Db, now: () => number, opts: {
     },
 
     async spentFor(userId, ref) {
-      const rows = await db.select({ kind: spend.kind, n: total }).from(spend).where(and(eq(spend.userId, userId), eq(spend.ref, ref))).groupBy(spend.kind)
+      const rows = await db.select({ kind: spend.kind, n: total }).from(spend).where(spentUnder(userId, ref)).groupBy(spend.kind)
       return Object.fromEntries(rows.map((r) => [r.kind, toUsd(r.n)]))
     },
 

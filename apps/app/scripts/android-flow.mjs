@@ -13,6 +13,10 @@ import { execFileSync } from 'node:child_process'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { parseArgs } from 'node:util'
+import { readFileSync } from 'node:fs'
+
+/** The biggest plan, which the walk's code gives: read from the plan itself. */
+const MAX_PEOPLE = Number(/maxPeople: (\d+)/.exec(readFileSync(new URL('../../../packages/core/src/plan.ts', import.meta.url), 'utf8'))[1])
 
 const APP = 'com.sepiaprivacy.app'
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
@@ -346,7 +350,7 @@ export async function walk(phone, { code, mail, email = `casey-${Date.now()}@exa
   await phone.see('Set it up')
   phone.shot('agent') // on ink: light buttons
   await phone.tap('Set it up', { scroll: true })
-  await phone.see('Sepia Privacy for 5 people is on.', { seconds: 60 })
+  await phone.see(`Sepia Privacy for ${MAX_PEOPLE} people is on.`, { seconds: 60 })
   phone.shot('plan')
   await phone.tap('Choose what letters say', { scroll: true })
 

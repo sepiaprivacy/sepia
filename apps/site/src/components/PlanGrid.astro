@@ -1,7 +1,7 @@
 ---
-// The free audit and the one plan, on ink: the plan is printed on paper, with what each number of people costs a year.
+// The free audit and the one plan, on ink: the plan is printed on paper, with what each added person costs.
 // Self-hosting is one slim row underneath, since it's a different kind of choice. Everything comes from @sepia/brand.
-import { ADDED_PRICE, FEATURES, NO_EXTRAS, PLANS, SIZES, type PlanId, type PlanInfo } from '@sepia/brand'
+import { ADDED_PRICE, FEATURES, NO_EXTRAS, PLANS, type PlanId, type PlanInfo } from '@sepia/brand'
 import { BY_CODE, cta, FOR_SALE, LETTERS_HELD, LETTERS_HELD_LINE, links, planCta } from '../lib/site'
 import GitHubMark from './GitHubMark.astro'
 
@@ -41,12 +41,7 @@ const self = PLANS.find((p) => p.id === 'self')!
             </ul>
             {p.id === 'sepia' && (
               <div class="sizes">
-                <p class="sizes__add"><strong>Add a person</strong><span><strong>{added.amount}</strong> <span class="label">{added.unit}</span></span></p>
-                <table>
-                  <caption class="sr-only">What the plan costs a year in total</caption>
-                  <thead><tr><th scope="col" class="label">People</th><th scope="col" class="label">Total a year</th></tr></thead>
-                  <tbody>{SIZES.map((s) => <tr><th scope="row">{s.people === 1 ? '1 person' : `${s.people} people`}</th><td>${s.usd}</td></tr>)}</tbody>
-                </table>
+                <p class="sizes__add"><strong>Each person you add</strong><span><strong>{added.amount}</strong> <span class="label">{added.unit}</span></span></p>
               </div>
             )}
           </div>
@@ -83,15 +78,11 @@ const self = PLANS.find((p) => p.id === 'self')!
   .plan__body { flex: 1; display: grid; gap: 24px; align-content: start; }
   .plan__fine { margin-top: 20px; font-size: 0.875rem; color: var(--muted); text-wrap: pretty; }
 
-  /* What each number of people costs: a small bill beside the list, under it on a phone. */
+  /* What each added person costs: beside the list, under it on a phone. */
   .sizes { margin-top: 16px; font-size: 0.9375rem; }
   .sizes__add { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; padding-bottom: 10px; }
   .sizes strong { font-weight: 500; }
   .sizes .label { color: var(--muted); }
-  .sizes table { width: 100%; border-collapse: collapse; }
-  .sizes th, .sizes td { padding: 7px 0; border-top: 1px solid var(--line); font-weight: 400; text-align: left; }
-  .sizes tr > :last-child { text-align: right; font-variant-numeric: tabular-nums; }
-  .sizes tbody th { color: var(--muted); }
 
   .plan--hi { background: var(--paper); color: var(--ink); }
   .plan--hi .plan__price .label { color: var(--muted); }

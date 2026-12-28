@@ -2,15 +2,17 @@
 // be gone. A scripted model as the lead, a scripted browser and mailbox, invented people. No network.
 
 import { afterEach, describe, expect, it } from 'vitest'
-import { HANDOVER_ANSWERS, LISTING_ANSWERS, type FillRequest, type FillResult, type ListingStatus, type SearchResult, type Task } from '@sepia/contracts'
+import { HANDOVER_ANSWERS, LISTING_ANSWERS, LOOK_ANSWERS, type FillRequest, type FillResult, type ListingStatus, type SearchResult, type Task } from '@sepia/contracts'
+import { createAgentRunner } from '@sepia/agent'
 import { call, calls, createFakeBrowser, inbound, say, scriptedModel, type FakeBrowser, type ScriptedModel, type ScriptView } from '@sepia/agent/testing'
 import { getSite, peopleSearchSites } from '@sepia/broker-data/people-search'
 import { adminAgent } from '../src/admin-cases.ts'
 import { letterBrokerFor } from '../src/case-file.ts'
-import { caseTick, endOpenRounds } from '../src/case-work.ts'
+import { letterJob } from '../src/case-removal.ts'
+import { caseTick, endOpenRounds, startInvestigator, stopInvestigator } from '../src/case-work.ts'
 import { handleInbound } from '../src/inbound.ts'
 import { onSite } from '../src/one-visit.ts'
-import { auditSites } from '../src/people-search.ts'
+import { applyListingTaskAnswer, auditSites, checkGone, dropApproval, forgetOldName, onListingSeen, peopleSearchRefFor, requeueFailedListings, settleWaiting } from '../src/people-search.ts'
 import { DATABASE_URL, eventsOf, setup, signed, type Harness } from './helpers.ts'
 
 const DAY = 86_400_000
@@ -350,6 +352,314 @@ describe.skipIf(!DATABASE_URL)('removal in the case', { timeout: 40_000 }, () =>
     expect(await status(id)).toBe('removed')
     expect((await report(id)).gone).toBe('site')
     expect(browser.calls).toHaveLength(1)
+  })
+
+  describe('a letter goes out only while the yes to its listing stands', () => {
+    const written = peopleSearchSites.find((s) => s.active && !s.formRequires && s.confirmation !== 'phone' && s.needsAccount !== true && letterBrokerFor(s, 'us-ca'))!
+    const letters = () => h.mail.outbox.filter((m) => m.to === letterBrokerFor(written, 'us-ca')!.email)
+    /** A confirmed listing whose letter waits its turn. */
+    async function waiting(status: ListingStatus = 'failed') {
+      await start()
+      const id = await found(written.id)
+      await h.deps.store.approveListing(me, id, true)
+      await h.deps.store.setListingStatus(me, id, status, status === 'failed' ? { attempts: 4 } : { submittedAt: Date.now() })
+      const [added] = await h.deps.store.addIntents(me, [{ direction: { key: `send_letter|${id}|0`, kind: 'send_letter', reason: 'removal_keeps_failing', siteId: written.id, nameId: null, cityId: null, listingId: id, needsModel: false, rank: 2000 }, chosenBy: 'code' }])
+      expect(added!.result).toBe('added')
+      return id
+    }
+    const letter = async () => (await jobs()).find((j) => j.kind === 'send_letter')
+
+    it('an address that shows somebody else calls it off', async () => {
+      const id = await waiting()
+      await dropApproval(h.deps, me, id, written)
+      expect(await letter()).toMatchObject({ status: 'stopped', outcome: 'yes_taken_back' })
+      await settle()
+      expect(letters()).toEqual([])
+    })
+    it.each(['failed', 'submitted'] as const)('so does a new legal name, for a listing that is %s', async (status) => {
+      await waiting(status)
+      await forgetOldName(h.deps, me)
+      expect(await letter()).toMatchObject({ status: 'stopped', outcome: 'yes_taken_back' })
+      await settle()
+      expect(letters()).toEqual([])
+    })
+    it('one that runs already reads the yes again before it writes', async () => {
+      const id = await waiting()
+      const job = (await h.deps.store.claimIntent({ worker: 'w', leaseMs: 60_000, kinds: ['send_letter'] }))!
+      // Gone without a word to the job, as in the moment before it is told.
+      await h.deps.db.$client`update people_search_listings set approved_at = null where id = ${id}`
+      expect(await letterJob(h.deps, job)).toMatchObject({ status: 'failed', outcome: 'answered_meanwhile' })
+      expect(await h.deps.store.beginSubmission(job.id, job.token)).toMatchObject({ ok: false })
+      expect(letters()).toEqual([])
+    })
+    it('and with the key in its hand once more', async () => {
+      const id = await waiting()
+      const job = (await h.deps.store.claimIntent({ worker: 'w', leaseMs: 60_000, kinds: ['send_letter'] }))!
+      const begin = h.deps.store.beginSubmission
+      h.deps.store.beginSubmission = async (...a) => {
+        const key = await begin(...a)
+        await dropApproval(h.deps, me, id, written)
+        return key
+      }
+      expect(await letterJob(h.deps, job)).toMatchObject({ submission: 'not_sent' })
+      expect(letters()).toEqual([])
+    })
+    it('while it stands the letter goes', async () => {
+      await waiting()
+      await h.deps.jobs.nudgeCaseWork()
+      await settle()
+      expect(letters()).toHaveLength(1)
+    })
+  })
+
+  describe('the form went out, and no look could read the page', () => {
+    const written = peopleSearchSites.find((s) => s.active && !s.formRequires && !s.optOutGroup && s.confirmation !== 'phone' && s.needsAccount !== true && letterBrokerFor(s, 'us-ca'))!
+    async function blind(site = A) {
+      await start()
+      const id = await found(site)
+      await yes(id)
+      await settle()
+      if (getSite(site)!.confirmation === 'email_link') await siteMails(id)
+      browser.pageScript = () => ['Please wait']
+      for (const days of [3.5, 7, 20.5]) await pass(days)
+      expect(browser.pages).toHaveLength(3)
+      return id
+    }
+    const look = async () => card((t) => t.options.includes(LOOK_ANSWERS.up))
+    const answer = async (id: string, a: string) => {
+      expect((await h.call('POST', `/api/tasks/${id}/resolve`, { answer: a })).status).toBe(200)
+      await settle()
+    }
+
+    it('the person is asked to look, once, and nothing says that the request failed', async () => {
+      const id = await blind()
+      const before = await status(id)
+      expect(['submitted', 'opted_out']).toContain(before)
+      const sent = browser.calls.length
+      const t = await look()
+      expect(t).toMatchObject({ kind: 'question', options: Object.values(LOOK_ANSWERS), link: { url: urlOn(A, 'dale') } })
+      expect(Object.keys(t.outcomes!)).toEqual(t.options)
+      expect(`${t.title} ${t.body}`).not.toMatch(/Dale|Lindsey|Reno|did not work|failed/i)
+      expect((await h.call('GET', '/api/people-search')).json.case.cards).toMatchObject([{ taskId: t.id, kind: 'look', listingId: id }])
+      await answer(t.id, LOOK_ANSWERS.unsure)
+      await pass(8)
+      expect((await tasks()).filter((x) => x.options.includes(LOOK_ANSWERS.up))).toEqual([])
+      expect([await status(id), browser.calls.length]).toEqual([before, sent])
+    })
+    it('"it is gone" is noted as their word, never as our proof', async () => {
+      const id = await blind()
+      await answer((await look()).id, LOOK_ANSWERS.gone)
+      expect(await status(id)).not.toBe('removed')
+      expect((await report(id)).gone).toBe('not_seen')
+      expect((await eventsOf(h, me, 'ps_looked_yourself')).map((e) => e.data!.gone)).toEqual([true])
+    })
+    it('"it is still there" opens the removal again', async () => {
+      const id = await blind()
+      const sent = browser.calls.length
+      await answer((await look()).id, LOOK_ANSWERS.up)
+      expect(browser.calls.length).toBe(sent + 1)
+      expect((await listing(id)).attempts).toBe(1)
+    })
+    it('where the company takes letters it gets one', async () => {
+      await blind(written.id)
+      expect(h.mail.outbox.filter((m) => m.to === letterBrokerFor(written, 'us-ca')!.email)).toHaveLength(1)
+      expect((await look()).options).toEqual(Object.values(LOOK_ANSWERS))
+    })
+
+    describe('the question is over as soon as something else settles the listing', () => {
+      const none = async () => {
+        expect((await tasks()).filter((t) => t.options.includes(LOOK_ANSWERS.up))).toEqual([])
+        expect((await h.call('GET', '/api/people-search')).json.case.cards.filter((c: any) => c.kind === 'look')).toEqual([])
+      }
+      it('a scan sees that it is gone', async () => {
+        const id = await blind()
+        await look()
+        const l = await listing(id)
+        browser.searchScript = (req) => ({ outcome: 'none', steps: 0, pages: (req.readUrls ?? []).map((url) => ({ url, finalUrl: url, text: GONE[0]!, screenshot: null })) }) as never
+        expect(await checkGone(h.deps, { userId: me, scanId: (await h.deps.store.latestScan(me))!.id, names: ['Dale Lindsey'], site: getSite(A)!, listed: new Set(), inputs: { fullName: 'Dale Lindsey' } as never })).toBe(1)
+        expect(l.taskId).toBeTruthy()
+        expect(await status(id)).toBe('removed')
+        await none()
+      })
+      it('a scan sees that it is still up; an answer that comes late says nothing about the new form', async () => {
+        const id = await blind()
+        const t = await look()
+        const l = await listing(id)
+        await onListingSeen(h.deps, me, getSite(A)!, l, false, l.status, 'approve', Date.now())
+        await none()
+        await h.deps.jobs.enqueueLead(me)
+        await settle()
+        const after = await listing(id)
+        expect(after.status).toBe('awaiting_email')
+        // The answer was on its way when the card closed.
+        await applyListingTaskAnswer(h.deps, me, t.id, LOOK_ANSWERS.up)
+        expect(await listing(id)).toMatchObject({ status: 'awaiting_email', attempts: after.attempts, submittedAt: after.submittedAt })
+        expect(await eventsOf(h, me, 'ps_looked_yourself')).toEqual([])
+      })
+      it('the legal name changes', async () => {
+        const id = await blind()
+        await look()
+        await forgetOldName(h.deps, me)
+        expect((await listing(id)).approved).toBe(false)
+        await none()
+      })
+    })
+  })
+
+  describe('a form that turned our browser away', () => {
+    /** One turn of the older flow, with the real tools: its model asks for the form whenever it can. */
+    const turn = async (id: string) => {
+      const m = scriptedModel()
+      let asked = 0
+      m.always(() => (asked++ ? say('ok') : call('people_search_opt_out', { listingId: id })))
+      await createAgentRunner({ store: h.deps.store, mail: h.mail, browser, env: { MODE: 'self', PEOPLE_SEARCH_MODE: 'approve', OPENROUTER_API_KEY: 'x' }, harness: m.harness }).runTurn(me, { type: 'tick' })
+    }
+    const cards = async () => (await tasks()).filter((t) => t.kind === 'form_blocked')
+    const away = (over: Partial<FillResult> = {}) => () => ({ outcome: 'captcha_failed' as const, reason: 'human_check', ...over })
+
+    it.each([['a human check', away()], ['a refusal', away({ outcome: 'blocked', reason: 'refused' })]] as const)('%s in the case, then the stop: the older flow hands it over and does not open it', async (_, fill) => {
+      await start({ fill })
+      const id = await found(A)
+      await yes(id)
+      // The form is answered, and the stop comes before any card.
+      await h.deps.jobs.drain('case-lead')
+      await h.deps.jobs.drain('case-work')
+      expect(browser.calls).toHaveLength(1)
+      await stopInvestigator(h.deps, 'why')
+      expect(await cards()).toEqual([])
+      expect((await listing(id)).status).toBe('confirmed')
+      await turn(id)
+      await turn(id)
+      expect(browser.calls).toHaveLength(1)
+      expect(await listing(id)).toMatchObject({ status: 'manual', needs: 'site' })
+      expect(await cards()).toHaveLength(1)
+      // Let go again: the case knows that the person has it.
+      await startInvestigator(h.deps)
+      await settle()
+      expect(browser.calls).toHaveLength(1)
+      expect(await cards()).toHaveLength(1)
+    })
+
+    it('the person sent it, and it is still up: it goes to the operator, not back to our browser and not to them again', async () => {
+      await start({ fill: away(), env: { INVESTIGATOR: 'off' } })
+      const id = await found(A)
+      await yes(id)
+      await turn(id)
+      const [t] = await cards()
+      expect((await h.call('POST', `/api/tasks/${t!.id}/resolve`, { answer: LISTING_ANSWERS.done })).status).toBe(200)
+      expect(await status(id)).toBe('submitted')
+      await h.deps.db.$client`update people_search_listings set submitted_at = submitted_at - ${40 * DAY} where id = ${id}`
+      const l = await listing(id)
+      expect(await onListingSeen(h.deps, me, getSite(A)!, l, false, l.status, 'approve', Date.now())).toBe('still_listed')
+      expect(await listing(id)).toMatchObject({ status: 'failed', attempts: 1 })
+      expect((await h.deps.store.waitingOnOperator()).failedListings.n).toBe(1)
+      await turn(id)
+      expect(browser.calls).toHaveLength(1)
+      expect(await cards()).toEqual([])
+      // The operator puts it back to work: one more card, and still not our browser.
+      expect(await requeueFailedListings(h.deps, A)).toBe(1)
+      await turn(id)
+      expect(browser.calls).toHaveLength(1)
+      expect(await cards()).toHaveLength(1)
+      // Gone and back a year later: the person is asked anew.
+      await h.deps.store.setListingStatus(me, id, 'removed')
+      await onListingSeen(h.deps, me, getSite(A)!, await listing(id), false, 'removed', 'approve', Date.now())
+      await turn(id)
+      expect(browser.calls).toHaveLength(1)
+      expect(await listing(id)).toMatchObject({ status: 'manual', needs: 'site' })
+    })
+
+    it('another listing on that site gets its card without a visit', async () => {
+      await start({ fill: away(), env: { INVESTIGATOR: 'off' } })
+      const [one, two] = [await found(A), await found(A, 'dale-2')]
+      await yes(one)
+      await yes(two)
+      await turn(one)
+      await turn(two)
+      expect(browser.calls).toHaveLength(1)
+      expect((await listing(two)).status).toBe('manual')
+    })
+
+    it('after the button was pressed: the site\'s email is still taken for it', async () => {
+      await start({ fill: away({ submitPressed: true, sameNameShown: 0 }), env: { INVESTIGATOR: 'off' } })
+      const id = await found(A)
+      await yes(id)
+      await turn(id)
+      expect(await listing(id)).toMatchObject({ status: 'awaiting_email', submittedAt: expect.any(Number) })
+      expect(await cards()).toEqual([])
+      const domain = getSite(A)!.domains[0]!
+      expect(await peopleSearchRefFor(h.deps, me, inbound({ from: `no-reply@${domain}`, to: 'x@mail.localhost', subject: 'Confirm', text: 'Confirm' }))).toBe(`ps-${id}`)
+    })
+    it('and when none comes the person gets the form once, told that a request may have gone out', async () => {
+      await start({ fill: away({ submitPressed: true, sameNameShown: 0 }), env: { INVESTIGATOR: 'off' } })
+      const id = await found(A)
+      await yes(id)
+      await turn(id)
+      await h.deps.db.$client`update people_search_listings set submitted_at = submitted_at - ${3 * DAY} where id = ${id}`
+      expect(await settleWaiting(h.deps, me)).toBe(1)
+      await turn(id)
+      expect(browser.calls).toHaveLength(1)
+      const [t, ...more] = await cards()
+      expect(more).toEqual([])
+      expect(t!.body).toContain('may already have gone out')
+    })
+  })
+
+  describe('a look at a listing they approved, when its page tells less clearly whose details are whose', () => {
+    const look = async (...lines: string[]) => {
+      await start()
+      const id = await found(A)
+      await yes(id)
+      await settle()
+      await siteMails(id)
+      browser.pageScript = () => lines
+      await pass(3.5)
+      expect(browser.pages).toHaveLength(1)
+      return (await jobs()).find((j) => j.kind === 'recheck')!.outcome
+    }
+    it.each([
+      ['their city stands after the relatives', ['Dale Lindsey', 'Lives in Tulsa, OK', 'Relatives: Orla Lindsey (70), Lee Lindsey (22)', 'Previous addresses', 'Reno, NV']],
+      ['their city stands above the name', ['Reno, NV', 'Dale Lindsey', 'Lives in Tulsa, OK']],
+      ['their age does', ['46 years old', 'Dale Lindsey', 'Lives in Tulsa, OK']],
+    ])('it is still theirs: %s', async (_, lines) => {
+      expect(await look(...lines)).toBe('still_there')
+      expect((await h.deps.store.listListings(me))[0]).toMatchObject({ approved: true, status: 'opted_out' })
+      expect((await tasks()).filter((t) => t.kind === 'confirm_listing')).toEqual([])
+    })
+    it.each([
+      ['nothing known is on the page', ['Dale Lindsey', 'Lives in Tulsa, OK', 'Relatives: Orla Lindsey (70)']],
+      ['an age that is clearly theirs does not fit', ['Dale Lindsey', 'Age 71', 'Lives in Tulsa, OK', 'Relatives: Orla Lindsey (70)', 'Reno, NV']],
+    ])('it is somebody else: %s', async (_, lines) => {
+      expect(await look(...lines)).toBe('other_person')
+      expect((await h.deps.store.listListings(me))[0]).toMatchObject({ approved: false, status: 'found' })
+    })
+  })
+
+  describe('a page that is away by its status alone', () => {
+    const answers = (status: number, ...lines: string[]) => (req: { url: string }) => ({ outcome: 'read', lines: lines.map((text) => ({ text, kind: 'main' as const })), proof: { startUrl: req.url, finalUrl: req.url, pageTitle: null, startedAt: 1, finishedAt: 2, answer: null, httpStatus: status, browser: 'local' } }) as never
+    async function look(status: number, ...lines: string[]) {
+      await start()
+      const id = await found(A)
+      await yes(id)
+      await settle()
+      browser.pageScript = answers(status, ...lines)
+      await pass(3.5)
+      expect(browser.pages).toHaveLength(1)
+      return id
+    }
+    it.each([404, 410])('%i on a page that names nobody is gone', async (code) => {
+      expect(await status(await look(code, 'Nothing here'))).toBe('removed')
+      expect((await jobs()).find((j) => j.kind === 'recheck')).toMatchObject({ status: 'done', evidence: { kind: 'attempt' } })
+    })
+    it.each([
+      ['the page names the person', 404, STILL],
+      ['the page names somebody of that surname', 404, ['Nothing here', 'More people: Orla Lindsey']],
+      ['it is a wall', 404, ['Access denied']],
+      ['it is no such status', 200, ['Nothing here']],
+      ['it is an error', 503, ['Nothing here']],
+    ])('not when %s', async (_, code, lines) => {
+      expect(await status(await look(code, ...lines))).not.toBe('removed')
+    })
   })
 
   it('a form that fails is tried again days later by the stronger model, not at once and not for ever', async () => {
@@ -723,6 +1033,55 @@ describe.skipIf(!DATABASE_URL)('removal in the case', { timeout: 40_000 }, () =>
     expect((await listing(sent)).retryAt).toBeGreaterThan(Date.now() + 4 * DAY)
     expect(await status(other)).toBe('confirmed')
     expect(browser.calls).toEqual([])
+  })
+
+  describe('stopped by the operator while a form is on its way', () => {
+    it('the form in the browser ends as it ends, nothing else goes out, and a turn takes over what is left', async () => {
+      await start()
+      const [one, two] = [await found(A), await found(B)]
+      let leave = () => {}
+      const inside = new Promise<void>((r) => (leave = r))
+      let came = () => {}
+      const there = new Promise<void>((r) => (came = r))
+      const fill = browser.fill.bind(browser)
+      browser.fill = async (req) => {
+        const r = await fill(req)
+        came()
+        await inside
+        return r
+      }
+      await yes(one)
+      await h.deps.jobs.drain('case-lead')
+      const work = h.deps.jobs.drain('case-work')
+      await there
+      await yes(two)
+      const r = await stopInvestigator(h.deps, 'wrong form')
+      expect(r).toMatchObject({ running: 1, rounds: 0 })
+      // Its key is out: whoever takes over sees that and keeps off.
+      expect(await h.deps.store.unsettledSubmissions(me)).toMatchObject([{ listingId: one, state: 'begun' }])
+      expect(await status(two)).toBe('confirmed')
+      await h.waitForTurn((t) => t.trigger.type === 'user')
+      leave()
+      await work
+      await settle()
+      expect(browser.calls).toHaveLength(1)
+      expect(await status(one)).toBe('awaiting_email')
+      expect((await h.deps.store.listSubmissions(me)).map((s) => s.state)).toEqual(['sent'])
+
+      // Let go while a turn of the older flow still runs: the case waits for it.
+      const { withLock } = await import('../src/runtime.ts')
+      let end = () => {}
+      const turn = new Promise<void>((r) => (end = r))
+      const held = withLock(h.deps, `sepia-turn:${me}`, () => turn)
+      await new Promise((r) => setTimeout(r, 100))
+      expect(await startInvestigator(h.deps)).toBe(1)
+      await settle()
+      expect(browser.calls).toHaveLength(1)
+      end()
+      await held
+      await pass(0.01)
+      expect(browser.calls).toHaveLength(2)
+    })
   })
 
   it('nothing of it runs without a yes to act: a test run, a plan that ended, a hold', async () => {

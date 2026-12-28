@@ -1,6 +1,6 @@
 {
-  "id": "e5cfa00f-49b7-498a-a4fd-75adda898032",
-  "prevId": "f27cd203-c90d-4f72-82af-8aae2ab6cd8d",
+  "id": "f27cd203-c90d-4f72-82af-8aae2ab6cd8d",
+  "prevId": "a8ac0561-f7fd-46f0-8933-24de4c1e5190",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
@@ -3366,6 +3366,18 @@
           "type": "bigint",
           "primaryKey": false,
           "notNull": true
+        },
+        "form_closed_at": {
+          "name": "form_closed_at",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "form_card_at": {
+          "name": "form_card_at",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": false
         }
       },
       "indexes": {
@@ -3861,130 +3873,6 @@
       "checkConstraints": {},
       "isRLSEnabled": false
     },
-    "public.playbook_approaches": {
-      "name": "playbook_approaches",
-      "schema": "",
-      "columns": {
-        "id": {
-          "name": "id",
-          "type": "text",
-          "primaryKey": true,
-          "notNull": true
-        },
-        "subject": {
-          "name": "subject",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "plan": {
-          "name": "plan",
-          "type": "jsonb",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "status": {
-          "name": "status",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "reason": {
-          "name": "reason",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "evidence": {
-          "name": "evidence",
-          "type": "jsonb",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "created_at": {
-          "name": "created_at",
-          "type": "bigint",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "used_at": {
-          "name": "used_at",
-          "type": "bigint",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "ended_at": {
-          "name": "ended_at",
-          "type": "bigint",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "ended": {
-          "name": "ended",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "approved": {
-          "name": "approved",
-          "type": "boolean",
-          "primaryKey": false,
-          "notNull": true,
-          "default": false
-        },
-        "who": {
-          "name": "who",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        }
-      },
-      "indexes": {
-        "playbook_approaches_subject": {
-          "name": "playbook_approaches_subject",
-          "columns": [
-            {
-              "expression": "subject",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "playbook_approaches_active": {
-          "name": "playbook_approaches_active",
-          "columns": [
-            {
-              "expression": "subject",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "status",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": true,
-          "where": "\"playbook_approaches\".\"status\" in ('trial', 'in_use')",
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        }
-      },
-      "foreignKeys": {},
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {},
-      "isRLSEnabled": false
-    },
     "public.playbook_facts": {
       "name": "playbook_facts",
       "schema": "",
@@ -4362,18 +4250,6 @@
           "type": "text",
           "primaryKey": false,
           "notNull": false
-        },
-        "approach": {
-          "name": "approach",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "started_day": {
-          "name": "started_day",
-          "type": "bigint",
-          "primaryKey": false,
-          "notNull": false
         }
       },
       "indexes": {
@@ -4542,102 +4418,6 @@
           "onUpdate": "no action"
         }
       },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {},
-      "isRLSEnabled": false
-    },
-    "public.playbook_studies": {
-      "name": "playbook_studies",
-      "schema": "",
-      "columns": {
-        "subject": {
-          "name": "subject",
-          "type": "text",
-          "primaryKey": true,
-          "notNull": true
-        },
-        "at": {
-          "name": "at",
-          "type": "bigint",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "outcomes": {
-          "name": "outcomes",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "said": {
-          "name": "said",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "reason": {
-          "name": "reason",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        }
-      },
-      "indexes": {},
-      "foreignKeys": {},
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {},
-      "isRLSEnabled": false
-    },
-    "public.playbook_uses": {
-      "name": "playbook_uses",
-      "schema": "",
-      "columns": {
-        "request_key": {
-          "name": "request_key",
-          "type": "text",
-          "primaryKey": true,
-          "notNull": true
-        },
-        "subject": {
-          "name": "subject",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "approach": {
-          "name": "approach",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "day": {
-          "name": "day",
-          "type": "bigint",
-          "primaryKey": false,
-          "notNull": true
-        }
-      },
-      "indexes": {
-        "playbook_uses_approach": {
-          "name": "playbook_uses_approach",
-          "columns": [
-            {
-              "expression": "approach",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        }
-      },
-      "foreignKeys": {},
       "compositePrimaryKeys": {},
       "uniqueConstraints": {},
       "policies": {},

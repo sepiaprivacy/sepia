@@ -18,6 +18,7 @@ import { envPeopleSearchMode, searchFor } from '../../../packages/agent/src/peop
 import { AUDIT_SITES, CATALOG_SITE_COUNT } from '../../app/src/data/fieldSites.ts'
 import { audit, AUDIT_MAY_USE_AI, LETTERS_PER_DAY, LISTING_SHOTS, SIGN_IN_EMAIL_IN_LETTERS, weeksToWriteAll } from '../src/lib/audit'
 import { faq } from '../src/lib/faq'
+import { listing, lookers, SOURCES } from '../src/lib/harm'
 import { legalFacts } from '../src/lib/legal'
 import { coverage } from '../src/lib/registry'
 import { availability } from '../src/lib/site'
@@ -101,10 +102,23 @@ describe('numbers in the copy come from the data and the code', () => {
     for (const path of ['apps/site/src/pages/index.astro', 'apps/site/src/pages/pricing.astro', 'apps/app/app/pricing.tsx', 'apps/app/app/register.tsx', 'docs/PRICING.md']) expect(read(path), path).not.toMatch(/results page/i)
   })
 
-  it('counts down letters left to send in the hero, from the number of brokers that take email', () => {
+  it('counts nothing down to zero in the hero: that would promise that brokers delete', () => {
+    expect(read('apps/site/src/pages/index.astro')).not.toMatch(/data-points|data-status/)
+    expect(read('apps/site/src/scripts/hero.ts')).not.toMatch(/data-points|data-status/)
+  })
+
+  it('gives every fact about harm on the home page a first-hand source, and says the listing is made up', () => {
     const home = read('apps/site/src/pages/index.astro')
-    expect(home.match(/<p class="label">Letters left to send<\/p><p class="hud__count num" data-points=\{coverage\.email\}>/g)).toHaveLength(2)
-    expect(read('apps/site/src/scripts/hero.ts')).toMatch(/const letters = Number\(countEls\[0\]\?\.dataset\.points/)
+    for (const s of Object.values(SOURCES)) {
+      expect(s.url).toMatch(/^https:\/\/([\w-]+\.)*(justice\.gov|ojp\.gov|ftc\.gov|techsafety\.org)\//)
+      expect(s.readAt).toMatch(/^\d{4}-\d{2}-\d{2}$/)
+    }
+    for (const l of lookers) expect(Object.values(SOURCES), l.t).toContain(l.source)
+    // The page draws the fact and its link together, and one shape for each person.
+    expect(home).toContain('{l.fact} <a href={l.source.url}')
+    expect(home.match(/data-shapes="([^"]+)"/)![1]!.split(',')).toHaveLength(lookers.length)
+    expect(home).toContain('An example with a made-up person.')
+    expect(listing.find((l) => l.field === 'Phone')!.value).toMatch(/555-01\d\d$/) // reserved for fiction
   })
 
   it('never types a count of people-search sites or brokers into a page', () => {

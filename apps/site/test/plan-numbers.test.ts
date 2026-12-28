@@ -28,7 +28,7 @@ describe('the numbers of the plan in the docs', () => {
   })
 
   it('the price is $69 for the first person and $49 for each added one, on the page and in the store products', () => {
-    expect(PLAN_SIZES.map(planPriceUsd)).toEqual([69, 118, 167, 216, 265])
+    expect(PLAN_SIZES.map(planPriceUsd)).toEqual([69, 118, 167, 216, 265, 314, 363, 412, 461, 510])
     expect(pricing).toContain(`- $${N.firstUsd} for the first person and $${N.addedUsd} for each person added, up to ${N.maxPeople} people in total.`)
     expect(row(pricing, '## The plans', 'People covered').slice(1)).toEqual(PLAN_SIZES.map(String))
     expect(row(pricing, '## The plans', 'Price a year').slice(1)).toEqual(PLAN_SIZES.map((n) => `$${planPriceUsd(n)}`))
@@ -49,7 +49,7 @@ describe('the numbers of the plan in the docs', () => {
 
   it('call the price a starting price, and nothing calls it proposed or waiting for approval', () => {
     for (const path of ['docs/PRICING.md', 'docs/billing.md', 'packages/core/src/plan.ts']) expect(read(path), path).toMatch(/starting price/i)
-    expect(flat(pricing)).toContain('Nothing is on sale yet')
+    expect(flat(pricing)).toContain('On sale on the web since 2026-12-28')
     for (const path of ['docs/PRICING.md', 'docs/spend-limits.md', 'docs/billing.md', 'docs/ROADMAP.md', 'CHANGELOG.md', 'packages/core/src/plan.ts', 'packages/brand/src/plans.ts', 'apps/app/storekit/README.md']) expect(flat(read(path)), path).not.toMatch(/\(proposed\)|proposed, not approved|prices are proposed|do not merge/i)
   })
 

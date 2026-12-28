@@ -484,6 +484,10 @@ export const peopleSearchListings = pgTable('people_search_listings', {
    * Without it, a confirmation page that names nobody is not accepted: nothing ever showed which record was acted on.
    */
   pickChecked: boolean('pick_checked').notNull().default(false),
+  /** When the site's form for it asked our browser for a human check or refused it. Our browser does not go back to that form. */
+  formClosedAt: ms('form_closed_at'),
+  /** When the person got that form on a card, for their own browser. They are asked once. */
+  formCardAt: ms('form_card_at'),
   /** When the listing's own page was read and no longer showed the person. Only then is it "removed". */
   removedAt: ms('removed_at'),
   /** When the listing was last seen again after it had been gone. Its site is searched again sooner for a year. */

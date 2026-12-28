@@ -2,6 +2,7 @@
 
 import { describe, expect, it } from 'vitest'
 import type { PageLine } from '@sepia/contracts'
+import { matchListing } from '@sepia/core'
 import { checkedFacts, givesOrders, refuseHostedSearch, renderCase, runLead, shortWhy, verifyPage, type CaseView, type LeadAction, type LeadDesk } from '../src/index.ts'
 import { createPiHarness } from '../src/harness.ts'
 import { call, calls, say, scriptedModel } from '../src/testing/index.ts'
@@ -185,6 +186,82 @@ describe('the checker', () => {
     const lines = L('Jordan Brockway', 'Age 46', 'x', 'y', 'z', 'Dana Brockway', 'Age 71')
     const at = (years: number, line: number) => checkedFacts(lines, { name: { text: 'Jordan Brockway', line: 1 }, age: { years, line } }, names).candidate!.age
     expect([at(46, 2), at(71, 7)]).toEqual([46, null])
+  })
+
+  describe('a city or a phone counts only where it is clearly the person\'s', () => {
+    const facts = async (...lines: string[]) => {
+      const places = lines.flatMap((text, i) => [...text.matchAll(/[A-Z][a-z]+, [A-Z]{2}\b/g)].map((m) => ({ text: m[0], line: i + 1 })))
+      const phones = lines.flatMap((text, i) => [...text.matchAll(/\(\d{3}\) \d{3}-\d{4}/g)].map((m) => ({ text: m[0], line: i + 1 })))
+      // A checker that takes everything it sees for the person's, and code without a model.
+      const m = scriptedModel()
+      m.queue(call('report', { name: { text: 'Jordan Brockway', line: lines.findIndex((l) => l.includes('Jordan Brockway')) + 1 }, places, phones }))
+      const [byModel, byCode] = [await check(m, L(...lines)), await check(null, L(...lines))]
+      expect(byCode.candidate).toMatchObject({ locations: byModel.candidate!.locations, phones: byModel.candidate!.phones })
+      for (const v of byModel.candidate!.locations) expect(byModel.quotes.get(`city|${v}`)).toContain(v)
+      return [...byModel.candidate!.locations, ...byModel.candidate!.phones!]
+    }
+    const HERS = ['Jordan Brockway', 'Age 46', 'Lives in Reno, NV']
+
+    it.each([
+      ['on the line that names a relative', ['Relatives: Dana Brockway, 70, lives in Boise, ID (208) 555-0100']],
+      ['in a card under a heading', ['Relatives', 'Dana Brockway', 'Age 70', 'Boise, ID', '(208) 555-0100']],
+      ['in the second card too', ['Relatives', 'Kim Hale', 'Dana Brockway', '70', 'Lives in Boise, ID', 'Phone (208) 555-0100']],
+      ['after one name, where it can be either\'s', ['Relatives: Dana Brockway', 'Lives in Boise, ID', '(208) 555-0100']],
+      ['with no word for what they are to each other', ['Dana Brockway, 70, Boise, ID, (208) 555-0100']],
+      ['of a neighbour of another name', ['Riley Smith, age 44, Boise, ID', '(208) 555-0100']],
+      ['of a father of the same name', ['Relatives', 'Jordan Brockway', 'Age 71', 'Boise, ID', '(208) 555-0100']],
+      ['before the person', ['Mother: Dana Brockway of Boise, ID (208) 555-0100']],
+      // Somebody of another name, with no age and under whatever heading.
+      ...['Household members', 'Possible connections', 'May also know', 'Others at this address:', 'Other residents', 'Associated persons', 'Seen together'].map((h) => [`under "${h}"`, [h, 'Pat Miller, Boise, ID, (208) 555-0100']] as [string, string[]]),
+      ['on a bare line', ['Pat Miller - Boise, ID - (208) 555-0100']],
+      ['with the name on its own line', ['Pat Miller', 'Boise, ID', '(208) 555-0100']],
+      ['with the last name first', ['Brockway, Dana  Boise, ID (208) 555-0100']],
+      ['with another last name first', ['Miller, Pat', 'Boise, ID (208) 555-0100']],
+      ['of a name in capitals', ['PAT MILLER', 'Boise, ID', '(208) 555-0100']],
+      ['behind the person on one line', ['Phone, also used by Pat Miller: (208) 555-0100', 'Boise, ID']],
+      ['of a name that runs into the city', ['Pat Miller Boise, ID (208) 555-0100']],
+      ['of a first name with an age', ['Dana (70), Boise, ID (208) 555-0100']],
+      // Names that are also words, places or streets.
+      ...['Dana Washington', 'Kim Ma', 'April Miller', 'Dorothy Day', 'Diane Lane', 'Oliver West', 'Sam Hill', 'Robin Park', 'Virginia Hale', "Orla O'Neil", 'Ann-Marie Smith-Hale', 'Zoë Müller'].map((n) => [`of ${n}`, [n, 'Boise, ID', '(208) 555-0100']] as [string, string[]]),
+      ['before the word for what they are', ['(208) 555-0100 (mother)', 'Boise, ID']],
+      ['after a phone number', ['(775) 555-0199 Pat Miller', 'Boise, ID (208) 555-0100']],
+      ['after a line that may be a name or a place', ['Carson Wells', 'Boise, ID', '(208) 555-0100']],
+    ])('not %s', async (_, theirs) => {
+      expect(await facts(...HERS, ...theirs)).toEqual(['Reno, NV'])
+    })
+    it('the usual words and places of a report are nobody\'s name', async () => {
+      expect(
+        await facts(
+          'Full Background Report', 'Jordan M Brockway', 'Age 46', 'Lives in Reno, NV', 'Current Address', '12 Maple Grove Rd, Reno, NV 89501', 'Mountain View Dr', 'Contact Information', 'Phone Numbers', '(775) 555-0142', 'Verizon Wireless', 'Landline',
+          'Email Addresses', 'Past Locations', 'Salem, OR', 'Washoe County', 'Las Vegas, NV', 'Salt Lake City, UT', 'North Las Vegas, NV', 'New Mexico', 'Portland, Oregon', 'United States', 'View Full Report', 'Public Records Found', 'Austin, TX',
+        ),
+      ).toEqual(expect.arrayContaining(['Reno, NV', 'Salem, OR', 'Austin, TX', '(775) 555-0142']))
+    })
+    it('nor what stands above the person\'s name', async () => {
+      expect(await facts('Dana Brockway, 70', 'Boise, ID (208) 555-0100', ...HERS)).toEqual(['Reno, NV'])
+    })
+    it('and a relative\'s age is not the person\'s, also when it is the only one', async () => {
+      const lines = L('Jordan Brockway', 'Relatives: Dana Brockway, age 70')
+      expect(checkedFacts(lines, { name: { text: 'Jordan Brockway', line: 1 }, age: { years: 70, line: 2 } }, names).candidate!.age).toBeNull()
+    })
+    it('what is clearly theirs still counts: before the relatives, after a list of names, under their own name, and shared', async () => {
+      expect(await facts(...HERS, 'Phone (775) 555-0142', 'Relatives: Dana Brockway, Kim Hale')).toEqual(['Reno, NV', '(775) 555-0142'])
+      expect(await facts(...HERS, 'Relatives: Dana Brockway, Kim Hale', 'Phone (775) 555-0142', 'Previous addresses: Salem, OR')).toEqual(['Reno, NV', 'Salem, OR', '(775) 555-0142'])
+      expect(await facts(...HERS, 'Relatives', 'Dana Brockway', 'Kim Hale', 'Phone numbers', '(775) 555-0142')).toEqual(['Reno, NV', '(775) 555-0142'])
+      expect(await facts(...HERS, 'Dana Brockway, 70, Boise, ID', "Jordan Brockway's phone numbers", '(775) 555-0142')).toEqual(['Reno, NV', '(775) 555-0142'])
+      expect(await facts(...HERS, 'Relatives: Dana Brockway, 70, lives in Reno, NV')).toEqual(['Reno, NV'])
+      expect(await facts('Jordan Brockway, 46, Reno, NV', 'Also known as Jordan Hale, Jo Brockway', 'Lived at 12 Brockway Ave, Salem, OR')).toEqual(['Reno, NV', 'Salem, OR'])
+      expect(await facts('BROCKWAY, JORDAN M', 'Jordan M. Brockway Jr', 'Also known as', 'Jordan Hale', 'Lives in Reno, NV')).toEqual(['Reno, NV'])
+      expect(await facts('Jordan Brockway', 'Lives in Reno, NV with Pat Miller')).toEqual(['Reno, NV'])
+    })
+  })
+
+  it('a housemate\'s city and phone do not make a namesake the person', async () => {
+    const page = L('Jordan Brockway', 'Age 45', 'Lives in Canton, OH', 'Household members', 'Pat Miller, Boise, ID, (208) 555-0100')
+    const { candidate, elsewhere } = await check(null, page)
+    expect(candidate).toMatchObject({ locations: ['Canton, OH'], phones: [] })
+    expect(elsewhere).toEqual({ locations: ['Boise, ID'], ages: [], phones: ['(208) 555-0100'] })
+    expect(matchListing({ legalName: 'Jordan Brockway', birthYear: 1981, city: 'Boise', region: 'ID', phones: ['(208) 555-0100'] }, candidate!, { now: Date.UTC(2026, 11, 21) }).verdict).not.toBe('match')
   })
 
   it('knows a page about somebody else and one about several people', async () => {

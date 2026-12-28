@@ -13,7 +13,10 @@ How it is built is in [ARCHITECTURE.md](ARCHITECTURE.md#6e-people-search-sites-t
    search engine, ask the person, send a form, open a mailed link, look again, write a letter, hand a step to the person.
 3. Code checks each job before it is stored, and again before it acts. A refused job is written down, and the lead is told why.
 4. What a job finds is judged by code, at once. A second model run, the *checker*, reads a saved page without knowing what the
-   finder thought. A value counts only when the page prints it.
+   finder thought. A value counts only when the page prints it, and an age, a city or a phone number only where it is clearly the
+   person's: on the line or in the card of somebody else, below another name whatever heading it stands under, or where it could be either's, it proves nothing.
+   It is no sign against them either: when a listing they approved is looked at again, a city, age or phone we knew that is still on the page, unclear whose,
+   keeps it theirs. It is taken for another person's only when nothing we knew is there any more, or a detail that is clearly the page's person's does not fit.
 5. What is worth a thought wakes the lead again: a listing, a new fact, a refusal, an answer, a day that has come. Sites that have
    nobody of that name do not, one by one: such answers collect until few jobs are left. Steps that simply went well do not either. It follows
    new facts, doubts weak ones and tries another way where one is closed.
@@ -21,6 +24,10 @@ How it is built is in [ARCHITECTURE.md](ARCHITECTURE.md#6e-people-search-sites-t
    that leads to more listings. No more pages are read for this than there are questions to ask. Free audits leave it out.
 7. A listing comes down only after the person said "That's me". It is gone when its page says so, and "no longer found" when new searches
    of the site, by the name and place it was found under and by those of today, were all answered and show nobody who may be them.
+8. Its page also counts as gone when the site answers 404 or 410 for it and the page names nobody of that surname. When the form went out and none
+   of three looks could read the page, the person is asked to look with their own browser, or the company gets a letter where it takes one. The
+   form is not sent again for that, and "it is gone" from the person is kept as their word, not as proof. The question closes by itself when a look settles it, a new form
+   goes out or the yes is taken back, and an answer to an earlier question does not count for a later form.
 
 Without a model (down, out of budget, or none set) code works through the same open directions in a fixed order.
 
@@ -35,7 +42,9 @@ Without a model (down, out of budget, or none set) code works through the same o
 
 ## Limits no setting changes
 
-- Nothing goes out without a signature in force and a yes to that listing. Both are read again right before.
+- Nothing goes out without a signature in force and a yes to that listing: no form, no link and no letter. Both are read again right before. When the yes
+  is taken back, by the person or by code (the address shows somebody else, the legal name changed), what waits for that listing is called off.
+- An opt-out never makes an account, signs in or pays. The browser service refuses the addresses, the fields and the buttons for that.
 - A human check or a refusal ends the visit. Nobody clicks it, types into it or tries another browser. The site is left alone for the
   round. What is left is a search engine, a letter, or the person's own browser.
 - One visit at a time per site, over all customers. After the wait for a site, and right before a form, a link or a search query goes out,
@@ -43,11 +52,11 @@ Without a model (down, out of budget, or none set) code works through the same o
 - A listing's page that turned us away is left alone for 30 days, whatever day its next look was planned for.
 - A relative is never another name of the person, whatever a page or the checker says. Another name counts only from a line that says
   "also known as" or the like.
-- One reading of a page deletes no listing. Where the checker says "somebody else" and the page names the person, the person is asked.
+- One reading of a page by a model deletes no listing, sure match or not. Plain code has to read the same on the page; otherwise it stays and the person is asked.
 - A site counts as searched only as far as it answered. A planned search that was refused or not made is named beside the others.
 - A form is sent once per try. If nobody saw whether it arrived, a look at the listing comes before anything is sent again.
 - A removal that went out, by us or by the person, is not put on a card for the person because the site does not let us look. Only a
-  look that shows the listing still up opens it again, and nobody is asked for the same step twice.
+  look that shows the listing still up, ours or theirs, opens it again, and nobody is asked for the same step twice.
 - A web query with the words of an earlier one, or one that only narrows a query that brought nothing, is not made.
 - A relative the person named can narrow a web search. One whom only a listing shows is not told to a search engine, and no relative is
   ever searched for. Phone numbers and emails never go to a search engine.
@@ -59,7 +68,9 @@ Without a model (down, out of budget, or none set) code works through the same o
 
 Searches, opt-outs and the app work without rounds, a lead or web searches, and the tables of the case stay empty. A few things come with the release
 and hold either way: a listing needs more proof before it is called a sure match, the question about a relative with the same name, no second
-try on a form after a human check or a refusal, and clearer words for how far a listing is gone.
+try by our browser on a form after a human check or a refusal, that day or later, and clearer words for how far a listing is gone. The refusal is kept on the listing, so
+it holds when the investigator is stopped in the middle, and when the listing is still up weeks later. The person gets the form on a card, once. When something was pressed
+before the check, a request may have gone out: the site's email is waited for first, and the card says so. Still up after the person sent it: it goes to the operator.
 
 ## Settings
 
@@ -70,7 +81,7 @@ All are in `.env.example`, with longer notes in [CONVENTIONS.md](CONVENTIONS.md)
 | `INVESTIGATOR` | `off` (default), `shadow` (the lead only writes down what it would do) or `on` |
 | `INVESTIGATOR_ALLOW` | Accounts it is on for, whatever the line above says. Start here |
 | `INVESTIGATOR_MODEL` | Any model your provider has, such as `openai/gpt-6.1-terra`. Empty: `AGENT_MODEL`. See [Choosing a model](#choosing-a-model) |
-| `INVESTIGATOR_LEAD_USD`, `INVESTIGATOR_ROUND_USD` | Where a round stops asking the lead, and any model |
+| `INVESTIGATOR_LEAD_USD`, `INVESTIGATOR_ROUND_USD` | Where a round stops asking the lead, and any model. See [What a round may cost](#what-a-round-may-cost) |
 | `INVESTIGATOR_MAX_JOBS`, `_MAX_WAKES`, `_ROUND_HOURS`, `_WORKERS` | Where a round ends (wakings: this many and one more for each site), and jobs at once |
 | `INVESTIGATOR_OPEN_ROUNDS` | Rounds under way at once. The others wait in line and lose none of their hours. Raise it with `BROWSER_CONCURRENCY` |
 | `WEB_SEARCH` | `off` (default) or `on`. Read [deploy.md](deploy.md) first: the privacy policy has to name the engines |
@@ -81,7 +92,29 @@ ago the card went up. They can change it at any time under Settings, "Details fo
 follows that asks the engines and repeats no site search. Until then the case goes on without them, as after a no.
 
 **Turning it on.** Put your own address in `INVESTIGATOR_ALLOW` with `PEOPLE_SEARCH_MODE=approve`, and read that case for some
-days. Then other accounts, then `INVESTIGATOR=on`. Off again at any time: waiting steps are called off and the ordinary flow takes over.
+days. Then other accounts, then `INVESTIGATOR=on`. `INVESTIGATOR=off` turns it off again for everybody who is not in `INVESTIGATOR_ALLOW`: that list
+stands over the switch, which is how a single account is turned on.
+
+**Stopping it for everybody, at once:**
+
+```sh
+pnpm --filter @sepia/api ops investigator stop "why"   # everybody, INVESTIGATOR_ALLOW included. No restart
+pnpm --filter @sepia/api ops investigator start        # lets it work again, for whom the settings say
+pnpm --filter @sepia/api ops status                    # says which it is
+```
+
+From that moment no step begins. Waiting steps are called off and open rounds end. A form that is in the browser already ends by itself and its result is
+kept; one that still waits for its site does not go. Then the ordinary flow takes over the open removals, and it leaves a listing alone while its form
+is on its way. The stop is in the database, so it holds over restarts and updates until you let it go. Rounds that were ended do not go on: new ones open on their day.
+
+### What a round may cost
+
+`INVESTIGATOR_ROUND_USD` counts everything a model does for one person while the round is open: the site searches, the lead, the checker, and the removal
+forms and mailed links that go out in that time. Before each paid search the likely cost of the search and of every form under way has to fit.
+
+What the limit stops is searching, first, and the lead. **It never holds back a removal the person said yes to**, so a round with many forms can end above it.
+Only the spend caps ([spend-limits.md](spend-limits.md)) hold a form back. Letters, looks at a listing's page and cards cost no model money. Between rounds
+`INVESTIGATOR_LEAD_USD` holds for the lead for a calendar month, and forms and links count towards the spend caps only.
 
 ### Choosing a model
 
@@ -105,7 +138,7 @@ yours with `pnpm trial --modes real:<id>` first, and read its reasons.
 | `nothing_left` | Every open direction was worked through |
 | `lead_finished` | The lead said so and code agreed: every site asked, every unclear listing opened |
 | `jobs`, `budget`, `too_late` | It reached its number of jobs, its money or its hours |
-| `stopped`, `renamed` | It was switched off or stopped, or the legal name changed |
+| `stopped`, `renamed` | It was switched off or stopped (`ops investigator stop`), or the legal name changed |
 
   `leadOff` says why it went on without the lead: `budget`, `wakes`, `errors`, or `finished`.
 - **In full:** `case.json` in the person's export: every fact with where it came from, every goal and job with its reason, result and proof.

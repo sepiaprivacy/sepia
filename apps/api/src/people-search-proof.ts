@@ -38,6 +38,9 @@ const GONE = new RegExp(
  */
 const SHORT_PAGE = 400
 
+/** The surname without its particles: a page that shows "Maria Cruz" still shows Maria de la Cruz. */
+const showsSurname = (words: ReadonlySet<string>, last: string[]) => surnameCore(last).every((part) => words.has(part)) || words.has(last.join(''))
+
 export type PageState = 'gone' | 'listed' | 'unreadable'
 
 /** Is this the address that was asked for? Scheme, "www.", a trailing slash and a fragment do not make another page. */
@@ -59,13 +62,23 @@ export function listingPageState(text: string, names: readonly string[], site: {
   const page = normalizeText(text)
   const words = new Set(page.split(' '))
   const people = names.flatMap(nameReadings)
-  // The surname without its particles: a page that shows "Maria Cruz" still shows Maria de la Cruz.
-  const shows = (last: string[]) => surnameCore(last).every((part) => words.has(part)) || words.has(last.join(''))
+  const shows = (last: string[]) => showsSurname(words, last)
   if (people.some((p) => shows(p.last))) return people.some((p) => words.has(p.first) && shows(p.last)) ? 'listed' : 'unreadable'
   if (BLOCKED.test(page)) return 'unreadable'
   const siteSays = (site.goneText ?? []).some((t) => normalizeText(t).length > 3 && page.includes(normalizeText(t)))
   if (siteSays) return 'gone'
   return !moved && page.length <= SHORT_PAGE && GONE.test(page) ? 'gone' : 'unreadable'
+}
+
+/**
+ * The site answered "not found" (404) or "gone" (410) for the address, and nothing on the page speaks against it: it names nobody of
+ * that surname, and it is no wall or error. A status alone is not believed: some sites send 404 with the whole listing.
+ */
+export function pageIsAway(httpStatus: number | null | undefined, text: string, names: readonly string[]): boolean {
+  if (httpStatus !== 404 && httpStatus !== 410) return false
+  const page = normalizeText(text)
+  const words = new Set(page.split(' '))
+  return !BLOCKED.test(page) && !names.flatMap(nameReadings).some((p) => showsSurname(words, p.last))
 }
 
 export interface GoneSearch {
