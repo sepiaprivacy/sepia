@@ -192,7 +192,7 @@ describe.skipIf(!DATABASE_URL)('store (Postgres)', () => {
     expect(JSON.stringify(row)).not.toMatch(/SECRET|Jordan/)
     expect(row).toMatchObject({ cost_usd: 0.0421, prompt_tokens: 9000, completion_tokens: 300 })
     const mine = (await store.formAttempts(userId)).filter((a) => a.kind === 'confirm')
-    expect(mine).toEqual([{ ref: 'req-0000aaaa', outcome: 'unconfirmed', at: expect.any(Number), kind: 'confirm', startUrl: meta.url, finalUrl: result.finalUrl, submitPressed: true, missing: ['birth_date'], reason: 'confirmation_not_on_page' }])
+    expect(mine).toEqual([{ id, ref: 'req-0000aaaa', outcome: 'unconfirmed', at: expect.any(Number), kind: 'confirm', startUrl: meta.url, finalUrl: result.finalUrl, submitPressed: true, missing: ['birth_date'], reason: 'confirmation_not_on_page' }])
     // A run stored before notes were encrypted still reads back.
     await db.$client`update form_runs set notes = 'plain old note', final_url = 'https://x.example/old' where id = ${id}`
     expect(await store.getFormRun(userId, id)).toMatchObject({ notes: 'plain old note', finalUrl: 'https://x.example/old' })

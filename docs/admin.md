@@ -1,6 +1,6 @@
 # The admin panel
 
-For the people who run a hosted Sepia. It answers a few questions over all customers, and has two buttons. It does not
+For the people who run a hosted Sepia. It answers a few questions over all customers, and has a few buttons. It does not
 exist when you run Sepia for yourself: there is no sign-in there to put it behind.
 
 It is at `/admin` in the web app, and not in the phone apps. Nothing in the app links to it. Sign in at `/sign-in?next=/admin`, then keep
@@ -41,6 +41,8 @@ is not there is left out, and is no "0" or "never".
 | Today | Is anything broken, and do I have to do something? | The worst thing by its name, then what needs you: what happened, why it matters, and one thing to do. What was done today. Limits when three quarters are used. The hold on letters |
 | Sites | Which sites can we search and remove from, which not, since when, why? | Sites with a problem first, with an answer for Search and one for Remove. Then a line for each that works, and for each that opens and was not searched yet. What nobody tried is folded. Web forms of brokers have a part of their own. Last, sites that web searches showed and our catalog does not have: the address only |
 | One site | Does it work, and how do we know? | The picture of the last visit, what happened there (checks and customers' tries in one list), how a removal goes, "Check now" |
+| Playbook | What do we know about the companies, what is weak, and what waits for you? | What waits for your word, better ways on trial, companies where what we know does not carry us, then how the others answer. Any company by its name |
+| One company | How do we reach it, what is to watch for, and does it work? | A sentence, what waits, the ways in, what to watch for, how requests ended, a field to correct or add something in plain words, where each fact comes from, the history |
 | Customers | What does each pay, cost and leave, and are they being served? | Those that need a look first, in words. Number, plan, "12 of 40 removed", what they pay a year, and what they cost and leave so far. Above them, how the agent that works on people-search sites gets on |
 | One customer | The same for one | What waits and for whom, the money in a line that adds up, what was done and what failed by day, the address on request |
 | Money | What comes in, what goes out, what is left? | One sum for a month once somebody pays, the costs that are not counted yet, what the AI work was for and what a case costs, who pays and who does not |
@@ -108,6 +110,24 @@ the last try that worked.
 
 The parts: `POST /check` in `services/browser/app/check.py`, `apps/api/src/site-checks.ts`, the table `site_checks`.
 
+### Playbook
+
+What all agents share about each company ([playbook.md](playbook.md)). It is about companies only: customers' cases stand there as counts. With `PLAYBOOK=off` the page says so.
+
+**What waits for you** are proposals that count only once you say so: a mailbox to send letters to, a note in words, and what another install learned. Today has a line about them, below
+what is broken. Anything else seen in one case counts by itself as soon as a second customer's case shows it. It is on the company's page, folded, and you can decide sooner.
+
+**A company is weak** when its mailbox is dead and no other way is known, when cases contradict a fact, or when fewer than three in ten of at least five ended requests ended well.
+
+**A better way** is what the strategist proposed: the plan, its reason, on how many requests and facts it rests, and how it does beside the usual way. It goes on or stops by itself. You can take it into use at once, or stop it for good.
+
+**Correct or add something** takes plain words: "It wants its form", "privacy@acme.example no longer works", "It takes 45 days". Fixed rules read them, without a model, and the page shows what will be written down and what it replaces before
+you save. What no rule understands is kept as a note in your words. The gate checks everything as always: an address has to be the company's own or a known privacy vendor's, and a note can hold no name, address or long number.
+A sister brand (`covers`) can be added on the command line only.
+
+To stop letters to a mailbox, press "Do not write there any more" at that fact. It is written down as dead, so the register cannot bring it back. The steps of a learned form can be stopped there too.
+Taking something out with its text (`erase`) is on the command line.
+
 ### Money
 
 Every figure is an estimate. A month's income is a twelfth of the list price of the plans that were bought and are on now, before tax and refunds. Customers with an
@@ -126,5 +146,7 @@ Your other costs are not known until you set them. An empty one is left out of t
 
 - **Hold or resume letters.** The same switch as `ops hold-letters` ([deploy.md](deploy.md#when-something-is-wrong)). It needs a reason and a
   confirmation. A hold set with `OUTBOUND_PAUSED` can only be ended in the environment.
+- **The playbook.** Approve, say no, stop a way, correct or add something. A mailbox that letters will go to needs a confirmation. No reason is asked: the admin log says who, when and about which company, and the company's own history says what, where
+  it can still be erased.
 - **Check this site now.** People-search sites only, with `SITE_CHECKS=on`. While another check runs, or while the browsers are at work for
   customers, it says so and the site is not visited.

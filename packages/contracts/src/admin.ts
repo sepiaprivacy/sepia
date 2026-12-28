@@ -19,6 +19,10 @@ export const ADMIN_ROUTES = {
   customerEmail: 'POST /api/admin/customers/:number/email', // AdminReasonInput -> AdminCustomerEmail. Written to the admin log.
   money: 'GET /api/admin/money', // -> AdminMoney
   activity: 'GET /api/admin/activity?kind=&site=&customer=&from=&until=&cursor=', // -> AdminActivity: the logs and the admin log as one list
+  playbook: 'GET /api/admin/playbook', // -> AdminPlaybook (admin-playbook.ts)
+  playbookCompany: 'GET /api/admin/playbook/:key', // -> AdminPlaybookCompany. Encode the key.
+  playbookTell: 'POST /api/admin/playbook/:key/facts', // AdminPlaybookTellInput -> AdminPlaybookTold. Written to the admin log.
+  playbookDecide: 'POST /api/admin/playbook/:key/decisions', // AdminPlaybookDecideInput -> AdminPlaybookCompany. Written to the admin log.
   letters: 'POST /api/admin/letters', // AdminLettersInput -> AdminLetters. Written to the admin log.
 } as const
 
@@ -84,6 +88,8 @@ export interface AdminOverview {
     /** People-search listings seen to be gone. */
     listingsGone: number
   }
+  /** What we learned about companies and staff have to look at before it counts. */
+  playbook: { waiting: number }
   /** In the UTC day, which is what the stop goes by. `stopUsd`: the daily stop for everybody together (SPEND_CAP_GLOBAL_DAY_USD). null: none is set. */
   ai: { todayUsd: number; stopUsd: number | null }
 }
@@ -355,7 +361,7 @@ export type AdminLettersInput = z.infer<typeof AdminLettersInput>
 // ───────────── money ─────────────
 
 /** `lead`: the model that chooses the next step of a case, and the one that checks a page for it. */
-export type AdminSpendKind = 'turn' | 'form' | 'scan' | 'research' | 'opt_out' | 'lead'
+export type AdminSpendKind = 'turn' | 'form' | 'scan' | 'research' | 'opt_out' | 'lead' | 'strategy'
 
 /** Everything here is an estimate: list prices, before tax and refunds, and only the costs that are named. */
 export interface AdminMoney {
@@ -405,7 +411,7 @@ export interface AdminLogRow {
   reason: string | null
 }
 
-export const ADMIN_ACTIONS = ['customer_opened', 'email_revealed', 'letters_held', 'letters_resumed', 'site_check'] as const
+export const ADMIN_ACTIONS = ['customer_opened', 'email_revealed', 'letters_held', 'letters_resumed', 'site_check', 'playbook_told', 'playbook_approved', 'playbook_declined'] as const
 export type AdminAction = (typeof ADMIN_ACTIONS)[number]
 
 /** One line of the permanent admin log. */
@@ -416,7 +422,10 @@ export interface AdminActionRow {
   who: string
   action: AdminAction
   customer: number | null
+  /** The site or, for the playbook, the company. */
   site: string | null
+  /** Its name. Only with the playbook's actions: most companies there are in no list of sites. */
+  siteName?: string | null
   reason: string | null
   /** `asked`: written before something is changed; the line after it says how it ended. `refused`: not allowed, or no reason given. */
   outcome: 'asked' | 'done' | 'refused' | 'not_found' | 'failed'

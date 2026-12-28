@@ -5,6 +5,8 @@ import type { FormMissing, FormOutcome } from '@sepia/contracts'
 import { DAY, type StuckReason } from '@sepia/core'
 
 export interface FormAttempt {
+  /** The run's row. */
+  id?: string
   ref: string
   outcome: FormOutcome
   at: number

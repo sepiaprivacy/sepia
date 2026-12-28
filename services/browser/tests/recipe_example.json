@@ -1,0 +1,129 @@
+{
+ "version": 1,
+ "asker": "self",
+ "pages": [
+  {
+   "domain": "acme.example",
+   "path": "/form",
+   "controls": [
+    {
+     "kind": "text",
+     "label": "full name",
+     "name": "fullname",
+     "required": true,
+     "on": false,
+     "options": null,
+     "chosen": null
+    },
+    {
+     "kind": "email",
+     "label": "email address",
+     "name": "email",
+     "required": true,
+     "on": false,
+     "options": null,
+     "chosen": null
+    },
+    {
+     "kind": "select",
+     "label": "state",
+     "name": "state",
+     "required": true,
+     "on": false,
+     "options": "8a13d0a0c035d35d",
+     "chosen": null
+    },
+    {
+     "kind": "select",
+     "label": "request type",
+     "name": "kind",
+     "required": false,
+     "on": false,
+     "options": "213fff36862f5c76",
+     "chosen": null
+    },
+    {
+     "kind": "radio",
+     "label": "i am the consumer",
+     "name": "who",
+     "required": false,
+     "on": false,
+     "options": null,
+     "chosen": null
+    },
+    {
+     "kind": "radio",
+     "label": "i am an authorized agent",
+     "name": "who",
+     "required": false,
+     "on": false,
+     "options": null,
+     "chosen": null
+    },
+    {
+     "kind": "checkbox",
+     "label": "i confirm that the information is accurate",
+     "name": "agree",
+     "required": true,
+     "on": false,
+     "options": null,
+     "chosen": null
+    },
+    {
+     "kind": "button",
+     "label": "send request",
+     "name": "",
+     "required": false,
+     "on": false,
+     "options": null,
+     "chosen": null
+    }
+   ],
+   "words": "ce6ea3426c5cb7d7",
+   "steps": [
+    {
+     "field": 0,
+     "value": "fullName",
+     "pick": null,
+     "tick": null
+    },
+    {
+     "field": 1,
+     "value": "email",
+     "pick": null,
+     "tick": null
+    },
+    {
+     "field": 2,
+     "value": "region",
+     "pick": null,
+     "tick": null
+    },
+    {
+     "field": 3,
+     "value": null,
+     "pick": "delete my personal information",
+     "tick": null
+    },
+    {
+     "field": 4,
+     "value": null,
+     "pick": null,
+     "tick": true
+    },
+    {
+     "field": 6,
+     "value": null,
+     "pick": null,
+     "tick": true
+    }
+   ],
+   "press": {
+    "kind": "button",
+    "label": "send request",
+    "maybe": false
+   }
+  }
+ ],
+ "success": "your request has been received. reference number: *"
+}

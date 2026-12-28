@@ -115,6 +115,10 @@ const US_STATES: Record<string, string> = {
 }
 const CODES = new Set(Object.values(US_STATES))
 
+const STATE_NAME = new RegExp(`\\b(?:${Object.keys(US_STATES).join('|')})\\b`, 'i')
+/** Whether a text has the name of a US state in it. Not its two letters: "or" and "in" are words. */
+export const namesState = (text: string): boolean => STATE_NAME.test(text)
+
 const unaccent = (s: string) => s.normalize('NFKD').replace(/[\u0300-\u036f]/g, '')
 
 /** Lowercase, no accents, no punctuation, single spaces. */

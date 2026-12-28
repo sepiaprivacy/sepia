@@ -11,6 +11,8 @@ export interface BrokerDirectory {
   emailable(jurisdiction: JurisdictionId): readonly Broker[]
   /** Where a broker stands in the order letters go out: lower is sooner. Unknown brokers go last. */
   rank(id: string): number
+  /** Brokers of `emailable` whose first request goes through their form, because letters get nowhere there (playbook.ts). */
+  formFirst?(jurisdiction: JurisdictionId): readonly Broker[]
 }
 
 /**

@@ -3,12 +3,18 @@
 // packages depend on them.
 
 import { z } from 'zod'
+import { FormRecipe, KnownRecipe, RecipeRun } from './form-recipe.ts'
 import { FillProof, type CaseNow, type PageRequest, type PageResult, type WebSearchRequest, type WebSearchResult } from './case.ts'
 import { FAMILY_PEOPLE, MAX_PEOPLE, validBirthDate, type Channel, type JurisdictionId, type Profile, type ReplyKind, type Request, type RequestState } from '@sepia/core'
 
 export * from './admin.ts'
 export * from './site-check.ts'
 export * from './case.ts'
+export * from './playbook.ts'
+export * from './playbook-text.ts'
+export * from './playbook-approach.ts'
+export * from './admin-playbook.ts'
+export * from './form-recipe.ts'
 
 // ───────────────────────────── Runtime modes ─────────────────────────────
 
@@ -441,6 +447,10 @@ export const FillRequest = z.object({
    * opt-out). Read-only: they are never typed, and the typing guard refuses them like any other text outside `values`.
    */
   identify: z.record(z.string(), z.union([z.string(), z.array(z.string())])).optional(),
+  /** Known ways through this form, the best first. Code tries them before any model is asked; a browser service that does not know them ignores them. */
+  recipes: z.array(KnownRecipe).max(8).optional(),
+  /** What the company is called: taken out of what a new recipe keeps. */
+  company: z.array(z.string().max(120)).max(20).optional(),
 })
 export type FillRequest = z.infer<typeof FillRequest>
 
@@ -498,6 +508,10 @@ export const FillResult = z.object({
   otherRecordClicks: z.number().int().optional(),
   /** Absent from an older browser service, and when the job was cut off so nobody read the last page. */
   proof: FillProof.optional(),
+  /** The way a model just went through this form, for the next person. Only from a proven run. One we cannot read never spoils the result. */
+  recipe: FormRecipe.optional().catch(undefined),
+  /** What became of the recipes that were sent along. */
+  recipeRuns: z.array(RecipeRun).optional().catch(undefined),
 })
 export type FillResult = z.infer<typeof FillResult>
 

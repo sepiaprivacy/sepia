@@ -12,8 +12,9 @@
 //   letter to it is refused with a dead-recipient error and handled as a bounce then.
 
 import { bounceRequest } from '@sepia/agent'
-import { domainOf } from '@sepia/core'
+import { domainOf, type Broker } from '@sepia/core'
 import type { MailEvent } from '@sepia/mail'
+import { knownBroker } from './playbook.ts'
 import { BROKERS } from './views.ts'
 import type { Deps } from './wiring.ts'
 
@@ -47,7 +48,7 @@ export async function handleMailEvent(deps: Deps, event: MailEvent): Promise<Mai
     return { status: 'unmatched', reason: 'unknown_message' }
   }
   const [request, profile] = await Promise.all([store.getRequest(userId, ref), store.getProfile(userId)])
-  const broker = request ? BROKERS.get(request.brokerId) : undefined
+  const broker = request ? await listedThen(deps, userId, ref, event, await knownBroker(deps, BROKERS.get(request.brokerId))) : undefined
   if (!request || !profile || !broker) {
     log.info('mail event for a letter without a broker request', { ...ctxLog, userId, ref })
     return { status: 'unmatched', reason: 'unknown_request' }
@@ -70,4 +71,18 @@ export async function handleMailEvent(deps: Deps, event: MailEvent): Promise<Mai
   await store.addEvent(userId, { actor: 'system', kind: KIND[event.type], ref, summary, data: { messageId: event.messageId, provider: event.provider, detail: event.detail, at: event.at } })
   log.info('mail event recorded', { ...ctxLog, userId, ref })
   return { status: 'recorded', userId, ref, type: event.type }
+}
+
+/**
+ * The broker with the listed address its letter really went to. The playbook may know another one by the time the bounce comes, and
+ * the register's own can be yet another. An address the broker once answered from is not a listed one: `bounceRequest` tells them apart.
+ */
+async function listedThen(deps: Deps, userId: string, ref: string, event: Pick<MailEvent, 'messageId' | 'recipient'>, broker: Broker | undefined): Promise<Broker | undefined> {
+  const same = (a: string | undefined) => a?.trim().toLowerCase() === event.recipient.trim().toLowerCase()
+  if (!broker || !event.recipient || same(broker.email)) return broker
+  const went = await deps.store.letterAddresses(userId, ref)
+  if (!same(went.get(event.messageId!.trim().replace(/^<|>$/g, '')))) return broker
+  // The first letter of a request goes to the listed address: nobody has answered yet.
+  const listed = same(BROKERS.get(broker.id)?.email) || same([...went.values()][0])
+  return listed ? { ...broker, email: event.recipient.trim() } : broker
 }

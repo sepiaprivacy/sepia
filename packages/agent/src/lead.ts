@@ -11,6 +11,7 @@ import type { WebQuery } from '@sepia/core'
 import { WEB_QUERY_LIMITS, WEB_SPELLINGS, WEB_WORDS } from '@sepia/core'
 import { z } from 'zod/v4'
 import type { AgentHarness, HarnessStop, HarnessTool } from './harness.ts'
+import { LEAD_PLAYBOOK, leadPlaybookTools, type LeadPlaybook } from './playbook.ts'
 
 // ───────────── what it sees ─────────────
 
@@ -54,6 +55,8 @@ export interface LeadDesk {
    * was handed out and there is nothing to do before the running jobs end. `noted`: nothing had to be done for it.
    */
   act(action: LeadAction): Promise<{ ok: boolean; said: string; then?: 'rest' | 'noted' }>
+  /** What all agents know about the sites. Absent with PLAYBOOK=off. */
+  playbook?: LeadPlaybook
 }
 
 export interface LeadRun {
@@ -243,14 +246,16 @@ export async function runLead(o: { harness: AgentHarness; model: string; desk: L
     tool('wait', 'Put off a step of a removal that is open now, after a form that failed, and say why. It is done then. Not for running jobs or answers: just stop, and you are woken.', Wait, (a) => ({ do: 'wait', direction: lineId(a.direction), days: Math.min(WAIT_DAYS, Math.round(a.days)), why: a.why })),
     tool('drop', 'Say that something code would do next is not worth it. It is not offered again.', Drop, (a) => ({ do: 'drop', direction: lineId(a.direction), why: a.why })),
     tool('finish', 'Say that nothing more is worth trying in this round. Not while jobs run. Code checks whether that is so.', Finish, (a) => ({ do: 'finish', ...a })),
+    ...(o.desk.playbook ? leadPlaybookTools(o.desk.playbook) : []),
   ]
+  const known = await o.desk.playbook?.known()
   const run = await o.harness.run({
     model: o.model,
-    system: SYSTEM,
-    prompt: `Something changed in the case. This is where it stands.\n\n${renderCase(first)}`,
+    system: o.desk.playbook ? SYSTEM + LEAD_PLAYBOOK : SYSTEM,
+    prompt: `Something changed in the case. This is where it stands.\n\n${renderCase(first)}${known ? `\n\nWhat all agents know about the sites with a listing of theirs\n\n${known}` : ''}`,
     tools,
-    maxSteps: maxJobs + 6,
-    maxToolCalls: maxJobs + LEAD_REFUSALS + 6,
+    maxSteps: maxJobs + (o.desk.playbook ? 9 : 6),
+    maxToolCalls: maxJobs + LEAD_REFUSALS + (o.desk.playbook ? 13 : 6),
     maxCostUsd: o.maxCostUsd,
     halt: o.halt ?? (async () => false),
     finished: () => out.finished || rest || over !== null,

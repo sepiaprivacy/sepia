@@ -114,7 +114,7 @@ export const FAILED: Record<string, string> = {
 
 export const PLAN: Record<AdminPlanKind, string> = { bought: 'Paid', code: 'Access code', given: 'Free from us', test: 'Test purchase', covered: 'On another plan', open: 'Open to all', free: 'Free audit' }
 export const STORE = { app_store: 'the App Store', play_store: 'Google Play', web: 'the website', other: 'another store' } as const
-export const SPEND: Record<AdminSpendKind, string> = { turn: 'reading and answering', form: 'web forms', scan: 'site searches', opt_out: 'removals from sites', research: 'research', lead: 'choosing the next step' }
+export const SPEND: Record<AdminSpendKind, string> = { turn: 'reading and answering', form: 'web forms', scan: 'site searches', opt_out: 'removals from sites', research: 'research', lead: 'choosing the next step', strategy: 'finding better ways' }
 
 /** Why code refused a step the agent asked for, after "mostly because". The rules are in apps/api/src/case-work.ts and packages/core/src/web-query.ts. */
 const REFUSED: [string, readonly string[]][] = [

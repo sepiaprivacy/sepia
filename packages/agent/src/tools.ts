@@ -5,12 +5,13 @@ import type { FillResult, ListingNeeds, SearchHintsInput } from '@sepia/contract
 import { CLOSED, CLOSING_KINDS, DAY, law, linkAllowed, missingBirthDetail, newRef, newRequest, REPLY_KINDS, REPLY_WORDS, STATE_WORDS, transition, type ReplyKind, type Request } from '@sepia/core'
 import { z } from 'zod/v4'
 import { appliesTo, brokers as letterBrokers } from '@sepia/broker-data'
-import { getSite, optOutTarget, registryBrokerFor, siteAsBroker, siteNeeds, urlOnSite, type PeopleSearchSite } from '@sepia/broker-data/people-search'
+import { getSite, registryBrokerFor, siteAsBroker, siteNeeds, urlOnSite, type PeopleSearchSite } from '@sepia/broker-data/people-search'
 import { letterQueue } from './brokers.ts'
 import { applyEffects, applyTransition, bounceRequest, describeOutcomes, isDeadRecipient, isHeld, isLettersWait, sendLetter } from './effects.ts'
 import { linkLadder, UNCONFIRMED_WAIT_DAYS } from './form-ladder.ts'
 import { afterOutage, fillOnce, linksIn, markStuck, pickLinks, runConfirm, runForm, waitWords } from './forms.ts'
 import { AWAITING_MAIL, checkPick, handoffTask, identifyFacts, isPeopleSearchRef, NEEDS_LABEL, listingIdOfRef, OPT_OUT_BACKOFF_MS, OPT_OUT_CONFIRM_GOAL, OPT_OUT_DUE, OPT_OUT_GOAL, OPT_OUT_ROUNDS, optOutValues, PEOPLE_SEARCH_TURN_NOTE, type AgentListing, type PickCheck } from './people-search.ts'
+import { noteBegan, siteFormUrl } from './playbook.ts'
 import { applyReply, browserGate, computeDue, describeDue, effectContext, filedOnHold, fileReply, formatInbox, formatPeopleSearchMail, gateRefusal, iso, optOutDue, optOutsHeld, quoteProblem, stopped, STOPPED, type InboxItem, type Turn } from './turn.ts'
 
 export { FORM_GOAL, VERIFY_GOAL, linksIn } from './forms.ts'
@@ -141,6 +142,7 @@ const sendLetters = removalTool({
       await turn.store.saveRequest(turn.userId, t.request)
       await applyEffects(t.effects, { ...ctx, request: t.request })
       await turn.store.addEvent(turn.userId, { actor: 'agent', kind: 'letter_sent', ref: draft.ref, summary: `Sent a deletion request to ${ctx.broker.name}.` })
+      await noteBegan(turn, draft)
       sent.push(`${ctx.broker.name} (${draft.ref})`)
     }
     const left = turn.lettersWait ? 0 : due.lettersLeftToday - sent.length
@@ -496,7 +498,7 @@ const peopleSearchOptOut = browserTool({
     const values = optOutValues(turn.profile, listing.listingUrl, site, hints)
     // What the approved listing showed, so the right record is recognised where the form lists several. Never typed.
     const identify = identifyFacts(listing)
-    const url = optOutTarget(site)
+    const url = await siteFormUrl(turn, site)
     const tries: FillResult[] = []
     /** The check of the last run that may have been sent: what the page behind the site's link must show later. */
     let lastPick: PickCheck | null = null

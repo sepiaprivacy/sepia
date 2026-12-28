@@ -27,6 +27,9 @@ from .printed import keep_printed, left_out
 from .prefill import evaluate, prefill_search_form
 from .prompt import FormReport, build_task, system_extension
 from .providers import BrowserProvider, make_provider
+from .recipe import Recipe
+from .record import Recorder
+from .replay import HANDED_OVER, Replayed, replay_form
 from .results import read_results
 from .seen import clicked_another, picked_on_page, same_name_shown, wanted_record
 from .search import CandidateReport, SearchReport, build_search_task, clean_candidates, decide_search_outcome, forbidden_for_search, search_system_extension
@@ -392,12 +395,16 @@ async def run_fill(req: FillRequest, settings: Settings, llm: Any | None = None)
 
 	if settings.block_private and await asyncio.to_thread(resolves_privately, req.url):
 		return result('failed', 'The address is not on the public internet.', reason='private_address')
-	if llm is None:
-		problem = settings.model_problem(model)
-		if problem:
-			return result('unavailable', problem, reason='no_model_key')
+	known = req.recipes if req.kind == 'form' else []
+	no_model = settings.model_problem(model) if llm is None else None
+	if no_model and not known:
+		return result('unavailable', no_model, reason='no_model_key')
+	if llm is None and not no_model:
 		llm = make_llm(model, settings)
-	meter = meter_of(llm, settings.max_cost_usd, settings.max_tokens)
+	if llm is not None:
+		meter = meter_of(llm, settings.max_cost_usd, settings.max_tokens)
+	if req.kind == 'form':
+		tools.recorder = Recorder(req.values, req.identify, req.company)
 
 	try:
 		domains = allowed_domains(req.url)
@@ -417,6 +424,7 @@ async def run_fill(req: FillRequest, settings: Settings, llm: Any | None = None)
 	captcha_on_page = False
 	text = ''
 	challenge = False
+	replayed = Replayed()  # what code did by itself, with a recipe
 
 	async def must_stop() -> bool:
 		return meter.over_ceiling or tools.check_seen
@@ -442,9 +450,27 @@ async def run_fill(req: FillRequest, settings: Settings, llm: Any | None = None)
 				stopped = await _in_the_way(session)
 				if own_mode and stopped is not None and stopped.kind == 'captcha_failed':
 					stopped = None  # the person at the computer may pass it: the agent calls them
-		if read is None and stopped is None:
+		if known and page_open and stopped is None:
+			try:
+				await _run_with_budget(replay_form(session, tools, known, req.values, req.company, replayed), JobBudget(_replay_seconds(req, started)))
+			except TimeoutError:
+				log.warning('a recipe took too long; the model goes on from there')
+			except Exception as e:
+				log.warning('a recipe could not be used: %s', type(e).__name__)  # the text can carry the CDP address
+				for run in replayed.runs:
+					run.end, run.why = ('broke', None) if run.end == 'stopped' else (run.end, run.why)
+			read = replayed.report
+			if read is None and tools.check_seen:
+				stopped = PageAnswer(kind='captcha_failed')
+			elif read is None and replayed.started:
+				stopped = await _in_the_way(session)
+				if own_mode and stopped is not None and stopped.kind == 'captcha_failed':
+					stopped = None
+			elif read is not None and req.identify:
+				await tools.remember_page(session)
+		if read is None and stopped is None and llm is not None:
 			agent = Agent(
-				task=build_task(req, own_mode),
+				task=build_task(req, own_mode) + (HANDED_OVER if replayed.started else ''),
 				llm=llm,
 				browser_session=session,
 				tools=tools,
@@ -492,7 +518,10 @@ async def run_fill(req: FillRequest, settings: Settings, llm: Any | None = None)
 	steps = agent.history.number_of_steps() if agent is not None else 0
 	answered = _model_steps(agent)
 	# Ours, not the site's: the browser never started, or the model never answered (no key, no credit, provider down).
-	ours = 'browser_error' if not opened else 'model_error' if meter.provider_down else 'browser_error' if error and answered == 0 else ''
+	ours = 'browser_error' if not opened else 'model_error' if meter.provider_down else 'browser_error' if error and answered == 0 else 'no_model_key' if no_model and report is None and stopped is None else ''
+	# Whatever broke on our side after a button was pressed, the form may have been sent: that is `unconfirmed`, and not tried again at once.
+	if tools.submit_pressed:
+		ours = ''
 
 	last = in_the_way(view)
 	d = decide_outcome(
@@ -529,10 +558,39 @@ async def run_fill(req: FillRequest, settings: Settings, llm: Any | None = None)
 	if report is not None and req.identify:
 		out.picked, out.fitting = report.picked, max(0, report.fitting)
 		out.pickedOnPage = report.picked is not None and picked_on_page(report.picked, tools.pages) and not clicked_another(report.picked, tools.clicked)
+	if replayed.report is not None:
+		out.model = RECIPE_MODEL
+	if stopped is not None or tools.check_seen:
+		for run in replayed.runs:
+			if run.end == 'stopped':
+				run.end, run.why = 'in_the_way', None
+	out.recipeRuns = replayed.runs or None
+	out.recipe = _learned(tools, d, report, text) if replayed.report is None else None
 	# Clicks the guard refused because they were inside another person's record. None went through; the count says a
 	# list of people was there and the run reached for the wrong one.
 	out.otherRecordClicks = tools.refused_records
 	return out
+
+
+# The name of the "model" in the result of a form that code sent by itself.
+RECIPE_MODEL = 'recipe'
+
+
+def _replay_seconds(req: FillRequest, started: float) -> float:
+	"""A replay may use half of the job's time. The model needs the rest where the page has changed."""
+	return max(10.0, (req.timeoutSeconds - _EVIDENCE_RESERVE - (time.monotonic() - started)) / 2)
+
+
+def _learned(tools: GuardedTools, d: Decision, report: FormReport | None, text: str) -> Recipe | None:
+	"""The recipe this run leaves behind: only when it is proven to have gone through, and nobody had to choose a record in it."""
+	recorder = tools.recorder
+	if recorder is None or report is None or d.outcome != 'submitted':
+		return None
+	if report.picked is not None or report.fitting > 0 or tools.clicked:
+		recorder.lose('chose_a_record')
+	recipe = recorder.recipe(quote=report.confirmation, after=text, before=tools.text_before_submit)
+	log.info('the way through this form was %s', 'kept' if recipe else f'not kept: {recorder.lost}')
+	return recipe
 
 
 async def _last_look(session: BrowserSession) -> PageView:

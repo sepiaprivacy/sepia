@@ -146,6 +146,21 @@ Outcomes: `submitted`, `unconfirmed`, `blocked`, `needs_id`, `captcha_failed`, `
 `unavailable` means our side failed (the browser did not start, the model never answered, no key): the site was not
 at fault and the caller must not count it against the broker.
 
+## Known forms: `recipes`
+
+`POST /fill` can carry `recipes`: the steps of this form from a run that went through (`app/recipe.py`). Code takes them before any model is asked
+(`app/replay.py`), through the same guard as the model's own actions. It compares each page with what the recipe knows, field by field and word by word, and stops
+before it touches anything it does not know. The model then goes on from that page. `company` holds the names of the company, which are taken out of
+what is kept and compared.
+
+| Field of the result | |
+|---|---|
+| `recipe` | The steps of this run, when a model took part, it is proven, and they are good for somebody else. No typed value is in it. The log says why there is none (`not kept: ...`). |
+| `recipeRuns` | What became of each recipe sent along: `worked`, `stopped` (with `why` and `page`), `no_fit`, `not_for_this`, `in_the_way`, `broke`. |
+
+A form that code sent by itself has `model: "recipe"`, `steps: 0` and no cost; the evidence is the same as after any other run. It needs no model key. Pages behind
+a mailed link (`kind: "confirm"`) have no recipes. The service stores nothing: whoever calls it keeps them ([docs/playbook.md](../../docs/playbook.md)).
+
 ## Human checks
 
 A human check is hCaptcha, reCAPTCHA, Turnstile, a "Just a moment..." page, letters to copy, or anything like them. Code holds

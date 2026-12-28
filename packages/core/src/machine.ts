@@ -167,6 +167,7 @@ export function transition(current: Request, event: Event): Transition {
       break
     case 'bounced':
       r.emailDead = true
+      if (event.address) r.deadAddress = event.address.trim().toLowerCase()
       delete r.replyTo
       delete r.replyMessageId
       if (event.hasForm) {

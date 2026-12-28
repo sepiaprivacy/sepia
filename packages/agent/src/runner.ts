@@ -27,6 +27,7 @@ import { settleForms } from './forms.ts'
 import { createPiHarness, providerPreferences, type AgentHarness, type HarnessResult, type HarnessRun, type HarnessTool } from './harness.ts'
 import { isPeopleSearchRef } from './people-search.ts'
 import { strongSystemPrompt, systemPrompt } from './skill.ts'
+import { chooseWays, planOf, PLAYBOOK_SKILL, playbookOfTurn, PLAYBOOK_TOOLS, readRoutes, withPlaybook, type AgentPlaybook } from './playbook.ts'
 import { ALL_TOOLS, CASE_TOOL_NAMES, closeIdlePeopleSearchMail, HOLD_TOOLS, STRONG_TOOLS, type ToolDef, type ToolRun } from './tools.ts'
 import { applyReply, brokerText, computeDue, dayStart, describeDue, effectContext, filedOnHold, fileReply, hasWork, ledger, sentToday, stopped, type AgentStore, type Turn } from './turn.ts'
 
@@ -77,6 +78,8 @@ export interface AgentRunnerDeps {
    * the authorization or deleting the account takes effect inside a running turn, not only before the next one.
    */
   active?: (userId: string) => Promise<boolean>
+  /** What all agents know about each company (packages/db playbook.ts). Absent with PLAYBOOK=off. */
+  playbook?: AgentPlaybook
 }
 
 export type HaltReason = 'held' | 'aborted'
@@ -172,7 +175,7 @@ export function createAgentRunner(deps: AgentRunnerDeps): AgentRunner {
   /** Calls the harness refused before they reached a tool (unknown tool, invalid arguments, budget) are logged too. */
   function rejected(turn: Turn, log: AgentTurnResult['toolCalls']) {
     return async (tool: string, args: unknown, reason: string) => {
-      const known = ALL_TOOLS.some((t) => t.name === tool)
+      const known = [...ALL_TOOLS, ...PLAYBOOK_TOOLS].some((t) => t.name === tool)
       const summary = known ? `Refused a ${tool} call: ${reason.slice(0, 200)}` : `Refused a call to a tool that does not exist (${tool.slice(0, 60)}).`
       log.push({ tool, ok: false, summary })
       await store.addEvent(turn.userId, { actor: 'agent', kind: 'agent.rejected', ref: null, summary, data: { tool, args, reason } })
@@ -301,6 +304,10 @@ export function createAgentRunner(deps: AgentRunnerDeps): AgentRunner {
       if (!linkExpired && (r.dueAt === undefined || r.dueAt > turn.now)) continue
       const ctx = effectContext(turn, r, false)
       if (!ctx) continue
+      const plan = linkExpired ? null : await planOf(turn, r)
+      // The time the law gives has passed; a company that answers late anyway gets some days more before the first reminder.
+      if (plan?.waitDays && r.escalation === 0 && r.dueAt !== undefined && turn.now < r.dueAt + plan.waitDays * DAY) continue
+      if (plan?.sayWhenStalled) ctx.say = plan.sayWhenStalled
       const t = transition(r, { type: 'deadline', at: turn.now, canEmail: !!letterRecipient(ctx.broker, r) })
       if (!t.effects.length && t.request.state === r.state) continue
       // The person stopped Sepia meanwhile (paused, withdrew, deleted): the rest is left for a later turn.
@@ -389,13 +396,17 @@ export function createAgentRunner(deps: AgentRunnerDeps): AgentRunner {
       // On hold: no plan covers removal (the free audit, or a plan that ended).
       const removal = plan.removal
       const budget = async () => checkBudget(store, config.caps, userId, clock(), (await deps.shared?.(userId)) ?? null)
+      const logError = (msg: string, err: unknown) => (deps.log ?? { error: (m: string, f?: Record<string, unknown>) => console.error(m, f) }).error(msg, { err })
+      const book = await readRoutes(deps.playbook, logError)
       const turn: Turn = {
         userId,
         store,
         mail: deps.mail,
         browser: deps.browser,
         // Sender domains the operator approved count as the broker's own, for mail and for links.
-        brokers: withApprovedDomains(brokers, (await store.approvedDomains?.()) ?? new Map()),
+        // On top, the addresses the playbook trusts, and which way works.
+        brokers: withPlaybook(withApprovedDomains(brokers, (await store.approvedDomains?.()) ?? new Map()), book.routes),
+        ...book,
         // A plan paid by the month works at the monthly pace (docs/billing.md, "Pacing").
         config: plan.period === 'monthly' ? { ...config, lettersPerDay: config.lettersPerDayMonthly, formsPerDay: config.formsPerDayMonthly } : config,
         profile,
@@ -413,7 +424,7 @@ export function createAgentRunner(deps: AgentRunnerDeps): AgentRunner {
         removal,
         lettersWait: (await deps.lettersWait?.()) ?? false,
         caseWork: (await deps.caseWork?.(userId)) ?? false,
-        logError: (msg, err) => (deps.log ?? { error: (m: string, f?: Record<string, unknown>) => console.error(m, f) }).error(msg, { err }),
+        logError,
         overBudget: async () => (await budget()).stop !== null,
         ...(deps.active ? { stillAllowed: () => deps.active!(userId) } : {}),
       }
@@ -437,6 +448,7 @@ export function createAgentRunner(deps: AgentRunnerDeps): AgentRunner {
         await guard.check()
         await settleForms(turn)
         await runRerequests(turn, guard)
+        await chooseWays(turn)
       }
 
       const models: string[] = []
@@ -463,7 +475,7 @@ export function createAgentRunner(deps: AgentRunnerDeps): AgentRunner {
         await guard.check()
         const res = await modelRun(turn, {
           model: config.model,
-          system: systemPrompt(),
+          system: turn.playbook ? `${systemPrompt()}\n\n${PLAYBOOK_SKILL}` : systemPrompt(),
           prompt,
           tools: wrap(tools, turn, toolCalls, guard),
           maxSteps: steps,
@@ -489,7 +501,7 @@ export function createAgentRunner(deps: AgentRunnerDeps): AgentRunner {
             Math.min(config.maxSteps, 4 + 2 * due.inbox),
           )
       } else if (hasWork(due) || userNote || answered) {
-        await read(`${describeTrigger(trigger, answered)}\n\nWhat is due now (the same as next_steps):\n${describeDue(turn, due)}`, turn.caseWork ? ALL_TOOLS.filter((t) => !CASE_TOOL_NAMES.includes(t.name)) : ALL_TOOLS, config.maxSteps)
+        await read(`${describeTrigger(trigger, answered)}\n\nWhat is due now (the same as next_steps):\n${describeDue(turn, due)}${await playbookOfTurn(turn, due)}`, [...(turn.caseWork ? ALL_TOOLS.filter((t) => !CASE_TOOL_NAMES.includes(t.name)) : ALL_TOOLS), ...(turn.playbook ? PLAYBOOK_TOOLS : [])], config.maxSteps)
       }
 
       // Second reading: replies called unclear, replies that would close a request, and any reply the first reading
@@ -505,10 +517,10 @@ export function createAgentRunner(deps: AgentRunnerDeps): AgentRunner {
           turn.only = new Set(unclear)
           const res = await modelRun(turn, {
             model: config.modelStrong,
-            system: strongSystemPrompt(),
+            system: turn.playbook && removal ? `${strongSystemPrompt()}\n\n${PLAYBOOK_SKILL}` : strongSystemPrompt(),
             prompt: `Read these ${unclear.length} repl${unclear.length === 1 ? 'y' : 'ies'} again: ${unclear.join(', ')}. Call read_inbox to see them.`,
             // On hold the second reading files too, and is offered nothing that sends or asks the person.
-            tools: wrap(removal ? STRONG_TOOLS : HOLD_TOOLS, turn, toolCalls, guard),
+            tools: wrap(removal ? [...STRONG_TOOLS, ...(turn.playbook ? PLAYBOOK_TOOLS : [])] : HOLD_TOOLS, turn, toolCalls, guard),
             maxSteps: Math.min(config.maxSteps, 4 + 3 * unclear.length),
             maxToolCalls: Math.min(config.maxSteps, 4 + 3 * unclear.length),
             maxCostUsd: left,

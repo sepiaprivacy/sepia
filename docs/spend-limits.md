@@ -16,6 +16,7 @@ dollars and how the run ended.
 - Browser runs record what the browser service reports, which is the model provider's own figure. When the provider gave none, the row is an
   **estimate**: model steps times `BROWSER_STEP_COST_USD`. It is marked `estimated`, and counted apart in the report.
 - Work that uses no model has no row.
+- The strategist's look at a company ([playbook.md](playbook.md), ledger kind `strategy`) is done for no customer. It counts toward the service's daily limit only.
 - A local model (experimental: [self-host.md](self-host.md)) has no price, so its spending is 0 and no cap stops it, unless you set
   `BROWSER_STEP_COST_USD` yourself.
 - When an account is deleted its rows stay as totals, under no one's id.

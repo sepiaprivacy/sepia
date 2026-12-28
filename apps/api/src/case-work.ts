@@ -30,6 +30,7 @@ import {
   ANSWERED, askIsThisYou, checkGone, dropApproval, isDue, isOurs, lastFullScanAt, MAX_LISTINGS, MAX_RETRY_SCANS, NOT_SEARCHABLE, onListingSeen, POSTPONED, scanMayUseAi, scanSites, searchTurns, searchWithRetry, startScan, tellScanDone, wakeAgentIfDue, type ScanCounts,
 } from './people-search.ts'
 import { runShadow } from './case-shadow.ts'
+import { leadPlaybook } from './playbook-learn.ts'
 import { getSite } from './sites.ts'
 import { withLock } from './runtime.ts'
 import type { LeadJobData } from './jobs.ts'
@@ -778,7 +779,9 @@ function desk(deps: Deps, file: () => CaseFile, board: () => Board, room: number
       }
     }
   }
+  const playbook = leadPlaybook(deps, file, (short) => ids.listingId(short) ?? undefined)
   return {
+    ...(playbook ? { playbook } : {}),
     async view() {
       ids = shortIds(file(), board(), ids)
       return toView(deps, file(), board(), ids, { jobs: file().searching ? Math.max(0, deps.env.investigator.maxJobs - round.byLead - round.byCode - sent) : room - sent })

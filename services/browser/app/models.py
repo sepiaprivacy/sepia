@@ -3,9 +3,14 @@ PageResult in packages/contracts/src/index.ts."""
 
 from __future__ import annotations
 
+import logging
 from typing import Any, Literal
 
-from pydantic import AnyUrl, BaseModel, ConfigDict, Field, SecretStr, field_validator, model_serializer
+from pydantic import AnyUrl, BaseModel, ConfigDict, Field, SecretStr, ValidationError, field_validator, model_serializer
+
+from .recipe import KnownRecipe, Recipe, RecipeRun
+
+log = logging.getLogger('sepia.browser.models')
 
 # submitted: done, with evidence code checked (see agent.decide_outcome). unconfirmed: the run may have sent the form
 # but the evidence is missing; never reported as done. unavailable: our side failed (browser, model, queue), not the site.
@@ -72,11 +77,27 @@ class FillRequest(BaseModel):
 	"""Turned away unstarted when no browser came free in this time: the caller asked right before whether it may still go out."""
 	identify: dict[str, str | list[str]] = Field(default_factory=dict)
 	"""Facts for recognising the right record in a list. Read-only: never typed (the guard allows only `values`)."""
+	recipes: list[KnownRecipe] = Field(default_factory=list, max_length=8)
+	"""Known ways through this form, the best first (app/recipe.py). Tried by code before any model is asked."""
+	company: list[str] = Field(default_factory=list, max_length=20)
+	"""What the company behind the form is called. Taken out of what a recipe keeps, so that it fits another company's same form."""
 
 	@field_validator('url')
 	@classmethod
 	def _url(cls, v: str) -> str:
 		return _http_url(v)
+
+	@field_validator('recipes', mode='before')
+	@classmethod
+	def _readable(cls, v: Any) -> Any:
+		"""A recipe this version cannot read is left out. It is a help, and must never keep a form from being sent."""
+		out = []
+		for one in v if isinstance(v, list) else []:
+			try:
+				out.append(KnownRecipe.model_validate(one))
+			except ValidationError:
+				log.warning('a recipe could not be read and was left out')
+		return out[:8]
 
 
 class PickedRecord(BaseModel):
@@ -152,10 +173,15 @@ class FillResult(BaseModel):
 	(app/seen.py `another_record`). They did not happen."""
 	proof: FillProof | None = None
 	"""None only when the job was cut off, so nobody read the last page."""
+	recipe: Recipe | None = None
+	"""The way through this form as a model just went it, for the next person. Only from a run that is proven, and with nothing of
+	this person in it."""
+	recipeRuns: list[RecipeRun] | None = None
+	"""What became of the recipes that were sent along. None: there were none."""
 
 	@model_serializer(mode='wrap')
 	def _without_empty_proof(self, handler: Any) -> dict[str, Any]:
-		return _without_none(handler(self), 'proof')
+		return _without_none(handler(self), 'proof', 'recipe', 'recipeRuns')
 
 
 # ───────────── POST /search ─────────────

@@ -32,6 +32,19 @@ export interface Letter {
   body: string
 }
 
+/**
+ * One more sentence a reminder or final notice may carry for a company that tends to stall (approach.ts). Which one is
+ * chosen from how that company answers. Each only asks: it claims nothing and names no law, so it is true in every letter.
+ * Never in a first letter: the person approved its words.
+ */
+export const SAY_LINES = ['name_what_is_missing', 'opt_out_now', 'all_brands'] as const
+export type SayLine = (typeof SAY_LINES)[number]
+const SAY: Record<SayLine, (v: Speaker) => string> = {
+  name_what_is_missing: () => 'If anything keeps you from completing it, please tell me exactly what, by replying to this email.',
+  opt_out_now: (v) => `If the deletion takes you longer, please stop selling and sharing ${v.my} personal information now and confirm that part first.`,
+  all_brands: () => 'If you run more than one product or brand, please apply the request to all of them.',
+}
+
 export interface LetterInput {
   kind: LetterKind
   profile: Profile
@@ -40,6 +53,8 @@ export interface LetterInput {
   now: number
   /** The law row to write under, in place of the table's. For tests and for previewing verified wording. */
   law?: Law
+  /** For a reminder or final notice only; any other letter leaves it out. */
+  say?: SayLine | null
 }
 
 const isoDay = (ms: number) => new Date(ms).toISOString().slice(0, 10)
@@ -150,7 +165,7 @@ function requestLetter(p: Profile, b: Broker, r: Request, l: Law): string {
   ].join('\n')
 }
 
-function reminderLetter(p: Profile, b: Broker, r: Request, l: Law, now: number): string {
+function reminderLetter(p: Profile, b: Broker, r: Request, l: Law, now: number, say: string[]): string {
   const v = voice(p)
   const asked = `On ${isoDay(r.sentAt ?? now)} I asked you to delete ${v.my} personal information and to stop selling or sharing it (reference ${r.ref}).`
   // No law binds the broker: a courteous nudge, with no deadline and nothing about what happens next.
@@ -162,6 +177,7 @@ function reminderLetter(p: Profile, b: Broker, r: Request, l: Law, now: number):
       '',
       'I would be grateful if you would complete the request and confirm by replying to this email.',
       '',
+      ...say,
       identifiers(p),
       '',
       replyLine(p),
@@ -180,6 +196,7 @@ function reminderLetter(p: Profile, b: Broker, r: Request, l: Law, now: number):
     '',
     `Please complete it and confirm in writing by ${isoDay(now + REMINDER_GRACE_DAYS * DAY)}.`,
     '',
+    ...say,
     identifiers(p),
     '',
     replyLine(p),
@@ -189,7 +206,7 @@ function reminderLetter(p: Profile, b: Broker, r: Request, l: Law, now: number):
 }
 
 /** Only sent where a law binds the broker. Sepia prepares the complaint; the person decides whether to file it. */
-function finalNotice(p: Profile, b: Broker, r: Request, l: Law, now: number): string {
+function finalNotice(p: Profile, b: Broker, r: Request, l: Law, now: number, say: string[]): string {
   const v = voice(p)
   return [
     `To the privacy team at ${b.name},`,
@@ -198,6 +215,7 @@ function finalNotice(p: Profile, b: Broker, r: Request, l: Law, now: number): st
     '',
     `If you do not complete it and confirm in writing by ${isoDay(now + NOTICE_GRACE_DAYS * DAY)}, I may file a complaint with ${regulatorIn(l, 'my')} and include this correspondence.`,
     '',
+    ...say,
     identifiers(p),
     '',
     replyLine(p),
@@ -371,15 +389,16 @@ export function letterRecipient(broker: Broker, request: Request): string | unde
   return request.replyTo ?? (request.emailDead ? undefined : broker.email)
 }
 
-export function letter({ kind, profile, broker, request, now, law: lawOverride }: LetterInput): Letter {
+export function letter({ kind, profile, broker, request, now, law: lawOverride, say }: LetterInput): Letter {
   const l = lawOverride ?? law(request.jurisdiction)
   const to = letterRecipient(broker, request)
   if (!to) throw new Error(`${broker.name} has no email address that takes mail; this request goes through its form.`)
   const base = subjectBase(l, profile, request.ref)
+  const extra = say ? [SAY[say](voice(profile)), ''] : []
   const bodies: Record<LetterKind, () => string> = {
     request: () => requestLetter(profile, broker, request, l),
-    reminder: () => reminderLetter(profile, broker, request, l, now),
-    final_notice: () => finalNotice(profile, broker, request, l, now),
+    reminder: () => reminderLetter(profile, broker, request, l, now, extra),
+    final_notice: () => finalNotice(profile, broker, request, l, now, extra),
     refuse_id: () => refuseId(profile, broker, request, l, now),
     more_info: () => moreInfo(profile, broker, request),
     refusal_response: () => refusalResponse(profile, broker, request, l),

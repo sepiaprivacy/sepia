@@ -4,6 +4,7 @@
 
 import { createHash, randomUUID } from 'node:crypto'
 import { and, asc, desc, eq, gte, inArray, isNotNull, isNull, lt, ne, notInArray, or, sql } from 'drizzle-orm'
+import { RECIPE_MODEL } from '@sepia/contracts'
 import type { FillProof, FillResult, ListingNeeds, ListingStatus, MatchVerdict, PageLine, PeopleSearchMode, RoundState, ScanTrigger, SearchHintsInput, SearchProof, SearchWhy } from '@sepia/contracts'
 import { nameParts, type MissingFact, type UsedFact } from '@sepia/core'
 import { forgetListingsInCase, stopWebSearches, type StopWhy } from './cases.ts'
@@ -594,7 +595,8 @@ export function createPeopleSearchStore(
         formFailed: outcome !== 'submitted' && outcome !== 'searched' && outcome !== 'captcha_failed' ? 1 : 0,
         captchaFailed: outcome === 'captcha_failed' ? 1 : 0,
       }
-      const best = outcome === 'submitted' || outcome === 'searched' ? model : null
+      // A form that code sent by itself says nothing about a model.
+      const best = (outcome === 'submitted' || outcome === 'searched') && model !== RECIPE_MODEL ? model : null
       await db
         .insert(brokerStats)
         .values({ brokerId: `ps:${siteId}`, ...inc, bestModel: best, updatedAt: t })

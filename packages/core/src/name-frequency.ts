@@ -119,6 +119,9 @@ const surnameRate = (parts: readonly string[]): number => {
 /** A frequent surname that is not also a frequent first name ("garcia"; not "thomas"). Lower-case, no punctuation. */
 export const mostlySurname = (word: string): boolean => SURNAMES.has(word) && !FIRST_NAMES.has(word)
 
+/** A frequent first name. Lower-case. Many are ordinary words too ("will", "mark"). */
+export const commonFirstName = (word: string): boolean => FIRST_NAMES.has(word)
+
 /**
  * About how many US residents have this first and last name (lower-case, no punctuation; a hyphenated or double
  * surname comes as its parts). An order of magnitude, not a count.

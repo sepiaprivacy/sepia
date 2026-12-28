@@ -10,7 +10,7 @@
 //   - a human check or a refusal ends it. The case goes another way: a letter, or the person's own browser.
 
 import { NOT_READY, type CaseEvidence, type FillResult, type InboundMail, type SubmissionState } from '@sepia/contracts'
-import { getSite, optOutTarget, siteAsBroker, siteNeeds, urlOnSite, type PeopleSearchSite } from '@sepia/broker-data/people-search'
+import { getSite, siteAsBroker, siteNeeds, urlOnSite, type PeopleSearchSite } from '@sepia/broker-data/people-search'
 import { DAY, missingBirthDetail, newRef, newRequest, transition } from '@sepia/core'
 import { z } from 'zod/v4'
 import { createBrokerDirectory, withApprovedDomains, type BrokerDirectory } from './brokers.ts'
@@ -20,6 +20,7 @@ import { HUNG_REASONS, UNCONFIRMED_WAIT_DAYS } from './form-ladder.ts'
 import { fillOnce, openableLinks, pathOf, pickLinks } from './forms.ts'
 import type { AgentHarness } from './harness.ts'
 import { checkPick, handoffTask, identifyFacts, NEEDS_LABEL, OPT_OUT_BACKOFF_MS, OPT_OUT_CONFIRM_GOAL, OPT_OUT_GOAL, OPT_OUT_ROUNDS, optOutValues, PS_REF_PREFIX, type AgentListing } from './people-search.ts'
+import { noteBegan, readRoutes, siteFormUrl, withPlaybook } from './playbook.ts'
 import type { AgentRunnerDeps } from './runner.ts'
 import { checked, closePeopleSearchMail, knownAs, nextMonth, refuseIdDemand, stopOnPick } from './tools.ts'
 import { brokerText, computeDue, dayStart, effectContext, fence, ledger, type AgentStore, type Turn } from './turn.ts'
@@ -78,14 +79,17 @@ export function createRemovalWork(deps: Omit<AgentRunnerDeps, 'harness'> & { har
   async function open(userId: string): Promise<Turn | null> {
     const profile = await store.getProfile(userId)
     if (!profile) return null
+    const logError = (msg: string, err: unknown) => deps.log?.error(msg, { err })
+    const book = await readRoutes(deps.playbook, logError)
     const monthly = (await deps.plan?.(userId))?.period === 'monthly'
     return {
       userId, store, mail: deps.mail, browser: deps.browser, profile, now: clock(),
-      brokers: withApprovedDomains(directory, (await store.approvedDomains?.()) ?? new Map()),
+      brokers: withPlaybook(withApprovedDomains(directory, (await store.approvedDomains?.()) ?? new Map()), book.routes),
+      ...book,
       config: monthly ? { ...config, lettersPerDay: config.lettersPerDayMonthly, formsPerDay: config.formsPerDayMonthly } : config,
       seen: new Map(), handled: new Set(), deferred: new Set(), setAside: {}, escalate: null, only: null, wakes: [], asked: 0, removal: true, caseWork: true,
       lettersWait: (await deps.lettersWait?.()) ?? false,
-      logError: (msg, err) => deps.log?.error(msg, { err }),
+      logError,
       ...(deps.active ? { stillAllowed: () => deps.active!(userId) } : {}),
     }
   }
@@ -136,7 +140,7 @@ export function createRemovalWork(deps: Omit<AgentRunnerDeps, 'harness'> & { har
     // A try that went out before and did not take the listing down is one failed round.
     const before = listing.attempts + (SENT.includes(listing.status) ? 1 : 0)
     const model = before > 0 ? turn.config.browserModelStrong : undefined
-    const ran = await run(turn, { url: optOutTarget(site), values: optOutValues(turn.profile, listing.listingUrl, site, hints), identify: identifyFacts(listing), goal: OPT_OUT_GOAL, kind: 'form', jobKey: key.key, timeoutSeconds: 300, ...(model ? { model } : {}) }, listing, 'opt_out', ready)
+    const ran = await run(turn, { url: await siteFormUrl(turn, site), values: optOutValues(turn.profile, listing.listingUrl, site, hints), identify: identifyFacts(listing), goal: OPT_OUT_GOAL, kind: 'form', jobKey: key.key, timeoutSeconds: 300, ...(model ? { model } : {}) }, listing, 'opt_out', ready)
     if (ran === 'held') return held()
     if (ran === 'not_ready') return notReady()
     const { result, evidence } = ran
@@ -281,6 +285,7 @@ export function createRemovalWork(deps: Omit<AgentRunnerDeps, 'harness'> & { har
     await store.saveRequest(userId, t.request)
     await applyEffects(t.effects, { ...ctx, request: t.request })
     await store.addEvent(userId, { actor: 'agent', kind: 'letter_sent', ref: draft.ref, summary: `Sent a deletion request to ${ctx.broker.name}.` })
+    await noteBegan(turn, draft)
     return { status: 'done', outcome: 'letter_sent', said: 'the deletion letter went to the company', submission: 'sent', ref: draft.ref }
   }
 

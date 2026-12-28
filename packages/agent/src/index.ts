@@ -38,6 +38,8 @@ export {
 } from './people-search.ts'
 export { researchListings, verifiedFacts, type Researched, type ResearchItem } from './research.ts'
 export { LEAD_JOBS, LEAD_REFUSALS, REMOVAL_STEPS, renderCase, runLead, shortWhy, type CaseView, type LeadAction, type LeadDesk, type LeadRun, type RemovalStep } from './lead.ts'
+export { runStrategist, renderStudy, type StrategistRun } from './strategist.ts'
+export { chooseWays, siteFormUrl, withPlaybook, shortEntry, PLAYBOOK_TOOLS, type AgentPlaybook, type LeadPlaybook } from './playbook.ts'
 export { checkedFacts, givesOrders, plainReport, verifyPage, type CheckedPage } from './verifier.ts'
 export { createRemovalWork, type BeginSubmission, type RemovalEnd, type RemovalWork } from './removal-work.ts'
 export { linksIn } from './tools.ts'
