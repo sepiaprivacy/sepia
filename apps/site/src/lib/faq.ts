@@ -19,6 +19,10 @@ const packet = packetSoon()
 
 export const faq = [
   {
+    q: 'Isn’t my information already out there anyway?',
+    a: 'Some of it is, in places like court and property records, and no service can take it out of those. What people-search sites do is gather it on one page that anyone can open in seconds. When that page is gone, a person who wants to find you has to know where to look, and put in more time or money. That is what removal is for: it makes you harder to find, not invisible.',
+  },
+  {
     q: 'Is this legal?',
     a: `Asking a company to delete your data is legal everywhere. What the company must do depends on where you live. For ${usStates} US states, the EU, the UK and Canada, Sepia’s letters name the privacy law it relies on.${review} Everywhere else in the US the letter is a polite request, and a broker may decline it. Sepia sends each request in your name, with your signed permission. Sepia is not a law firm and this is not legal advice.`,
   },

@@ -1,13 +1,13 @@
 // The hero: a slowly turning globe of the personal data brokers trade, set in Geist Mono and wrapped on a sphere.
 // Scrolling drops sepia ink into it. The ink blooms through the field (noise-warped fronts from three drops), every
 // character it reaches turns sepia and dissolves, then the ink itself dries back until the panel is clean. A paper
-// circle opens from the centre onto the registry numbers, which count up once, when they arrive.
+// circle opens from the centre onto one person's listing, whose lines arrive one by one.
 //
 // Layout: the panel is a full-stage layer whose starting offset comes from CSS (--split in index.astro), so the first
 // paint needs no script. It is revealed by transforms alone: the panel slides, the canvas inside slides back.
 
 import { atlas, fbm, noise, PAPER, rng, SEPIA, SEPIA_HI, RAMP, sstep, type Atlas } from './glyphs'
-import { clamp, coarse, easeInOut, easeOut, fit, lerp, monoReady, motion, onMeasure, seg, trackProgress, whileVisible } from './engine'
+import { clamp, coarse, easeInOut, fit, lerp, monoReady, motion, onMeasure, seg, trackProgress, whileVisible } from './engine'
 
 const FIRST = ['JORDAN', 'MARIA', 'DAVID', 'PRIYA', 'JAMES', 'LINDA', 'KEVIN', 'ANA', 'ROBERT', 'MEI', 'CARLOS', 'SARAH', 'DANIEL', 'AISHA', 'THOMAS', 'EMILY', 'MARCUS', 'NINA', 'PAUL', 'GRACE']
 const LAST = ['KIM', 'GARCIA', 'NGUYEN', 'PATEL', 'SMITH', 'JOHNSON', 'LOPEZ', 'CHEN', 'BROWN', 'DAVIS', 'MARTINEZ', 'WILSON', 'TAYLOR', 'REYES', 'MOORE', 'LEE', 'WALKER', 'HALL', 'YOUNG', 'OKAFOR']
@@ -47,14 +47,8 @@ export function hero(root: HTMLElement) {
   const reveal = root.querySelector<HTMLElement>('[data-reveal-circle]')
   const disc = root.querySelector<HTMLElement>('[data-disc]')
   const revealIn = root.querySelector<HTMLElement>('[data-reveal-in]')
-  const countEls = [...root.querySelectorAll<HTMLElement>('[data-points]')]
-  const statusEl = root.querySelector<HTMLElement>('[data-status]')
   const cleanEl = root.querySelector<HTMLElement>('[data-clean]')
-  const bigEl = root.querySelector<HTMLElement>('[data-big]')
   const rows = [...root.querySelectorAll<HTMLElement>('[data-row]')]
-  const bigTarget = Number(bigEl?.dataset.big ?? 0)
-  /** How many brokers on Sepia's list take a letter by email (the page computes it from the broker data). */
-  const letters = Number(countEls[0]?.dataset.points ?? 0)
 
   const r = rng(1798)
   const BANDS = 26
@@ -135,8 +129,8 @@ export function hero(root: HTMLElement) {
   const T = { widen: [0, 0.55], ink: [0.04, 0.86], clean: [0.68, 0.76, 0.98, 1.06], disc: [0.96, 1.34], content: [1.18, 1.32] } as const
   let s = 0
   const staticS = 0.17
-  let lastCount = -1, lastStatus = '', lastSplit = -1, lastC = -1
-  let counted = false, countStart = 0
+  let lastSplit = -1, lastC = -1
+  let shown = false, showStart = 0
 
   function draw(time: number, sNow: number) {
     if (!A) return
@@ -220,7 +214,6 @@ export function hero(root: HTMLElement) {
 
     // The data, wrapped on the sphere. Each glyph's x axis follows its band (east), its y axis the meridian (north),
     // so text foreshortens at the limb and reads mirrored on the far side.
-    let alive = 0, seen = 0
     const rot = bands.map((b) => t * b.speed)
     for (const g of glyphs) {
       const b = bands[g.band]!
@@ -231,7 +224,6 @@ export function hero(root: HTMLElement) {
       const py = py0 * ct - pz0 * st, pz = py0 * st + pz0 * ct
       const alpha = pz > 0 ? 0.28 + 0.72 * pz : 0.13 * (1 + pz)
       if (alpha < backCut) continue
-      seen++
       const x = cx + px * R, y = cy - py * R
       let col = 0
       if (q > 0) {
@@ -241,7 +233,6 @@ export function hero(root: HTMLElement) {
         if (k > 0) continue
         if (k > -0.06) col = 2
       }
-      alive++
       const ex = cth, ey0 = 0, ez0 = -sth
       const ey = ey0 * ct - ez0 * st
       const nx = -sl * sth, ny0 = cl, nz0 = -sl * cth
@@ -318,17 +309,10 @@ export function hero(root: HTMLElement) {
     }
     ctx.globalAlpha = 1
 
-    // Read-outs.
-    // The number is letters Sepia still has to send, which does reach 0. It once counted the person's data down to 0,
-    // which promised that brokers delete. The ink only sets the pace.
-    const shown = q === 0 ? letters : q >= 0.95 ? 0 : Math.round((letters * alive) / Math.max(1, seen))
-    if (shown !== lastCount) { for (const el of countEls) el.textContent = shown.toLocaleString('en-US'); lastCount = shown }
-    const status = q === 0 ? 'For sale' : q < 0.2 ? 'Sepia is writing' : 'Reading replies'
-    if (statusEl && status !== lastStatus) { statusEl.textContent = status; lastStatus = status }
     if (!motion) return
     if (cleanEl) cleanEl.style.opacity = String(seg(sNow, T.clean[0], T.clean[1]) * (1 - seg(sNow, T.clean[2], T.clean[3])))
 
-    // A paper disc opens from the globe's centre and fills the screen; then the registry numbers fade up on it.
+    // A paper disc opens from the globe's centre and fills the screen; then the listing fades up on it.
     if (reveal && disc && revealIn) {
       const c = easeInOut(seg(sNow, T.disc[0], T.disc[1]))
       if (c !== lastC) {
@@ -338,30 +322,28 @@ export function hero(root: HTMLElement) {
       }
       const o = seg(sNow, T.content[0], T.content[1])
       revealIn.style.opacity = String(o)
-      countUp(time, o)
+      showRows(time, o)
     }
   }
 
-  /** The big number counts once, from the moment the scene is on screen, and then stays put. */
-  function countUp(time: number, visible: number) {
-    if (!bigEl || counted) return
-    if (!countStart) {
+  /** The listing's lines arrive once, from the moment the scene is on screen, and then stay. */
+  function showRows(time: number, visible: number) {
+    if (shown) return
+    if (!showStart) {
       if (visible <= 0) return
-      countStart = time
+      showStart = time
     }
-    const k = Math.min(1, (time - countStart) / 1500)
-    bigEl.textContent = Math.round(bigTarget * easeOut(k)).toLocaleString('en-US')
-    const row = Math.min(rows.length - 1, Math.floor(k * rows.length * 0.999))
-    rows.forEach((el, i) => el.classList.toggle('is-on', k < 1 ? i === row : i === 0))
-    if (k >= 1) { counted = true; bigEl.textContent = bigTarget.toLocaleString('en-US') }
+    const n = Math.floor((time - showStart) / 380)
+    rows.forEach((el, i) => el.classList.toggle('is-on', i <= n))
+    if (n >= rows.length - 1) shown = true
   }
 
   if (motion) onMeasure(() => { measure(); lastSplit = -1; lastC = -1 })
 
   monoReady.then(() => {
     if (motion) {
-      // Arriving already past the scene (a reload mid-page, a back navigation): the number is simply final.
-      if (trackProgress(root) * SPAN > T.content[1]) { counted = true; rows[0]?.classList.add('is-on') }
+      // Arriving already past the scene (a reload mid-page, a back navigation): the lines are simply there.
+      if (trackProgress(root) * SPAN > T.content[1]) { shown = true; rows.forEach((el) => el.classList.add('is-on')) }
     }
     size()
     if (!motion) return

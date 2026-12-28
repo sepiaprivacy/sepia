@@ -233,7 +233,7 @@ Guardrails, before anything ships:
 
 - **Free audit:** Phase 2 reports: people-search listings with screenshots, breaches, search results, exposure score.
 - **Sepia Privacy:** Phase 1 removal, plus Phases 3 and 4 as they ship.
-- **With people added:** everything above for up to 5 people, plus impersonation monitoring and the family safe word.
+- **With people added:** everything above for up to 10 people, plus impersonation monitoring and the family safe word.
 - **Add-ons, later:** physical-privacy services through partners, people-at-risk handling, decoys.
 - **Self-hosted:** everything the code does, free, with your own mailbox and keys.
 

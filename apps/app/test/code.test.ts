@@ -96,7 +96,7 @@ describe('a code belongs to the person who typed it', () => {
 describe('why somebody came', () => {
   it('knows the links and devices from when there was a Family plan', async () => {
     expect(['audit', 'protect', 'people', 'family', 'x', null].map(parseIntent)).toEqual(['audit', 'protect', 'people', 'people', null, null])
-    expect([1, '3', 5, 6, 0, 2.5, 'x', undefined].map(parsePeople)).toEqual([1, 3, 5, null, null, null, null, null])
+    expect([1, '3', 10, 11, 0, 2.5, 'x', undefined].map(parsePeople)).toEqual([1, 3, 10, null, null, null, null, null])
   })
 })
 

@@ -20,11 +20,11 @@ const ENV = {
 
 const product = (id: string, app: string, store: string, dollars: number, over: object = {}) => ({ object: 'product', state: 'active', id, app_id: app, store_identifier: store, type: 'subscription', subscription: { duration: 'P1Y', grace_period_duration: null, trial_duration: null }, indicative_price: { object: 'indicative_price', currency: 'USD', country: 'US', amount_micros: dollars * 1_000_000 }, ...over })
 
-/** A project set up as docs/billing.md says: `ios1` to `ios5`, `play1` to `play5`, and `web1` to `web5` with ids only Stripe knows. */
+/** A project set up as docs/billing.md says: `ios1` to `ios10`, `play1` to `play10`, and `web1` to `web10` with ids only Stripe knows. */
 const finished = () => {
   const products = PLAN_SIZES.flatMap((n) => [product(`ios${n}`, 'ios', productId(n), planPriceUsd(n)), product(`play${n}`, 'play', playProductId(n), planPriceUsd(n)), product(`web${n}`, 'web', `prod_Qx7${n}Lm`, planPriceUsd(n))])
   const names = [...new Set(PLAN_SIZES.flatMap(entitlementsFor))]
-  const size = (id: string) => Number(id.at(-1))
+  const size = (id: string) => Number(id.match(/\d+$/)![0])
   return {
     apps: [
       { id: 'ios', type: 'app_store', app_store: { bundle_id: 'com.sepiaprivacy.app', subscription_key_configured: true, app_store_connect_api_key_configured: true } },
@@ -104,17 +104,17 @@ describe('store-check', () => {
     ['a wrong price on the web', (p) => void (its(p, 'web2').indicative_price.amount_micros = 69_000_000), /Stripe: the product for 2 people costs \$118: it costs \$69\.00/],
     ['a product that is missing', (p) => void p.products.splice(p.products.indexOf(its(p, 'play1')), 1), /Google Play: product sepia:yearly is missing/],
     ['a size that is missing on the web', (p) => void (p.inside.k3 = ['ios3', 'play3']), /Stripe: the product for 3 people is missing: package sepia_3_yearly has none/],
-    ['a product no package has', (p) => void p.products.push(product('web9', 'web', 'prod_Other', 8)), /Stripe: product prod_Other is not one we sell\. Archive it \(it is in none of our packages\)/],
+    ['a product no package has', (p) => void p.products.push(product('web99', 'web', 'prod_Other', 8)), /Stripe: product prod_Other is not one we sell\. Archive it \(it is in none of our packages\)/],
     ['a monthly product', (p) => void p.products.push(product('p7', 'ios', 'sepia_monthly', 8)), /App Store: product sepia_monthly is not one we sell\. Archive it \(no monthly plan is sold\)/],
     ['the family product that was once planned', (p) => void p.products.push(product('p8', 'ios', 'family_yearly', 149)), /App Store: product family_yearly is not one we sell/],
-    ['another entitlement name', (p) => void (p.entitlements[0]!.lookup_key = 'pro'), /Entitlements: exactly sepia, sepia_2, sepia_3, sepia_4, sepia_5: there are: pro, sepia_2/],
+    ['another entitlement name', (p) => void (p.entitlements[0]!.lookup_key = 'pro'), /Entitlements: exactly sepia, sepia_2, .*, sepia_10: there are: pro, sepia_2/],
     ['more people than were bought', (p) => void p.attached.e_sepia_5!.push('web1'), /Entitlement sepia_5: Stripe prod_Qx71Lm \(1 person\) is attached and must not be/],
     ['a product without its entitlement', (p) => void (p.attached.e_sepia = p.attached.e_sepia!.filter((id) => id !== 'play4')), /Entitlement sepia: Google Play sepia_4:yearly \(4 people\) is not attached/],
     ['a size nobody can tell', (p) => void (p.attached.e_sepia_3 = ['ios3', 'play3']), /Entitlement sepia_3: Stripe prod_Qx73Lm \(3 people\) is not attached/],
     ['the web on the engine that cannot hand over sales tax', (p) => void p.apps.push({ id: 'old', type: 'rc_billing' }), /Web: there is a RevenueCat Web Billing app/],
     ['no current offering', (p) => void (p.offerings[0]!.is_current = false), /none is current/],
     ['a package without one store', (p) => void (p.inside.k1 = ['ios1', 'web1']), /package sepia_yearly has the Google Play product: attach it/],
-    ['a package that is missing', (p) => void p.packages.pop(), /package sepia_5_yearly is missing/],
+    ['a package that is missing', (p) => void p.packages.pop(), /package sepia_10_yearly is missing/],
     ['a webhook for one environment', (p) => void (p.hooks[0]!.environment = 'production'), /it sends only production/],
     ['a webhook to another place', (p) => void (p.hooks[0]!.url = 'https://old.example.com/hook'), /none goes to https:\/\/api\.example\.com\/api\/billing\/revenuecat/],
     ['a public key of another app', (p) => void (p.keys.ios = 'appl_other'), /EXPO_PUBLIC_REVENUECAT_IOS_KEY is this app's public key: it belongs to another app/],
@@ -132,10 +132,10 @@ describe('store-check', () => {
     expect((await run(() => {}, { ...ENV, STRIPE_PRODUCTS: 'prod_Qx71Lm=1,prod_Qx72Lm=3' })).wrong).toEqual([expect.stringContaining(`set STRIPE_PRODUCTS=${all} on the server`)])
     expect((await run(() => {}, { ...ENV, STRIPE_PRODUCTS: undefined })).skipped).toEqual([expect.stringContaining(`The server needs STRIPE_PRODUCTS=${all}`)])
     // Products made in Stripe with ids of ours need no list.
-    const named = await run((p) => p.products.forEach((x) => void (x.app_id === 'web' && (x.store_identifier = webProductId(Number(x.id.at(-1)))))), { ...ENV, STRIPE_PRODUCTS: '' })
+    const named = await run((p) => p.products.forEach((x) => void (x.app_id === 'web' && (x.store_identifier = webProductId(Number(x.id.match(/\d+$/)![0]))))), { ...ENV, STRIPE_PRODUCTS: '' })
     expect(named.wrong).toEqual([])
     // Not the App Store's: RevenueCat would show somebody with both as having one.
-    const same = await run((p) => void (its(p, 'web2').store_identifier = 'sepia_2_yearly'), { ...ENV, STRIPE_PRODUCTS: 'prod_Qx71Lm=1,prod_Qx73Lm=3,prod_Qx74Lm=4,prod_Qx75Lm=5' })
+    const same = await run((p) => void (its(p, 'web2').store_identifier = 'sepia_2_yearly'), { ...ENV, STRIPE_PRODUCTS: PLAN_SIZES.filter((n) => n !== 2).map((n) => `prod_Qx7${n}Lm=${n}`).join(',') })
     expect(same.wrong).toEqual([expect.stringMatching(/^Stripe: product sepia_2_yearly has the id of a product in a phone store\. Give it another, such as sepia_2_yearly_web/)])
   })
 

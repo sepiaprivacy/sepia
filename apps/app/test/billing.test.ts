@@ -56,7 +56,7 @@ describe('the bill a buyer sees before buying', () => {
   })
 
   it('without a store: the published prices where they may stand, and nothing where they may not', () => {
-    expect(sizeRows([], true).map((r) => [r.people, r.total, r.added, r.step])).toEqual([[1, '$69', null, null], [2, '$118', '$49', '$49'], [3, '$167', '$98', '$49'], [4, '$216', '$147', '$49'], [5, '$265', '$196', '$49']])
+    expect(sizeRows([], true).map((r) => [r.people, r.total, r.added, r.step])).toEqual([[1, '$69', null, null], [2, '$118', '$49', '$49'], [3, '$167', '$98', '$49'], [4, '$216', '$147', '$49'], [5, '$265', '$196', '$49'], [6, '$314', '$245', '$49'], [7, '$363', '$294', '$49'], [8, '$412', '$343', '$49'], [9, '$461', '$392', '$49'], [10, '$510', '$441', '$49']])
     expect(sizeRows([], false)).toEqual([])
   })
 

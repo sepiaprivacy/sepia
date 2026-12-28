@@ -297,7 +297,7 @@ and keys change.
   *dependent* (a child, or an adult managed with their consent) is a profile with no login, managed by a household
   owner or admin. Domain tables are keyed by the profile id.
 - **Households:** they group up to `seats` profiles under one plan. `plan` and `seats` follow the owner's entitlement
-  (1 to 5 people, by the product that was bought); the owner and then the members in the order they were added are
+  (1 to 10 people, by the product that was bought); the owner and then the members in the order they were added are
   covered, as far as the seats go (docs/billing.md).
   Adults join only by invite and keep their own data private: owners see only their progress totals.
 - **The single check:** `apps/api/src/tenancy.ts` resolves the profile each request acts on, from the session plus an

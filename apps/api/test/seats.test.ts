@@ -26,7 +26,7 @@ describe.skipIf(!DATABASE_URL)('seats', () => {
     owner = await h.signIn('owner@example.com')
     h.setToken(null)
     ownerId = (await h.callAs<Me>(owner, 'GET', '/api/me')).json.user!.id
-    expect((await h.callAs<Household>(owner, 'POST', '/api/household', { name: 'Home' })).json).toMatchObject({ seats: 5 })
+    expect((await h.callAs<Household>(owner, 'POST', '/api/household', { name: 'Home' })).json).toMatchObject({ seats: 10 })
     await four(h, ownerId)
   })
   afterAll(async () => {
@@ -86,7 +86,7 @@ describe.skipIf(!DATABASE_URL)('seats', () => {
     const home = (await h.deps.store.membershipOf(ownerId))!.householdId
     for (const d of await h.deps.store.listDependents(home)) expect((await h.callAs(owner, 'DELETE', `/api/household/members/${d.profileId}?purge=1`, { confirm: 'DELETE' })).status).toBe(200)
     expect((await h.callAs(owner, 'POST', '/api/household/leave')).status).toBe(200)
-    expect((await h.callAs<Household>(owner, 'POST', '/api/household', { name: 'New home' })).json).toMatchObject({ seats: 5 })
+    expect((await h.callAs<Household>(owner, 'POST', '/api/household', { name: 'New home' })).json).toMatchObject({ seats: 10 })
     await four(h, ownerId)
     // More than a month on, so only the year's count is in play (five people were added in the first month).
     await h.deps.db.$client`update seat_log set started_at = started_at - ${31 * DAY}`
@@ -123,7 +123,7 @@ describe.skipIf(!DATABASE_URL)('seats: what counts as work, and how many people 
     h = await setup('dev', { browser, env: { PEOPLE_SEARCH_AI: 'on', PEOPLE_SEARCH_RETRY_DELAY_MS: '0', SPEND_CAP_MONTH_USD: '0.2' } })
     owner = await h.signIn('payer@example.com')
     h.setToken(null)
-    expect((await h.callAs<Household>(owner, 'POST', '/api/household', { name: 'Home' })).json).toMatchObject({ seats: 5 })
+    expect((await h.callAs<Household>(owner, 'POST', '/api/household', { name: 'Home' })).json).toMatchObject({ seats: 10 })
     await four(h, (await h.callAs<Me>(owner, 'GET', '/api/me')).json.user!.id)
   })
   afterAll(async () => {

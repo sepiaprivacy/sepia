@@ -5,17 +5,17 @@ import { describe, expect, it } from 'vitest'
 import { FAMILY_PEOPLE, MAX_PEOPLE, peopleOf, PLAN_NUMBERS, PLAN_SIZES, planPriceUsd, sharedLimitUsd, biggerInWindow, limitAfterChange } from '../src/index.ts'
 
 describe('the plan', () => {
-  it('is sold for one to five people, each added person at the same price', () => {
-    expect(PLAN_SIZES).toEqual([1, 2, 3, 4, 5])
+  it('is sold for one to ten people, each added person at the same price', () => {
+    expect(PLAN_SIZES).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10])
     expect(PLAN_SIZES.at(-1)).toBe(MAX_PEOPLE)
-    expect(PLAN_SIZES.map(planPriceUsd)).toEqual([69, 118, 167, 216, 265])
+    expect(PLAN_SIZES.map(planPriceUsd)).toEqual([69, 118, 167, 216, 265, 314, 363, 412, 461, 510])
   })
 
   it('has a default limit on AI work that grows with each person, in a year no 90 days can empty', () => {
     const n = PLAN_NUMBERS
     const year = (people: number) => sharedLimitUsd(n.aiFirstYearUsd, n.aiAddedYearUsd, people)
     const month = (people: number) => sharedLimitUsd(n.aiFirstMonthUsd, n.aiAddedMonthUsd, people)
-    expect(PLAN_SIZES.map(year)).toEqual([60, 110, 160, 210, 260])
+    expect(PLAN_SIZES.map(year)).toEqual([60, 110, 160, 210, 260, 310, 360, 410, 460, 510])
     for (const people of PLAN_SIZES) {
       // Three 30-day windows full to the top still leave something of the year: the fourth starts after day 90.
       expect(3 * month(people)).toBeLessThan(year(people))

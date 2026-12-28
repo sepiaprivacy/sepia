@@ -48,7 +48,7 @@ Read this before you rely on it.
   goes on by letter where the broker has an address, and otherwise onto the operator's list. People-search opt-outs
   that need a phone call or an account are handed to the person.
 - Self-hosting is for one person per install (a household runs one install each), web app only, and a local model is experimental.
-- Plans on the hosted service cannot be bought yet. An access code gives one, free, for a set time.
+- Plans on the hosted service are sold on the web only. An access code gives one too, free, for a set time.
 
 ## Just want to see where you are listed?
 
@@ -153,16 +153,6 @@ it as our reading of the law, not as legal advice.
 ## License and credits
 
 The code is MIT-licensed, see [LICENSE](LICENSE). Use it, fork it, host it.
-
-- The broker list includes data from [f-ck_data_brokers](https://github.com/gary23w/f-ck_data_brokers) (MIT,
-  copyright the fuck_data_brokers contributors), vendored with its license in
-  `packages/broker-data/data/vendor/f-ck_data_brokers`.
-- Some entries in the people-search catalog (`packages/broker-data/data/people-search.json`, marked
-  `"source": "big-ass-list"`) take facts, such as which sites exist and what their opt-out asks for, from the
-  [Big-Ass Data Broker Opt-Out List](https://github.com/yaelwrites/Big-Ass-Data-Broker-Opt-Out-List) by Yael Grauer.
-  That list is licensed CC BY-NC-SA, which is non-commercial. None of its text is copied here, and the entries are
-  marked so they can be told apart. If you use the catalog commercially, read [TRADEMARKS.md](TRADEMARKS.md) first.
-- Official registry data comes from the California, Oregon and Texas data broker registries.
 
 ### The name and the mascot
 

@@ -1,6 +1,6 @@
 # Pricing
 
-> **A starting price.** Nothing is on sale yet.
+> **A starting price.** On sale on the web since 2026-12-28. The phone apps are not out yet.
 
 ## The plans
 
@@ -9,14 +9,14 @@
 | Plan | Price | Who it's for |
 |---|---|---|
 | **Free audit** | $0, no card | A search of the people-search sites Sepia can search with plain code, with screenshots |
-| **Sepia Privacy** | **$69/year** billed yearly, and $49/year for each person added | Letters to the brokers on Sepia's list and follow-up, for 1 to 5 people |
+| **Sepia Privacy** | **$69/year** billed yearly, and $49/year for each person added | Letters to the brokers on Sepia's list and follow-up, for 1 to 10 people |
 | **Self-hosted** | Free, open source | The whole product on your own machine, with your own mailbox and OpenRouter key |
 
-| People covered | 1 | 2 | 3 | 4 | 5 |
-|---|---|---|---|---|---|
-| Price a year | **$69** | **$118** | **$167** | **$216** | **$265** |
+| People covered | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 |
+|---|---|---|---|---|---|---|---|---|---|---|
+| Price a year | **$69** | **$118** | **$167** | **$216** | **$265** | **$314** | **$363** | **$412** | **$461** | **$510** |
 
-- $69 for the first person and $49 for each person added, up to 5 people in total.
+- $69 for the first person and $49 for each person added, up to 10 people in total.
 - Nobody is ever charged per removal.
 - The same price at each renewal, for the same number of people. Yearly only.
 - The free audit and the self-hosted version stay free.
@@ -76,7 +76,7 @@ listing is you and Sepia then submits the opt-out.
 | Pause, data export and account deletion | ✓ | ✓ | ✓ |
 | Web app | ✓ | ✓ | ✓ |
 | iPhone and Android apps *(soon)* | ✓ | ✓ | — |
-| People covered | 1 | 1 to 5 | 1 per install |
+| People covered | 1 | 1 to 10 | 1 per install |
 
 ## Repeat removals
 
@@ -169,7 +169,8 @@ publish the table, open each page again on that day, correct the figures and fil
 ## Store products
 
 One yearly product for each number of people, because Apple and Google sell a subscription once and have no quantity. No one-time product, no
-introductory price, no trial. **Not created yet.** Details: [billing.md](billing.md#sizes-products-and-entitlements).
+introductory price, no trial. **Made in the live Stripe account on 2026-12-28; not in the app stores yet.** Ten is the most because
+Stripe's billing page offers at most ten products to switch between. Details: [billing.md](billing.md#sizes-products-and-entitlements).
 
 | People | App Store | Google Play | Stripe | Price |
 |---|---|---|---|---|
@@ -178,6 +179,11 @@ introductory price, no trial. **Not created yet.** Details: [billing.md](billing
 | 3 | `sepia_3_yearly` | `sepia_3:yearly` | `sepia_3_yearly_web` | $167 |
 | 4 | `sepia_4_yearly` | `sepia_4:yearly` | `sepia_4_yearly_web` | $216 |
 | 5 | `sepia_5_yearly` | `sepia_5:yearly` | `sepia_5_yearly_web` | $265 |
+| 6 | `sepia_6_yearly` | `sepia_6:yearly` | `sepia_6_yearly_web` | $314 |
+| 7 | `sepia_7_yearly` | `sepia_7:yearly` | `sepia_7_yearly_web` | $363 |
+| 8 | `sepia_8_yearly` | `sepia_8:yearly` | `sepia_8_yearly_web` | $412 |
+| 9 | `sepia_9_yearly` | `sepia_9:yearly` | `sepia_9_yearly_web` | $461 |
+| 10 | `sepia_10_yearly` | `sepia_10:yearly` | `sepia_10_yearly_web` | $510 |
 
 - Stripe took ids like these (then without `_web`) in its sandbox. The ids of two stores must
   [never be the same](billing.md#sizes-products-and-entitlements). When Stripe gives ids of its own (`prod_…`), the setting `STRIPE_PRODUCTS` says which is which.

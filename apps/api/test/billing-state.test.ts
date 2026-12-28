@@ -39,7 +39,7 @@ describe('products', () => {
     }
     // A period in the id is not a number of people, and nothing covers more than a plan can.
     expect(productPlan('sepia_12m')).toEqual({ plan: 'sepia', people: 1, period: 'yearly' })
-    expect(productPlan('sepia_9_yearly')).toMatchObject({ people: 5 })
+    expect(productPlan('sepia_99_yearly')).toMatchObject({ people: 10 })
     expect(productPlan('sepia_0_yearly')).toMatchObject({ people: 1 })
     // Family, as it was once planned: four people.
     expect(productPlan('family_yearly')).toEqual({ plan: 'sepia', people: 4, period: 'yearly' })
@@ -314,8 +314,8 @@ describe('households and the webhook secret', () => {
     expect(householdPlanFor({ billingMode: 'live', familyBeta: true }, one, T)).toEqual({ plan: 'sepia', seats: 1 })
     expect(householdPlanFor({ billingMode: 'live', familyBeta: true }, null, T)).toEqual({ plan: 'free', seats: 1 })
     expect(householdPlanFor({ billingMode: 'live', familyBeta: false }, four, T + 2 * DAY)).toEqual({ plan: 'free', seats: 1 }) // expired
-    expect(householdPlanFor({ billingMode: 'beta', familyBeta: true }, null, T)).toEqual({ plan: 'sepia', seats: 5 })
-    expect(householdPlanFor({ billingMode: 'beta', familyBeta: true }, one, T)).toEqual({ plan: 'sepia', seats: 5 })
+    expect(householdPlanFor({ billingMode: 'beta', familyBeta: true }, null, T)).toEqual({ plan: 'sepia', seats: 10 })
+    expect(householdPlanFor({ billingMode: 'beta', familyBeta: true }, one, T)).toEqual({ plan: 'sepia', seats: 10 })
     expect(householdPlanFor({ billingMode: 'beta', familyBeta: false }, null, T)).toEqual({ plan: 'sepia', seats: 1 })
   })
 

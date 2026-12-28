@@ -18,8 +18,8 @@ const COPY: Record<Intent | 'default', { title: string; quiet: string; lead: str
     lead: `Sepia has ${COVERAGE_LABEL} companies on its list that sell people's names, addresses and habits. See where you are listed. With a plan, your agent asks them to delete you.`,
   },
   audit: {
-    title: 'Check where',
-    quiet: 'you are listed.',
+    title: 'See what',
+    quiet: 'a stranger can find.',
     lead: `Create your account and the audit starts as soon as you give your name and where you live, before you sign anything. Sepia searches ${AUDIT_SITES.length} people-search sites and shows you what it finds, with screenshots.`,
   },
   protect: {
