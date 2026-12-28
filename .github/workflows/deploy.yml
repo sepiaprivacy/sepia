@@ -91,6 +91,7 @@ jobs:
             PUBLIC_WAITLIST=${{ vars.PUBLIC_WAITLIST || 'true' }}
             PUBLIC_PLANS_FOR_SALE=${{ vars.REVENUECAT_WEB_KEY && 'true' || 'false' }}
             PUBLIC_LETTERS_HELD=${{ vars.PUBLIC_LETTERS_HELD || 'false' }}
+            PUBLIC_WEB_SEARCH_ENGINES=${{ vars.PUBLIC_WEB_SEARCH_ENGINES }}
             PUBLIC_LEGAL_ENTITY=${{ vars.PUBLIC_LEGAL_ENTITY }}
             PUBLIC_LEGAL_ADDRESS=${{ vars.PUBLIC_LEGAL_ADDRESS }}
             PUBLIC_LEGAL_EFFECTIVE=${{ vars.PUBLIC_LEGAL_EFFECTIVE }}

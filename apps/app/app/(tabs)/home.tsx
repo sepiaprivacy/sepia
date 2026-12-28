@@ -17,8 +17,9 @@ import { Sepia } from '../../src/guide/Sepia'
 import { FamilyCard } from '../../src/family/FamilyCard'
 import { useDependentName, useProfile } from '../../src/profile/ProfileProvider'
 import { ProfileSwitcher } from '../../src/profile/ProfileSwitcher'
+import { inShort } from '../../src/lib/case'
 import { dayLabel, firstName, GROUPS, longDate, nf, shortDate, time } from '../../src/lib/format'
-import { AUDIT_ONLY_NOTE, codeFailed, lettersHeld, needsYouNote, NOT_FOR_SALE, NOT_IN_THIS_APP, peopleSearchLine } from '../../src/lib/words'
+import { AUDIT_ONLY_NOTE, codeFailed, lettersHeld, needsYouNote, NOT_FOR_SALE, NOT_IN_THIS_APP } from '../../src/lib/words'
 import { useLayout, useTheme } from '../../src/theme/ThemeProvider'
 import { space } from '../../src/theme/tokens'
 
@@ -48,7 +49,8 @@ export default function Home() {
   // Before any return: the code from sign-up that gave nothing, to say so where they would expect the plan.
   const code = usePendingCode()
   // With plans enforced and none on this profile, nothing is sent: say so, and say where to change it.
-  const { noPlan, held: lettersOnHold } = useStanding()
+  const standing = useStanding()
+  const { noPlan, held: lettersOnHold } = standing
   if (q.isPending || me.isPending) return <Loading label="Loading your dashboard" />
 
   const setupDone = customer?.onboardingStep === 'done'
@@ -85,6 +87,8 @@ export default function Home() {
         />
       ))
     : null
+  // The same sentence as at the top of that page.
+  const found = search ? inShort(search, { name: dependent, mode: search.mode, standing, auditOnly, c: search.case ?? null, now: Date.now() }) : ''
   // The first weeks: letters are out and nobody has confirmed yet. What was done is the letters, not a large 0.
   const started = !!(t && !t.confirmedDeleted && t.contacted)
   const stand = counted ? `Where the ${nf(d.requests.length)} companies stand` : ''
@@ -218,7 +222,7 @@ export default function Home() {
       <Animated.View entering={motion(FadeIn.delay(100).duration(300))}>
         <Section title="The record">
           <Rows>
-            {search ? <Row label="People-search scan" detail={peopleSearchLine(search, dependent)} accessibilityLabel={`People-search scan. ${peopleSearchLine(search, dependent)}`} onPress={() => router.push('/people-search')} last={!customer?.mailbox} /> : null}
+            {search ? <Row label="People-search sites" detail={found} accessibilityLabel={`People-search sites. ${found}`} onPress={() => router.push('/people-search')} last={!customer?.mailbox} /> : null}
             {customer?.mailbox ? <Row label="Mailbox" detail={`Every letter sent in ${whose} name and every reply, in full.`} accessibilityLabel="Open the mailbox: every letter and reply" onPress={() => router.push('/mailbox')} last /> : null}
           </Rows>
         </Section>

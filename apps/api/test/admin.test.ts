@@ -329,6 +329,9 @@ describe.skipIf(!DATABASE_URL)('what the panel shows', () => {
     expect((await get<AdminSites>('sites?state=human_check')).sites.map((s) => s.key)).toEqual(['ps:whitepages'])
     expect((await get<AdminSites>('sites?q=SPOKEO&kind=people_search&state=')).sites.map((s) => s.key)).toEqual(['ps:spokeo'])
     expect((await h.call('GET', '/api/admin/sites?state=broken')).status).toBe(400)
+    // What web searches showed: the address alone, and not one the catalog has.
+    await h.deps.store.noteUnknownSites(['find-folks.example', 'spokeo.com'])
+    expect((await h.call('GET', '/api/admin/sites')).json.unknown).toEqual([{ domain: 'find-folks.example', seen: 1 }])
 
     const one = await get<AdminSiteDetail>(`sites/${encodeURIComponent('ps:whitepages')}`)
     expect(one.recent.map((r) => [r.page, r.outcome, r.reason])).toEqual([['search', 'captcha_failed', null], ['search', 'captcha_failed', null]])

@@ -45,7 +45,7 @@ def site():
 
 def settings() -> Settings:
 	return Settings(openrouter_api_key=None, model='unused', headless=True, concurrency=1, queue_max=1, max_steps=6,
-		executable_path=None, coordinate_clicks=False, captcha_attempts=1)
+		executable_path=None, coordinate_clicks=False)
 
 
 async def test_fills_submits_once_and_returns_evidence(site):
@@ -86,6 +86,20 @@ async def test_a_submit_the_page_never_confirmed_is_unconfirmed(site):
 	assert res.outcome == 'unconfirmed', res.notes
 	assert res.reason == 'confirmation_not_new' and res.confirmation == ''
 	assert res.submitPressed is True and res.screenshot is not None
+
+
+class _SendsAgain(ScriptedLLM):
+	"""Fills and presses submit every time the form is there, until it is told no."""
+
+	def _decide(self, state: str) -> list[dict]:
+		return self._done('failed', 'It came back.') if self.calls > 4 else super()._decide(state)
+
+
+async def test_a_form_that_comes_back_as_it_was_is_not_sent_twice(site):
+	llm = _SendsAgain(fill={'fullName': VALUES['fullName'], 'email': VALUES['email']}, on_confirmation='(never shown)')
+	res = await run_fill(FillRequest(url=f'{site.base_url}/form-silent', values=VALUES, goal='Submit a deletion request', timeoutSeconds=120), settings(), llm=llm)
+	assert len(site.submissions) == 1 and llm.calls > 2
+	assert res.submitPressed is True and res.outcome in ('unconfirmed', 'failed'), res.notes
 
 
 class _QuotesWhatItTyped(ScriptedLLM):
@@ -347,7 +361,7 @@ class ChoosingLLM(ScriptedLLM):
 		if self.on_confirmation in state:
 			# "Submitted" counts only with the confirmation quoted from the page (evidence.py), as in every form run.
 			ref = re.search(r'ACME-\d+', state)
-			data = {'outcome': 'submitted', 'notes': 'Chose a record and removed it.', 'confirmation': ref.group(0) if ref else '', 'captcha': 'none', 'missing': [], 'picked': self.picked, 'fitting': 1}
+			data = {'outcome': 'submitted', 'notes': 'Chose a record and removed it.', 'confirmation': ref.group(0) if ref else '', 'missing': [], 'picked': self.picked, 'fitting': 1}
 			return [{'done': {'success': True, 'data': data}}]
 		buttons = [int(m.group(1)) for m in re.finditer(r'\[(\d+)\]<button\b', state)]
 		return [{'click': {'index': buttons[self.press]}}] if len(buttons) > self.press else self._done('not_found', 'No button.')

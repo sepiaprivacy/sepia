@@ -74,7 +74,7 @@ export function TaskCard({ task, last }: { task: Task; last?: boolean }) {
   // "MyLife won't remove you without your birth year. Add it?": the answer is the detail itself, in the details form.
   const addDetail = task.kind === 'add_detail' ? (/date of birth/.test(task.title) ? 'birthDate' : 'birthYear') : null
   const openPage = () => router.push(`/task/${task.id}`)
-  const needsPage = !!task.messageId || task.options.length > 2
+  const needsPage = !!task.messageId || !!task.handover || task.options.length > 2
   const picks = task.options.length ? task.options : [undefined]
   const error = (resolve.error instanceof Undone ? null : resolve.error) ?? packet.error
   const held = useOutbox().answers.get(task.id)
@@ -113,7 +113,7 @@ export function TaskCard({ task, last }: { task: Task; last?: boolean }) {
             {addDetail ? <Button size="sm" label="Add it" onPress={() => router.push({ pathname: '/people-search', params: { add: addDetail } })} /> : null}
             {task.kind === 'complaint' ? <Button size="sm" label="Open the packet" loading={packet.isPending} onPress={() => packet.mutate()} /> : null}
             {needsPage ? (
-              <Button size="sm" label={task.messageId ? 'Read it and answer' : 'See the choices'} onPress={openPage} />
+              <Button size="sm" label={task.messageId ? 'Read it and answer' : task.handover ? 'Open it' : 'See the choices'} onPress={openPage} />
             ) : (
               picks.map((opt, i) => (
                 <Button

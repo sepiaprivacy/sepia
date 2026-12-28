@@ -20,7 +20,7 @@ final class Capture: XCTestCase {
     shoot("home")
 
     go("people-search")
-    see("Where you are listed")
+    see("Asked to remove you")
     let sites = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'Findalong' OR label CONTAINS 'Neighborly Index'")).firstMatch
     XCTAssertTrue(sites.waitForExistence(timeout: 45), app.debugDescription)
     shoot("people-search")

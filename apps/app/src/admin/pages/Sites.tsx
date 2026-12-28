@@ -1,11 +1,13 @@
 import { router, useLocalSearchParams } from 'expo-router'
-import type { AdminPageHealth, AdminSite } from '@sepia/contracts'
+import type { AdminPageHealth, AdminSite, AdminSites } from '@sepia/contracts'
 import { admin } from '../client'
-import { A, Find, Fold, Page, Section, siteAt, Trouble, useAdmin, useOverview } from '../parts'
+import { A, Find, Fold, Out, Page, Section, siteAt, Trouble, useAdmin, useOverview } from '../parts'
 import { formsSaid, sitesSaid } from '../say'
-import { answer, fineLine, groupSites, isKnown, neverTried, why } from '../sites'
-import { count } from '../words'
+import { answer, findUnknown, fineLine, groupSites, isKnown, neverTried, why } from '../sites'
+import { count, times } from '../words'
 
+/** Unknown sites shown before the rest is asked for. */
+const FEW = 5
 const HUMAN = 'Sites that ask for a human check wait until they drop it.'
 
 /** Which sites can we search and remove from, and which not, since when, and why? */
@@ -19,7 +21,8 @@ export function Sites() {
   const [people, forms] = [of('people_search'), of('broker_form')]
   const [p, f] = [groupSites(people, q), groupSites(forms, q)]
   const fine = [...f.good, ...f.opens]
-  const none = [p, f].every((g) => !g.bad.length && !g.good.length && !g.opens.length && !g.untried.length)
+  const unknown = findUnknown(all.data.unknown, q)
+  const none = !unknown.length && [p, f].every((g) => !g.bad.length && !g.good.length && !g.opens.length && !g.untried.length)
   // Where nobody needed a removal yet, the head of the page says so once.
   const removals = people.some((s) => isKnown(s.optOut))
   const human = p.bad.some((s) => s.state === 'human_check' || s.optOut?.state === 'human_check')
@@ -49,6 +52,16 @@ export function Sites() {
           {f.bad.length ? <Troubled sites={f.bad} /> : null}
           {fine.length ? <Fine sites={fine} /> : null}
           {f.untried.length ? <Untried sites={f.untried} open={!!q} forms /> : null}
+        </Section>
+      ) : null}
+      {unknown.length ? (
+        <Section title="Not on our list yet" note="They turned up in web searches and look like people-search sites. Have a look whether to add them.">
+          <Unknown sites={unknown.slice(0, FEW)} />
+          {unknown.length > FEW ? (
+            <Fold key={String(!!q)} title={`${unknown.length - FEW} more`} open={!!q}>
+              <Unknown sites={unknown.slice(FEW)} />
+            </Fold>
+          ) : null}
         </Section>
       ) : null}
     </Page>
@@ -106,6 +119,21 @@ const Fine = ({ sites, removals = false }: { sites: readonly AdminSite[]; remova
       <li key={s.key}>
         <Name s={s} />
         <span className="quiet">{fineLine(s, removals)}</span>
+      </li>
+    ))}
+  </ul>
+)
+
+const Unknown = ({ sites }: { sites: AdminSites['unknown'] }) => (
+  <ul className="fine">
+    {sites.map((s) => (
+      <li key={s.domain}>
+        <h3>
+          <Out href={`https://${s.domain}`} />
+        </h3>
+        <span className="quiet">
+          seen {times(s.seen)}
+        </span>
       </li>
     ))}
   </ul>

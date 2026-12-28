@@ -140,7 +140,7 @@ export function adminRoutes(app: Hono<Vars>, deps: Deps, opts: { originAllowed: 
   // ── sites ──
   app.get('/api/admin/sites', async (c) => {
     const q = read(c, AdminSitesQuery, c.req.query())
-    return q.ok ? c.json(await adminSites(admin, deps.siteChecks, q.data, Date.now())) : q.res
+    return q.ok ? c.json(await adminSites(admin, deps.siteChecks, q.data, Date.now(), await deps.store.unknownSites())) : q.res
   })
   app.get('/api/admin/sites/:key', async (c) => {
     const site = await adminSite(admin, deps.siteChecks, c.req.param('key'), Date.now())

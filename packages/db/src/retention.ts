@@ -113,6 +113,7 @@ export function createRetentionStore(db: Db, cipher: Cipher, now: () => number):
     },
 
     async failStaleScans(before, jobQueue) {
+      // A round of the investigator has no job of its own that runs as long as it does: case-work.ts ends it.
       // A scan that still has a job (waiting in line, running, or about to be retried) is not dead.
       const [{ present } = { present: false }] = jobQueue ? await db.execute<{ present: boolean }>(sql`select to_regclass('pgboss.job') is not null as present`) : []
       const noJob = present
@@ -121,7 +122,7 @@ export function createRetentionStore(db: Db, cipher: Cipher, now: () => number):
       const rows = await db
         .update(peopleSearchScans)
         .set({ status: 'failed', finishedAt: now() })
-        .where(and(inArray(peopleSearchScans.status, ['queued', 'running']), lt(peopleSearchScans.startedAt, before), noJob))
+        .where(and(inArray(peopleSearchScans.status, ['queued', 'running']), lt(peopleSearchScans.startedAt, before), isNull(peopleSearchScans.round), noJob))
         .returning({ id: peopleSearchScans.id })
       return rows.length
     },

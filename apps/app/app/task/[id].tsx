@@ -6,12 +6,14 @@ import { LISTING_ANSWERS } from '@sepia/contracts'
 import { useStanding } from '../../src/billing/useStanding'
 import { api, queryKeys, useMessage, useTask, type Task } from '../../src/api'
 import { useAuthGate } from '../../src/auth/guard'
+import { HandOver } from '../../src/case/Ask'
 import { Linked, LinkRow } from '../../src/components/Linked'
 import { MessageBody } from '../../src/components/MessageBody'
 import { Screen } from '../../src/components/Screen'
-import { Text } from '../../src/components/Text'
+import { PlainWords, Text } from '../../src/components/Text'
 import { Actions, ArrowLink, Button, ErrorState, Loading, Notice, Row, Rows, Section } from '../../src/components/ui'
 import { haptics } from '../../src/lib/haptics'
+import { handOver } from '../../src/lib/case'
 import { relative } from '../../src/lib/format'
 import { NATIVE } from '../../src/lib/platform'
 import { outbox, Undone, useOutbox } from '../../src/lib/undo'
@@ -80,6 +82,17 @@ function Detail({ task }: { task: Task }) {
   const options = task.options.length ? task.options : [undefined]
   // What a reply meant is for the person to say: with several readings on offer, none is put forward.
   const oneIsLikely = !addDetail && task.kind !== 'complaint' && options.length <= 2
+  // A step for their own browser: the same few lines as on the people-search page.
+  if (task.handover && task.status === 'open' && !done) {
+    return (
+      <PlainWords.Provider value>
+        <View style={{ gap: space.lg }}>
+          <Text variant="title">{task.title}</Text>
+          <HandOver task={task} how={handOver(task.handover.paste ? { kind: 'search' } : { kind: 'form' }, task.handover.paste?.site ?? '')} onDone={setDone} />
+        </View>
+      </PlainWords.Provider>
+    )
+  }
   return (
     <>
       <View style={{ gap: space.md }}>
@@ -148,7 +161,7 @@ function Detail({ task }: { task: Task }) {
         </Notice>
       ) : (
         <Notice action={<Button label="Back to the dashboard" size="sm" variant="secondary" onPress={goHome} style={{ alignSelf: 'flex-start' }} />}>
-          {done?.answer ? `You answered: ${optionLabel(done.answer, dependent)}. ${done.next ?? 'Your agent takes it from here.'}` : 'This was answered already. Nothing more is needed here.'}
+          {done && !done.answer && done.next ? done.next : done?.answer ? `You answered: ${optionLabel(done.answer, dependent)}. ${done.next ?? 'Your agent takes it from here.'}` : 'This was answered already. Nothing more is needed here.'}
         </Notice>
       )}
 

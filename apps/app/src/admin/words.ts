@@ -114,4 +114,22 @@ export const FAILED: Record<string, string> = {
 
 export const PLAN: Record<AdminPlanKind, string> = { bought: 'Paid', code: 'Access code', given: 'Free from us', test: 'Test purchase', covered: 'On another plan', open: 'Open to all', free: 'Free audit' }
 export const STORE = { app_store: 'the App Store', play_store: 'Google Play', web: 'the website', other: 'another store' } as const
-export const SPEND: Record<AdminSpendKind, string> = { turn: 'reading and answering', form: 'web forms', scan: 'site searches', opt_out: 'removals from sites', research: 'research' }
+export const SPEND: Record<AdminSpendKind, string> = { turn: 'reading and answering', form: 'web forms', scan: 'site searches', opt_out: 'removals from sites', research: 'research', lead: 'choosing the next step' }
+
+/** Why code refused a step the agent asked for, after "mostly because". The rules are in apps/api/src/case-work.ts and packages/core/src/web-query.ts. */
+const REFUSED: [string, readonly string[]][] = [
+  ['they were done already', ['already_done', 'already_there', 'asked_already', 'handed_already', 'challenged_already', 'sent_already', 'went_out', 'nothing_new', 'removal_over', 'same_request']],
+  ['the site has to be left alone for now', ['resting', 'site_limit', 'turned_away', 'page_unreachable', 'engines_rest', 'look_turned_away', 'form_shut', 'other_round', 'too_soon']],
+  ['the customer has not allowed them', ['web_off', 'removal_off', 'not_theirs_yet']],
+  ['another step was under way on the same site', ['busy']],
+  ['other work has to come first', ['not_finished', 'must_be_done', 'must_go_now', 'engines_first', 'look_first', 'form_first', 'not_worth_asking']],
+  ['they would have searched for a relative or named one to a search engine', ['relative_as_person', 'relative_not_given']],
+  ['they were about something that is not in the case', ['unknown_fact', 'unknown_site', 'no_such_listing', 'no_such_direction', 'not_a_name']],
+  ['a limit was reached', ['web_used_up', 'enough_handed', 'round_over', 'question_limit', 'no_model', 'no_money']],
+  ['a web search would have been too wide', ['too_wide', 'too_long', 'too_many_parts', 'lead_needs_anchor']],
+]
+/** The reason most of them share. Empty: none we have words for. */
+export function mostlyRefused(rows: readonly { why: string; n: number }[]): string {
+  const sums = REFUSED.map(([say, codes]) => ({ say, n: rows.reduce((t, r) => t + (codes.includes(r.why) ? r.n : 0), 0) })).sort((a, b) => b.n - a.n)
+  return sums[0]!.n * 2 > rows.reduce((t, r) => t + r.n, 0) ? sums[0]!.say : ''
+}

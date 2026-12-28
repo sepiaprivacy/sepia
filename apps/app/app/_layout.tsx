@@ -17,6 +17,7 @@ import { BillingSync } from '../src/billing/BillingSync'
 import { ConfirmProvider } from '../src/components/Confirm'
 import { UpdateGate } from '../src/components/UpdateApp'
 import { BackBar, Rail } from '../src/components/Nav'
+import { PlainWords } from '../src/components/Text'
 import { UnderButtons } from '../src/components/UnderButtons'
 import { RailContext } from '../src/components/Screen'
 import { clearExports } from '../src/lib/files'
@@ -26,7 +27,8 @@ import { isFreshInstall, markInstalled } from '../src/lib/secure'
 import { profileOf } from '../src/lib/alert-target'
 import { ProfileProvider, useProfile } from '../src/profile/ProfileProvider'
 import { useAppFonts } from '../src/theme/fonts'
-import { ThemeProvider, useLayout, useTheme } from '../src/theme/ThemeProvider'
+import { PaletteOverride, ThemeProvider, useLayout, useTheme } from '../src/theme/ThemeProvider'
+import { night } from '../src/theme/tokens'
 
 configureForegroundNotifications()
 void SplashScreen.preventAutoHideAsync().catch(() => {})
@@ -36,6 +38,18 @@ clearExports()
 const IN_APP = new Set(['(tabs)', 'request', 'people-search', 'your-information', 'task', 'mailbox', 'message', 'authorization', 'edit-profile', 'plan', 'help', 'people', 'delete-account', 'activity', 'update', 'report'])
 /** Pages opened from another one: a way back over them. */
 const backTo = (title: string) => ({ headerShown: true, title, header: (p: { options: { title?: string; headerShadowVisible?: boolean } }) => <BackBar title={p.options.title} past={p.options.headerShadowVisible === true} /> })
+
+/** The same over a page that opens with its answer on ink: the bar is part of that field. */
+const onInk = {
+  statusBarStyle: 'light' as const,
+  header: (p: { options: { title?: string; headerShadowVisible?: boolean } }) => (
+    <PaletteOverride palette={night}>
+      <PlainWords.Provider value>
+        <BackBar title={p.options.title} past={p.options.headerShadowVisible === true} />
+      </PlainWords.Provider>
+    </PaletteOverride>
+  ),
+}
 
 function Navigator() {
   const { c } = useTheme()
@@ -77,7 +91,7 @@ function Navigator() {
             <Stack.Screen name="auth/open" options={{ animation: 'fade', title: 'Sign in' }} />
             <Stack.Screen name="(tabs)" options={{ animation: 'fade' }} />
             <Stack.Screen name="request/[ref]" options={back('')} />
-            <Stack.Screen name="people-search" options={back('People-search scan')} />
+            <Stack.Screen name="people-search" options={{ ...back('People-search sites'), ...onInk }} />
             <Stack.Screen name="your-information" options={back('Your information')} />
             <Stack.Screen name="task/[id]" options={back('Needs you')} />
             <Stack.Screen name="mailbox" options={back('Mailbox')} />

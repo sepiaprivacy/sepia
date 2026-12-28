@@ -5,9 +5,10 @@ import { randomUUID } from 'node:crypto'
 import { and, desc, eq, gte, inArray, isNotNull, isNull, or, sql } from 'drizzle-orm'
 import { biggerInWindow, type PlanSize } from '@sepia/core'
 import type { Db } from './client.ts'
-import { spend } from './schema.ts'
+import { peopleSearchScans, spend } from './schema.ts'
 
-export type SpendKind = 'turn' | 'form' | 'scan' | 'research' | 'opt_out'
+/** `lead`: choosing the next step of a case, and checking a page for it. */
+export type SpendKind = 'turn' | 'form' | 'scan' | 'research' | 'opt_out' | 'lead'
 
 export interface SpendEntry {
   kind: SpendKind
@@ -56,9 +57,22 @@ export interface SpendReport {
   targets: { target: string; runs: number; usd: number }[]
 }
 
+/**
+ * What counts under one `ref`. For the round of a case (its scan) also the forms and mailed links of removals that went out while it was
+ * open: their rows name the listing they were for. Between rounds there is no scan, so they stand by themselves.
+ */
+export const spentUnder = (userId: string, ref: string) =>
+  and(eq(spend.userId, userId), or(eq(spend.ref, ref), and(eq(spend.kind, 'opt_out'), sql`exists (select 1 from ${peopleSearchScans} where ${peopleSearchScans.userId} = ${userId} and ${peopleSearchScans.id} = ${ref} and ${spend.at} >= ${peopleSearchScans.startedAt} and ${spend.at} <= coalesce(${peopleSearchScans.finishedAt}, ${spend.at}))`)))
+
 export interface SpendStore {
   addSpend(userId: string, e: SpendEntry): Promise<void>
   /** Record a browser run's cost (see `browserRunCost`). Returns the dollars recorded, 0 when the run cost nothing. */
+  /** What one piece of work cost a profile (`ref`: a scan, say), by kind. */
+  spentFor(userId: string, ref: string): Promise<Partial<Record<SpendKind, number>>>
+  /** The dearest single run of a kind under one `ref`: what the next one may cost. 0 without one. */
+  dearestFor(userId: string, ref: string, kind: SpendKind): Promise<number>
+  /** The wakings of the lead under one `ref`, oldest first: when, and how each ended. */
+  leadRuns(userId: string, ref: string): Promise<{ at: number; outcome: string | null }[]>
   addBrowserSpend(userId: string, kind: SpendKind, run: BrowserRun, extra?: { ref?: string | null; target?: string | null }): Promise<number>
   /** Dollars spent for one profile since a time; only rows of `kinds` when given. */
   spentSince(userId: string, since: number, kinds?: readonly string[]): Promise<number>
@@ -124,6 +138,20 @@ export function createSpendStore(db: Db, now: () => number, opts: {
     async spentSince(userId, since, kinds) {
       const [row] = await db.select({ n: total }).from(spend).where(and(eq(spend.userId, userId), gte(spend.at, since), kinds ? inArray(spend.kind, kinds as SpendKind[]) : undefined))
       return toUsd(row?.n)
+    },
+
+    async spentFor(userId, ref) {
+      const rows = await db.select({ kind: spend.kind, n: total }).from(spend).where(spentUnder(userId, ref)).groupBy(spend.kind)
+      return Object.fromEntries(rows.map((r) => [r.kind, toUsd(r.n)]))
+    },
+
+    async dearestFor(userId, ref, kind) {
+      const [row] = await db.select({ n: sql<string>`coalesce(max(${spend.microUsd}), 0)` }).from(spend).where(and(eq(spend.userId, userId), eq(spend.ref, ref), eq(spend.kind, kind)))
+      return toUsd(row?.n)
+    },
+
+    leadRuns(userId, ref) {
+      return db.select({ at: spend.at, outcome: spend.outcome }).from(spend).where(and(eq(spend.userId, userId), eq(spend.ref, ref), eq(spend.kind, 'lead'), sql`${spend.outcome} is distinct from 'checked'`)).orderBy(spend.at)
     },
 
     async sharedSpend(payerId, since, kinds) {

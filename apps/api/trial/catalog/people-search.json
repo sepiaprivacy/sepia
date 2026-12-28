@@ -1,0 +1,144 @@
+{
+  "updatedAt": "2026-12-27",
+  "sites": [
+    {
+      "id": "folkfinder",
+      "name": "Folk Finder",
+      "domains": [
+        "folkfinder.example"
+      ],
+      "active": true,
+      "searchUrl": "https://www.folkfinder.example/",
+      "plainSearch": true,
+      "searchInputs": [
+        "name",
+        "city",
+        "state"
+      ],
+      "optOutUrl": "https://www.folkfinder.example/optout",
+      "needsListingUrl": true,
+      "confirmation": "email_link",
+      "needsAccount": false,
+      "parent": null,
+      "notes": "Invented for the trial.",
+      "checkedAt": "2026-12-27",
+      "source": "site",
+      "sources": []
+    },
+    {
+      "id": "homerolls",
+      "name": "Home Rolls",
+      "domains": [
+        "homerolls.example"
+      ],
+      "active": true,
+      "searchUrl": "https://www.homerolls.example/name/{first_slug}-{last_slug}/{state_lc}/{city_slug}",
+      "plainSearch": true,
+      "searchInputs": [
+        "name",
+        "city",
+        "state"
+      ],
+      "optOutUrl": "https://www.homerolls.example/optout",
+      "needsListingUrl": true,
+      "confirmation": "none",
+      "needsAccount": false,
+      "parent": null,
+      "notes": "Invented for the trial.",
+      "checkedAt": "2026-12-27",
+      "source": "site",
+      "sources": []
+    },
+    {
+      "id": "kinledger",
+      "name": "Kin Ledger",
+      "domains": [
+        "kinledger.example"
+      ],
+      "active": true,
+      "searchUrl": "https://www.kinledger.example/find?name={first}%20{last}",
+      "plainSearch": true,
+      "searchInputs": [
+        "name"
+      ],
+      "optOutUrl": "https://www.kinledger.example/optout",
+      "needsListingUrl": true,
+      "confirmation": "email_link",
+      "needsAccount": false,
+      "parent": "Example Records Group",
+      "notes": "Invented for the trial.",
+      "checkedAt": "2026-12-27",
+      "source": "site",
+      "sources": []
+    },
+    {
+      "id": "rollcall",
+      "name": "Roll Call",
+      "domains": [
+        "rollcall.example"
+      ],
+      "active": true,
+      "searchUrl": "https://www.rollcall.example/",
+      "plainSearch": true,
+      "searchInputs": [
+        "name"
+      ],
+      "optOutUrl": "https://www.rollcall.example/optout",
+      "needsListingUrl": true,
+      "confirmation": "email_link",
+      "needsAccount": false,
+      "parent": "Example Records Group",
+      "notes": "Invented for the trial.",
+      "checkedAt": "2026-12-27",
+      "source": "site",
+      "sources": []
+    },
+    {
+      "id": "oldtown",
+      "name": "Old Town Directory",
+      "domains": [
+        "oldtown.example"
+      ],
+      "active": true,
+      "searchUrl": "https://www.oldtown.example/",
+      "searchInputs": [
+        "name",
+        "city",
+        "state"
+      ],
+      "optOutUrl": "https://www.oldtown.example/optout",
+      "needsListingUrl": true,
+      "confirmation": "email_link",
+      "needsAccount": false,
+      "parent": null,
+      "notes": "Invented for the trial.",
+      "checkedAt": "2026-12-27",
+      "source": "site",
+      "sources": []
+    },
+    {
+      "id": "gatedfolk",
+      "name": "Gated Folk",
+      "domains": [
+        "gatedfolk.example"
+      ],
+      "active": true,
+      "searchUrl": "https://www.gatedfolk.example/",
+      "plainSearch": true,
+      "searchInputs": [
+        "name",
+        "city",
+        "state"
+      ],
+      "optOutUrl": "https://www.gatedfolk.example/optout",
+      "needsListingUrl": true,
+      "confirmation": "email_link",
+      "needsAccount": false,
+      "parent": null,
+      "notes": "Invented for the trial.",
+      "checkedAt": "2026-12-27",
+      "source": "site",
+      "sources": []
+    }
+  ]
+}

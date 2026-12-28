@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { View } from 'react-native'
 import { router } from 'expo-router'
 import { disclosureLine, type PersonalFieldId } from '@sepia/core'
-import { useAuditOnly } from '../api'
+import { useAuditOnly, useSearchEngines } from '../api'
 import { disclosureFor } from '../privacy/fields'
 import { NATIVE } from '../lib/platform'
 import { space } from '../theme/tokens'
@@ -18,7 +18,7 @@ import { Facts } from './ui'
 export function Disclosure({ field, open: initiallyOpen = false, everything = false }: { field: PersonalFieldId | readonly PersonalFieldId[]; open?: boolean; everything?: boolean }) {
   const [open, setOpen] = useState(initiallyOpen)
   const auditOnly = useAuditOnly(false)
-  const d = disclosureFor(field, auditOnly && !everything)
+  const d = disclosureFor(field, auditOnly && !everything, useSearchEngines())
   const line = disclosureLine(d)
   const toggle = () => setOpen((o) => !o)
   return (

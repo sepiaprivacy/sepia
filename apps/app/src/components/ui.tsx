@@ -10,7 +10,7 @@ import { NATIVE } from '../lib/platform'
 import { spoken } from '../lib/speak'
 import { useLayout, useTheme } from '../theme/ThemeProvider'
 import { faceOf, fonts, radius, space, type } from '../theme/tokens'
-import { Text } from './Text'
+import { PlainWords, Text } from './Text'
 import { Input } from './Input'
 
 // The app's parts, after the site: type and hairlines do the work. A page is a run of <Section>s with <Row>s in them,
@@ -54,6 +54,7 @@ export interface ButtonProps extends Omit<PressableProps, 'children' | 'style'> 
 export function Button({ label, variant = 'primary', icon, loading, size = 'md', disabled, onPress, style, hint, ...rest }: ButtonProps) {
   const { c } = useTheme()
   const onFill = useContext(OnFill)
+  const plain = useContext(PlainWords)
   const off = disabled || loading
   const bg = { primary: c.accent, secondary: onFill ? c.bg : c.sunken, ghost: 'transparent', danger: 'transparent' }[variant]
   const hover = { primary: c.accentSoft, secondary: c.sunken2, ghost: onFill ? c.sunken2 : c.sunken, danger: c.dangerSoft }[variant]
@@ -92,7 +93,7 @@ export function Button({ label, variant = 'primary', icon, loading, size = 'md',
     >
       {inPlace ? <ActivityIndicator size="small" color={fg} style={{ position: 'absolute' }} /> : null}
       {loading && !NATIVE ? <ActivityIndicator size="small" color={fg} /> : icon ? <Ionicons name={icon} size={size === 'sm' ? 15 : 17} color={fg} /> : null}
-      <Text variant="micro" color={fg} style={{ fontSize: size === 'sm' ? 12 : 13, lineHeight: 17, letterSpacing: 0.13, opacity: inPlace ? 0 : 1, ...(NATIVE ? { textAlign: 'center' as const, flexShrink: 1 } : null) }} numberOfLines={large ? undefined : 2}>
+      <Text variant="micro" color={fg} style={{ ...(plain ? { fontSize: 16, lineHeight: 20, fontWeight: '500' as const } : { fontSize: size === 'sm' ? 12 : 13, lineHeight: 17, letterSpacing: 0.13 }), opacity: inPlace ? 0 : 1, ...(NATIVE ? { textAlign: 'center' as const, flexShrink: 1 } : null) }} numberOfLines={large ? undefined : 2}>
         {label}
       </Text>
     </Pressable>
@@ -234,11 +235,12 @@ export function Rows({ children }: { children: ReactNode }) {
 export function Facts({ items, quiet }: { items: { k: string; v: ReactNode; tone?: 'danger' }[]; /** Fine print: smaller and muted, for an explanation someone opened. */ quiet?: boolean }) {
   const { c } = useTheme()
   const { large } = useLayout()
+  const plain = useContext(PlainWords)
   return (
     <View role="list">
       {items.map((x, i) => (
         <View key={x.k} role="listitem" style={{ flexDirection: large ? 'column' : 'row', alignItems: large ? 'flex-start' : 'baseline', gap: large ? space.xs : space.lg, paddingVertical: quiet ? space.sm : 10, borderTopWidth: i ? 1 : 0, borderTopColor: c.line }}>
-          <Text variant="micro" tone="muted" style={large ? undefined : { width: quiet ? 84 : 112 }}>
+          <Text variant="micro" tone="muted" style={large ? undefined : { width: quiet && !plain ? 84 : 112 }}>
             {x.k}
           </Text>
           {typeof x.v === 'string' ? (

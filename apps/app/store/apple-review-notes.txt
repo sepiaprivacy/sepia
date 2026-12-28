@@ -10,7 +10,7 @@ The demo account is reached with this address and key only. Its people, companie
 WHAT TO TRY
 - Home: the totals, and two questions that need an answer. Open one to see the choices and what each does.
 - Requests: open a company to read the letter, the reply and the dates.
-- Home, People-search scan: listings found, with screenshots, and one that asks "Is this you?".
+- Home, People-search sites: listings found, with screenshots, and one that asks "Is this you?".
 - Settings: pause the agent, the signed authorization, Your data (export, delete the account), People (a child managed by the account holder), alerts.
 - Your plan: one plan, sold as ten yearly subscriptions, one for each number of people from 1 to 10. "Add a person" and "One less" choose between them. Restore and the link to manage them are there too. The demo account has the plan for 3 people free until a date, so everything is on. You can still buy any of the five in the sandbox: Your plan then shows the free plan and, below its date, the one you bought.
 - Delete the account: Settings, Your data, Delete my account. It is really deleted. Signing in again makes a new demo account.

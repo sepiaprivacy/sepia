@@ -3,11 +3,11 @@ export { checkBudget, checkScanBudget, describeStop, noteBudgetStop, noteScanSha
 export { createBrowserClient, type BrowserClientOptions } from './browser.ts'
 export { createSiteVisitor, type VisitSite } from './site-check.ts'
 export { applyEffects, applyTransition, bounceRequest, brokerHasForm, isDeadRecipient, isHeld, isLettersWait, sendLetter, tellOutcomes, LETTER_LABEL, UNCLEAR_OPTIONS, VOUCH_OPTIONS, type EffectContext, type EffectOutcome, type AgentProfile } from './effects.ts'
-export { createPiHarness, openrouterModel, providerPreferences, type AgentHarness, type HarnessRun, type HarnessResult, type HarnessTool, type PiHarnessOptions, type ProviderPreferences } from './harness.ts'
+export { createPiHarness, openrouterModel, providerPreferences, refuseHostedSearch, type AgentHarness, type HarnessRun, type HarnessResult, type HarnessTool, type PiHarnessOptions, type ProviderPreferences } from './harness.ts'
 export { browserModelConfigured, modelConfigured, modelSettings, type ModelSettings } from './endpoint.ts'
 export { createBrokerDirectory, letterOrder, letterQueue, withApprovedDomains, type BrokerDirectory } from './brokers.ts'
 export { readConfig, DEFAULT_MODEL, DEFAULT_MODEL_STRONG, type AgentConfig, type SpendCaps } from './config.ts'
-export { ALL_TOOLS, TOOL_NAMES, REMOVAL_TOOL_NAMES, BROWSER_TOOL_NAMES, NO_PLAN, OVER_BUDGET, FORM_GOAL, VERIFY_GOAL } from './tools.ts'
+export { ALL_TOOLS, TOOL_NAMES, REMOVAL_TOOL_NAMES, BROWSER_TOOL_NAMES, CASE_TOOL_NAMES, NO_PLAN, OVER_BUDGET, FORM_GOAL, VERIFY_GOAL } from './tools.ts'
 export { systemPrompt, skill } from './skill.ts'
 export { removalWaitingUsd, type AgentStore, type SpendEntry } from './turn.ts'
 export {
@@ -19,7 +19,10 @@ export {
   PEOPLE_SEARCH_TURN_NOTE,
   PS_REF_PREFIX,
   NEEDS_LABEL,
+  formDoor,
+  formHandedOver,
   handoffTask,
+  mayHaveGoneOut,
   effectiveMode,
   envPeopleSearchMode,
   isPeopleSearchRef,
@@ -37,6 +40,9 @@ export {
   type SearchVariant,
 } from './people-search.ts'
 export { researchListings, verifiedFacts, type Researched, type ResearchItem } from './research.ts'
+export { LEAD_JOBS, LEAD_REFUSALS, REMOVAL_STEPS, renderCase, runLead, shortWhy, type CaseView, type LeadAction, type LeadDesk, type LeadRun, type RemovalStep } from './lead.ts'
+export { checkedFacts, givesOrders, plainReport, verifyPage, type CheckedPage } from './verifier.ts'
+export { createRemovalWork, type BeginSubmission, type RemovalEnd, type RemovalWork } from './removal-work.ts'
 export { linksIn } from './tools.ts'
 export { cleanPageText, formAddresses, pickLinks, STUCK_TEXT } from './forms.ts'
 export { formLadder, linkLadder, stuckReasonFor, FORM_MAX_ROUNDS, FORM_RETRY_DAYS, OUTAGE_RETRY_MS, outageWakeAt, UNCONFIRMED_WAIT_DAYS, type FormAttempt, type FormLadder } from './form-ladder.ts'

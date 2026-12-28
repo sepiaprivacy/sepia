@@ -1,12 +1,13 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import { Image, Pressable, ScrollView, View, type ImageSourcePropType } from 'react-native'
+import Ionicons from '@expo/vector-icons/Ionicons'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import type { PeopleSearchAttempt, PeopleSearchPageCheck, PeopleSearchSiteRow } from '@sepia/contracts'
 import { MOCK_SCREENSHOT, MOCK_SEARCH_PAGE } from '../api/mock-people-search'
 import { deliverPicture } from '../lib/files'
 import { shortDate } from '../lib/format'
 import { byScan, checkFacts, deciding, hasProof, proofFacts, type ProofFact } from '../lib/search-proof'
-import { useTheme } from '../theme/ThemeProvider'
+import { useLayout, useTheme } from '../theme/ThemeProvider'
 import { radius, space } from '../theme/tokens'
 import { ApiImage } from './ApiImage'
 import { useOpenLink } from './Linked'
@@ -17,22 +18,33 @@ import { Button, Facts } from './ui'
 const MOCK_IMAGES: Record<string, number> = { [MOCK_SCREENSHOT]: require('../../assets/mock/form-confirmation.png'), [MOCK_SEARCH_PAGE]: require('../../assets/mock/search-page.png') }
 
 /** A screenshot kept as proof, served by the API behind the session. It opens at its full size, where it can be read and saved. */
-export function Shot({ path, label }: { path: string; label: string }) {
+export function Shot({ path, label, caption, strip, beside }: { path: string; label: string; /** Said under it, in words for the eye; `label` says it to a screen reader. */ caption?: string; /** Only the top of the page, where a phone has little room: the rest is one press away. */ strip?: boolean; /** Another link on the line below. */ beside?: ReactNode }) {
   const { c } = useTheme()
   const [source, setSource] = useState<ImageSourcePropType | null>(null)
   const [open, setOpen] = useState(false)
   return (
     <View>
       <Pressable role="button" accessibilityLabel={`${label}. Open full size`} disabled={!source} onPress={() => setOpen(true)}>
-        <View style={{ borderRadius: radius.md, overflow: 'hidden', borderWidth: 1, borderColor: c.line }}>
+        <View style={[{ borderRadius: radius.md, overflow: 'hidden', borderWidth: 1, borderColor: c.line }, strip ? { aspectRatio: 5 / 2 } : null]}>
           <ApiImage path={path} fallback={MOCK_IMAGES[path]} style={{ width: '100%', aspectRatio: 16 / 10, backgroundColor: c.sunken }} accessibilityLabel={label} onLoaded={setSource} />
         </View>
-        {source ? (
-          <Text variant="caption" style={{ textDecorationLine: 'underline', paddingVertical: space.md }}>
-            Open full size
+        {caption ? (
+          <Text variant="caption" tone="muted" style={{ paddingTop: space.md }}>
+            {caption}
           </Text>
         ) : null}
       </Pressable>
+      <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', columnGap: space.xl }}>
+        {/* The picture itself says so to a screen reader and takes the keyboard. */}
+        {source ? (
+          <Pressable aria-hidden accessible={false} focusable={false} tabIndex={-1} onPress={() => setOpen(true)} style={{ minHeight: 44, justifyContent: 'center' }}>
+            <Text variant="caption" style={{ textDecorationLine: 'underline' }}>
+              See it in full
+            </Text>
+          </Pressable>
+        ) : null}
+        {beside}
+      </View>
       {open && source ? <FullSize source={source} label={label} name={path.split('/').at(-2) ?? 'screenshot'} onClose={() => setOpen(false)} /> : null}
     </View>
   )
@@ -74,37 +86,44 @@ function FullSize({ source, label, name, onClose }: { source: ImageSourcePropTyp
 
 /**
  * One site's result, which opens to its proof: each search of it, what was asked, what the page said and the picture.
- * `children` is the line itself, and `says` the same in words, for a screen reader. Without either, only the link is shown.
+ * `children` is the line itself, and `says` the same in words, for a screen reader.
  * Nothing is loaded before it is opened. A site with nothing to show is a plain line.
  */
-export function SiteProof({ site, says, children }: { site: PeopleSearchSiteRow; says?: string; children?: ReactNode }) {
+export function SiteProof({ site, says, children }: { site: PeopleSearchSiteRow; says: string; children: ReactNode }) {
+  const { c } = useTheme()
+  const { scale } = useLayout()
   const [open, setOpen] = useState(false)
-  if (!hasProof(site)) return children ? <View>{children}</View> : null
+  // As wide as the lines that open, so that the results stand in one column.
+  if (!hasProof(site)) return <View style={{ paddingRight: space.md + 18 }}>{children}</View>
   const verb = open ? 'Hide the proof' : 'See the proof'
   return (
     <View>
-      <Pressable role="button" aria-expanded={open} accessibilityLabel={`${says ? `${says}. ${verb}` : `${verb} from ${site.name}`}`} onPress={() => setOpen(!open)} style={{ minHeight: 44, justifyContent: 'center', alignSelf: children ? 'stretch' : 'flex-start' }}>
+      <Pressable role="button" aria-expanded={open} accessibilityLabel={`${says}. ${verb}`} onPress={() => setOpen(!open)} style={{ minHeight: 44, justifyContent: 'center' }}>
         {({ pressed, hovered }: { pressed: boolean; hovered?: boolean }) => (
-          <>
-            {children}
-            <Text variant="caption" tone={pressed || hovered ? 'ink' : 'muted'} style={{ textDecorationLine: 'underline', paddingTop: children ? space.xs : 0 }}>
-              {verb}
-            </Text>
-          </>
+          <View style={{ flexDirection: 'row', gap: space.md }}>
+            <View style={{ flex: 1 }}>{children}</View>
+            <View aria-hidden style={{ height: 24 * scale, justifyContent: 'center' }}>
+              <Ionicons name={open ? 'chevron-up' : 'chevron-down'} size={18} color={pressed || hovered ? c.ink : c.muted} />
+            </View>
+          </View>
         )}
       </Pressable>
-      {open ? <Proof site={site} /> : null}
+      {open ? (
+        <View style={{ marginTop: space.sm, paddingHorizontal: space.lg, paddingVertical: space.md, borderRadius: radius.md, backgroundColor: c.sunken }}>
+          <Searches site={site} />
+        </View>
+      ) : null}
     </View>
   )
 }
 
-function Proof({ site }: { site: PeopleSearchSiteRow }) {
-  const { c } = useTheme()
+/** Every search of a site that is kept: what was asked, where the browser ended, what the page said and its picture. */
+export function Searches({ site }: { site: PeopleSearchSiteRow }) {
   const attempts = site.attempts ?? []
   const main = deciding(site)
   return (
     // Off: the list around it is read out as results arrive, and what somebody opens themselves is not news.
-    <View accessibilityLiveRegion="none" aria-live="off" style={{ marginTop: space.sm, paddingHorizontal: space.lg, paddingVertical: space.md, borderRadius: radius.md, backgroundColor: c.sunken, gap: space.xl }}>
+    <View accessibilityLiveRegion="none" aria-live="off" style={{ gap: space.xl }}>
       {attempts.length ? (
         byScan(attempts).flatMap((scan, _, scans) => scan.map((a, i) => <Attempt key={a.id} attempt={a} site={site} title={[scan.length > 1 || scans.length > 1 ? `Search ${i + 1} of ${scan.length}` : '', scans.length > 1 ? `scan of ${shortDate(scan[0]!.startedAt)}` : ''].filter(Boolean).join(', ') || null} shown={a === main} />))
       ) : (
@@ -123,16 +142,11 @@ function Proof({ site }: { site: PeopleSearchSiteRow }) {
 function Attempt({ attempt: a, site, title, shown }: { attempt: PeopleSearchAttempt; site: PeopleSearchSiteRow; title: string | null; shown: boolean }) {
   const openLink = useOpenLink()
   const [picture, setPicture] = useState(shown)
+  const facts = proofFacts(a, site.domain)
   return (
     <View style={{ gap: space.md }}>
       {title ? <Text variant="bodyStrong">{title}</Text> : null}
-      <Facts
-        quiet
-        items={[
-          ...factLines(proofFacts(a, site.domain), `Open the page reached on ${site.name}`, openLink),
-          ...hashLine(a.screenshotSha256),
-        ]}
-      />
+      <Facts quiet items={factLines(facts.filter((f) => !f.technical), '', openLink)} />
       {a.screenshotUrl ? (
         picture ? (
           <Shot path={a.screenshotUrl} label={`Screenshot of the page ${site.name} showed for ${a.label}`} />
@@ -144,19 +158,31 @@ function Attempt({ attempt: a, site, title, shown }: { attempt: PeopleSearchAtte
           {a.screenshotSha256 ? 'The screenshot has been deleted, as it is after 30 days or when a newer search has its own. Its sha256 stays.' : 'No screenshot was taken.'}
         </Text>
       )}
+      <Technical about={`the search for ${a.label} on ${site.name}`} items={[...factLines(facts.filter((f) => f.technical), `Open the page reached on ${site.name}`, openLink), ...hashLine(a.screenshotSha256)]} />
     </View>
   )
 }
 
 /** An underlined line to press. A Pressable button: on the web a Text cannot be reached with the keyboard, and a link role does not answer to Enter. */
-function SmallLink({ label, says, onPress }: { label: string; says: string; onPress: () => void }) {
+function SmallLink({ label, says, expanded, onPress }: { label: string; says: string; expanded?: boolean; onPress: () => void }) {
   return (
-    <Pressable role="button" accessibilityLabel={says} onPress={onPress} style={{ minHeight: 44, justifyContent: 'center', alignSelf: 'flex-start' }}>
+    <Pressable role="button" aria-expanded={expanded} accessibilityLabel={says} onPress={onPress} style={{ minHeight: 44, justifyContent: 'center', alignSelf: 'flex-start' }}>
       <Text variant="caption" style={{ textDecorationLine: 'underline' }}>
         {label}
       </Text>
     </Pressable>
   )
+}
+
+/** Addresses, the browser and checksums: kept for whoever wants to check the record, and closed until then. */
+export function Technical({ items, about }: { items: { k: string; v: ReactNode }[]; about: string }) {
+  const [open, setOpen] = useState(false)
+  return items.length ? (
+    <View>
+      <SmallLink label="Technical details" says={`Technical details of ${about}`} expanded={open} onPress={() => setOpen(!open)} />
+      {open ? <Facts quiet items={items} /> : null}
+    </View>
+  ) : null
 }
 
 const factLines = (facts: ProofFact[], says: string, open: (url: string) => unknown) =>
@@ -172,7 +198,7 @@ const factLines = (facts: ProofFact[], says: string, open: (url: string) => unkn
     ),
   }))
 
-const hashLine = (sha256: string | null) =>
+export const hashLine = (sha256: string | null) =>
   sha256
     ? [
         {
@@ -187,18 +213,14 @@ const hashLine = (sha256: string | null) =>
     : []
 
 /** The last look at a listing's own page after an opt-out: what "gone" rests on, or why it is not said yet. */
-export function PageCheck({ check, siteName }: { check: PeopleSearchPageCheck; siteName: string }) {
-  const [open, setOpen] = useState(false)
+export function CheckProof({ check, siteName, picture }: { check: PeopleSearchPageCheck; siteName: string; /** False: it is on the page already. */ picture: boolean }) {
   const openLink = useOpenLink()
+  const facts = checkFacts(check)
   return (
     <View style={{ gap: space.md }}>
-      <SmallLink label={open ? 'Hide the page check' : 'See the page check'} says={`${open ? 'Hide' : 'See'} the last check of this listing’s page on ${siteName}`} onPress={() => setOpen(!open)} />
-      {open ? (
-        <>
-          <Facts quiet items={[...factLines(checkFacts(check), `Open the page checked on ${siteName}`, openLink), ...hashLine(check.screenshotSha256)]} />
-          {check.screenshotUrl ? <Shot path={check.screenshotUrl} label={`Screenshot of the listing’s page on ${siteName} when it was checked`} /> : null}
-        </>
-      ) : null}
+      <Facts quiet items={factLines(facts.filter((f) => !f.technical), '', openLink)} />
+      {picture && check.screenshotUrl ? <Shot path={check.screenshotUrl} label={`Screenshot of the listing’s page on ${siteName} when it was checked`} /> : null}
+      <Technical about={`our check of the page on ${siteName}`} items={[...factLines(facts.filter((f) => f.technical), `Open the page checked on ${siteName}`, openLink), ...hashLine(check.screenshotSha256)]} />
     </View>
   )
 }

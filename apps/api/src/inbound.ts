@@ -25,6 +25,7 @@ import { peopleSearchSites } from '@sepia/broker-data/people-search'
 import { formRequestFor } from '@sepia/agent'
 import { parseBounce } from '@sepia/mail'
 import { handleMailEvent } from './mail-events.ts'
+import { wakeCase } from './case-removal.ts'
 import { peopleSearchRefFor } from './people-search.ts'
 import { isReviewMailbox } from './review-ids.ts'
 import { BROKERS } from './views.ts'
@@ -178,6 +179,8 @@ export async function handleInbound(deps: Deps, mail: InboundMail): Promise<Inbo
   }
   // Mail that names a request but failed the check also starts a turn: code (not a model) asks the person about it.
   await deps.jobs.enqueueTurn(userId, { type: 'inbound', messageId: stored.id })
+  // A site's confirmation is opened by the person's case, where they have one.
+  if (psRef) await wakeCase(deps, userId)
   deps.log.info('inbound stored', { userId, id: stored.id, ref, authentic: verdict.ok, reason })
   return { ...outcome, duplicate: false }
 }

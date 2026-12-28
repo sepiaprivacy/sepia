@@ -16,7 +16,7 @@ ENDPOINT = 'wss://bedrock-agentcore.us-east-1.amazonaws.com/browser-streams/sess
 
 def base_settings(**over) -> Settings:
 	base = dict(openrouter_api_key=None, model='test/model', headless=True, concurrency=2, queue_max=20, max_steps=10,
-		executable_path=None, coordinate_clicks=True, captcha_attempts=3)
+		executable_path=None, coordinate_clicks=True)
 	base.update(over)
 	return Settings(**base)
 
@@ -349,6 +349,6 @@ def test_a_jobs_own_credentials_reach_aws_and_never_a_log(monkeypatch):
 
 	monkeypatch.setattr(boto3, 'Session', FakeSession)
 	job = CloudCredentials(accessKeyId='ASIAX', secretAccessKey='secret-x', sessionToken='token-x')
-	AgentCoreBrowserProvider(Settings(openrouter_api_key=None, model='m', headless=True, concurrency=1, queue_max=1, max_steps=1, executable_path=None, coordinate_clicks=False, captcha_attempts=1), job_credentials=job)._connect()
+	AgentCoreBrowserProvider(Settings(openrouter_api_key=None, model='m', headless=True, concurrency=1, queue_max=1, max_steps=1, executable_path=None, coordinate_clicks=False), job_credentials=job)._connect()
 	assert (seen['aws_access_key_id'], seen['aws_secret_access_key'], seen['aws_session_token']) == ('ASIAX', 'secret-x', 'token-x')
 	assert 'secret-x' not in repr(job) and 'token-x' not in str(job)

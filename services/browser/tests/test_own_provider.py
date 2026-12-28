@@ -7,6 +7,7 @@ exercise the challenge detection and `wait_for_person` against the local fixture
 from __future__ import annotations
 
 import asyncio
+import re
 import shutil
 from pathlib import Path
 from types import SimpleNamespace
@@ -17,9 +18,9 @@ from app import agent, guard, providers
 from app.config import Settings
 from app.guard import GuardedTools, JobBudget
 from app.models import FillRequest, SearchRequest
-from app.prompt import SYSTEM_EXTENSION, SYSTEM_EXTENSION_OWN, build_task, system_extension
+from app.prompt import FormReport, SYSTEM_EXTENSION_OWN, build_task, system_extension
 from app.providers import OwnBrowserProvider, find_own_browser, make_provider, own_browser_candidates, own_profile_dir
-from app.search import SEARCH_SYSTEM_EXTENSION, SEARCH_SYSTEM_EXTENSION_OWN, build_search_task, search_system_extension
+from app.search import SEARCH_SYSTEM_EXTENSION_OWN, SearchReport, build_search_task, search_system_extension
 from tests.test_providers import FakeBrowserSession, base_settings
 
 FILL = {'url': 'https://www.example-broker.com/privacy/optout', 'values': {'fullName': 'Jane Q Public'}, 'goal': 'Submit a deletion request', 'timeoutSeconds': 120}
@@ -252,37 +253,39 @@ class _CaptchaSession:
 		return _CaptchaNode()
 
 
-async def test_guard_refuses_typing_into_a_check_in_own_mode():
+async def test_guard_refuses_typing_into_a_check_in_every_mode():
 	params = {'text': '1234', 'index': 0}
-	assert await GuardedTools({})._check_input(params, _CaptchaSession()) is None
+	stop = await GuardedTools({})._check_input(params, _CaptchaSession())
+	assert stop and 'captcha_failed' in stop and 'wait_for_person' not in stop
 	refusal = await GuardedTools({}, own_mode=True)._check_input(params, _CaptchaSession())
 	assert refusal and 'wait_for_person' in refusal
 
 
 # ───────────── prompts ─────────────
 
-def test_prompts_for_local_and_agentcore_are_unchanged():
-	req = FillRequest(**FILL)
-	assert build_task(req, 3, own_mode=False) == build_task(req, 3)
-	assert system_extension(False) == SYSTEM_EXTENSION
-	assert 'complete\n   it yourself' in build_task(req, 3)
-	assert 'wait_for_person' not in build_task(req, 3)
-	assert 'complete it yourself' in SEARCH_SYSTEM_EXTENSION
-	assert build_search_task(SearchRequest(**SEARCH), 3, own_mode=False) == build_search_task(SearchRequest(**SEARCH), 3)
-	assert search_system_extension(False) == SEARCH_SYSTEM_EXTENSION
-	assert 'wait_for_person' not in build_search_task(SearchRequest(**SEARCH), 3)
+def _told(own_mode: bool) -> list[str]:
+	"""Everything the model is told, for each kind of job."""
+	fill = FillRequest(**FILL)
+	texts = [build_task(fill, own_mode), build_task(fill.model_copy(update={'kind': 'confirm'}), own_mode), build_search_task(SearchRequest(**SEARCH), own_mode)]
+	return [*texts, system_extension(own_mode), search_system_extension(own_mode)]
+
+
+def test_no_prompt_tells_a_model_to_complete_a_human_check():
+	schemas = [str(m.model_json_schema()) for m in (FormReport, SearchReport)]
+	for text in (*_told(False), *_told(True), *schemas):
+		assert not re.search(r"complete\s+(?:it|the (?:check|captcha))|matching tile|click its checkbox|attempts|like a person|'solved'|get through", text, re.I), text
+
+
+def test_every_prompt_says_to_leave_the_check_alone_and_stop():
+	for text in _told(False):
+		said = ' '.join(text.split())
+		assert 'not click it, do not type into it' in said and 'outcome captcha_failed' in said and 'wait_for_person' not in said
 
 
 def test_own_prompts_hand_the_check_to_the_person():
-	fill_task = build_task(FillRequest(**FILL), 3, own_mode=True)
-	assert 'wait_for_person' in fill_task
-	assert 'complete\n   it yourself' not in fill_task
-	assert 'wait_for_person' in system_extension(True)
-	assert 'passed by the person' in SYSTEM_EXTENSION_OWN
-	search_task = build_search_task(SearchRequest(**SEARCH), 3, own_mode=True)
-	assert 'wait_for_person' in search_task
-	assert 'complete it yourself' not in search_task
-	assert 'passed by the person' in SEARCH_SYSTEM_EXTENSION_OWN
+	for text in _told(True):
+		assert 'wait_for_person' in text
+	assert 'passed by the person' in SYSTEM_EXTENSION_OWN and 'passed by the person' in SEARCH_SYSTEM_EXTENSION_OWN
 
 
 # ───────────── integration: real Chromium, headless ─────────────
@@ -298,7 +301,7 @@ requires_chromium = pytest.mark.skipif(not _chromium_available(), reason='no Chr
 
 def _settings() -> Settings:
 	return Settings(openrouter_api_key=None, model='unused', headless=True, concurrency=1, queue_max=1, max_steps=6,
-		executable_path=None, coordinate_clicks=False, captcha_attempts=1)
+		executable_path=None, coordinate_clicks=False)
 
 
 @pytest.fixture

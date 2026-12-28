@@ -8,11 +8,12 @@ import { inflateRawSync } from 'node:zlib'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { ATTESTATION_VERSION } from '@sepia/contracts'
 import { PROFILE_HEADER, REMOVED_DEPENDENT_DAYS, type Household, type Me, type SharedView } from '@sepia/contracts'
-import { transition } from '@sepia/core'
+import { directionKey, transition } from '@sepia/core'
 import { EXPORT_COVERAGE, sweepOrphans } from '../src/account.ts'
 import { allowAgainByPerson, mayAct } from '../src/authorization.ts'
 import { deleteExpiredDependents } from '../src/account-tick.ts'
 import { handleInbound } from '../src/inbound.ts'
+import { runRetention } from '../src/retention.ts'
 import { StubBrowserClient } from '../src/stubs.ts'
 import { DATABASE_URL, setup, type Harness } from './helpers.ts'
 
@@ -85,6 +86,47 @@ describe.skipIf(!DATABASE_URL)('what is held, and what is left behind', () => {
     expect(tables.length).toBeGreaterThan(15)
     // A new table about a person must be added to the export, or listed with the reason it is not.
     for (const t of tables) expect(EXPORT_COVERAGE[t], `${t} is not covered by the data export (apps/api/src/account.ts EXPORT_COVERAGE)`).toBeTruthy()
+  })
+
+  it('the export holds the case in full; retention empties its texts, and nothing of a dependent’s case is in it', async () => {
+    const { store } = h.deps
+    const { listing } = await store.upsertListing(alice, { siteId: 'spokeo', listingUrl: 'https://www.spokeo.com/alice-lee', verdict: 'possible', details: { name: 'Alice Lee', age: 41, locations: [], relatives: [], phones: [], reasons: [] }, screenshot: null, scanId: 'scan_case', now: Date.now() })
+    const { facts } = await store.syncGivenFacts(alice, [{ kind: 'name', role: 'legal', text: 'Alice Lee' }, { kind: 'city', role: 'current', text: 'Oakland', region: 'CA' }])
+    const [lead] = await store.addListingFacts(alice, listing.id, [{ kind: 'city', text: 'Fresno', region: 'CA', quote: 'Lived in Fresno, CA' }])
+    await store.saveVerdict(alice, listing.id, { verdict: 'possible', score: 3, reasons: ['Same name'], facts: [{ kind: 'age', effect: 'agrees', telling: 0, ours: '1985', shown: '41' }], missing: [], uses: [{ factId: facts[0]!.id, effect: 'agrees' }], readAt: Date.now() })
+    await store.syncGivenFacts(maya, [{ kind: 'name', role: 'legal', text: 'Maya Lee' }])
+    const goal = await store.openGoal(alice, { kind: 'find_listings' })
+    const key = directionKey.search('spokeo', facts[0]!.id, lead!.id)
+    await store.addIntents(alice, [{ direction: { key, kind: 'search_site', reason: 'found_fact', siteId: 'spokeo', nameId: facts[0]!.id, cityId: lead!.id, listingId: null, needsModel: false, rank: 1 }, chosenBy: 'lead', why: 'Fresno was on a listing', parentId: goal }])
+    await store.approveListing(alice, listing.id, true)
+    await store.addIntents(alice, [{ direction: { key: directionKey.listing('opt_out', listing.id), kind: 'opt_out', reason: 'person_confirmed', siteId: 'spokeo', nameId: null, cityId: null, listingId: listing.id, needsModel: true, rank: 9 }, chosenBy: 'code' }])
+    const job = (await store.claimIntent({ worker: 'test', leaseMs: 60_000, userId: alice, kinds: ['opt_out'] }))!
+    expect((await store.beginSubmission(job.id, job.token)).ok).toBe(true)
+    await store.finishIntent(job.id, job.token, { status: 'failed', outcome: 'timed_out', detail: { note: 'cut short' } })
+
+    const read = async () => {
+      const files = await exportZip()
+      return { text: files.get('case.json')!.toString(), readme: files.get('README.txt')!.toString() }
+    }
+    const { text, readme } = await read()
+    const c = JSON.parse(text)
+    const url = 'https://www.spokeo.com/alice-lee'
+    expect(c.facts).toContainEqual(expect.objectContaining({ what: 'city', value: 'Fresno, CA', standing: 'lead', shownOn: [expect.objectContaining({ site: 'Spokeo', listing: url, wordsOnThePage: 'Lived in Fresno, CA' })] }))
+    expect(c.facts).toContainEqual(expect.objectContaining({ what: 'name', value: 'Alice Lee', standing: 'given', usedToJudge: [url] }))
+    expect(c.work).toContainEqual(expect.objectContaining({ what: 'search_site', partOf: goal, searchedName: 'Alice Lee', searchedPlace: 'Fresno, CA', chosenBy: 'lead', inItsOwnWords: 'Fresno was on a listing', status: 'queued' }))
+    expect(c.work).toContainEqual(expect.objectContaining({ what: 'opt_out', outcome: 'timed_out', detail: { note: 'cut short' } }))
+    expect(c.sentInYourName).toMatchObject([{ what: 'opt_out', state: 'unclear', listing: url, work: job.id }])
+    expect(text).not.toContain('Maya')
+    expect(readme).toContain('case.json')
+
+    expect(await runRetention(h.deps, Date.now() + 31 * DAY)).toMatchObject({ caseTexts: 2, shadowChoices: 0, leftoverFacts: 0 })
+    const later = JSON.parse((await read()).text)
+    expect(later.work).toContainEqual(expect.objectContaining({ what: 'opt_out', outcome: 'timed_out', detail: null }))
+    expect(JSON.stringify(later)).not.toContain('Lived in Fresno')
+    // Taken back, so the tests after this one start from what they expect.
+    await store.setListingStatus(alice, listing.id, 'rejected')
+    await store.forgetListing(alice, listing.id)
+    await h.deps.db.$client`delete from people_search_listings where id = ${listing.id}`
   })
 
   it('the export holds the login, the signed text, every people-search screenshot and the detail of each activity entry', async () => {

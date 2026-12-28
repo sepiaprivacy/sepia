@@ -1,7 +1,7 @@
-import type { AdminCustomer, AdminCustomerDetail, AdminCustomers, AdminLetters, AdminMoney, AdminOverview, AdminPageHealth, AdminSite, AdminSiteDetail, AdminSites, AdminWorkState } from '@sepia/contracts'
+import type { AdminAgent, AdminCustomer, AdminCustomerDetail, AdminCustomers, AdminLetters, AdminMoney, AdminOverview, AdminPageHealth, AdminSite, AdminSiteDetail, AdminSites, AdminWorkState } from '@sepia/contracts'
 import { brokeLately, inTrouble, isBad, isKnown, isProven, neverTried, why } from './sites'
 import type { Need } from './needs'
-import { ago, capital, count, date, isLong, listed, next, nf, PLAN, plain, span, startOfDay, STORE, times, usd } from './words'
+import { ago, capital, count, date, isLong, listed, mostlyRefused, next, nf, PLAN, plain, span, startOfDay, STORE, times, usd } from './words'
 
 // The sentences the panel answers with, from the data and nothing else. Every page opens with one of them (docs/admin.md).
 
@@ -263,7 +263,25 @@ export function customerMoney(c: AdminCustomerDetail, now = Date.now()): string 
   return `Pays ${usd(r.incomeUsd)} a year${c.pays.store ? ` through ${STORE[c.pays.store]}` : ''}. ${costs}, which ${left}.${end}`
 }
 
+/** How the agent that works on people-search sites gets on, in a few sentences. Only what is not nothing; `bad` is for the owner. */
+export function agentSaid(a: AdminAgent, now = Date.now()): { text: string; bad?: true }[] {
+  const { cases, running, stuck, steps, handedOver, unsettled } = a
+  const refused = a.refused.reduce((n, r) => n + r.n, 0)
+  const why = mostlyRefused(a.refused)
+  const now_ = running ? `${count(running, 'case')} ${running === 1 ? 'is' : 'are'} running now` : 'No case is running now'
+  return [
+    { text: `${now_}${cases ? `, and ${nf(cases)} ${cases === 1 ? 'was' : 'were'} worked on in the last ${a.days} days` : ''}.` },
+    ...(stuck ? [{ text: `${count(stuck, 'case')} ${stuck === 1 ? 'is' : 'are'} stuck.`, bad: true as const }] : []),
+    ...(handedOver.n ? [{ text: `${count(handedOver.n, 'step')} ${handedOver.n === 1 ? 'waits for a customer' : 'wait for customers'}, because the site lets only their own browser in.${handedOver.oldestAt === null ? '' : ` The ${handedOver.n === 1 ? 'card is' : 'oldest is'} from ${ago(handedOver.oldestAt, now).replace(/^on /, '')}.`}` }] : []),
+    ...(unsettled ? [{ text: `${count(unsettled, 'removal request')} may have gone out without a sign that ${unsettled === 1 ? 'it' : 'they'} arrived. Sepia looks at the listing before it sends another.` }] : []),
+    ...(refused ? [{ text: `Our rules refused ${count(refused, 'step')} the agent asked for${why ? `, mostly because ${why}` : ''}. ${nf(steps)} went ahead.` }] : []),
+  ]
+}
+
 // ───────────── money ─────────────
+
+/** "A case costs about $0.60 of AI work." Empty: it worked on nobody. */
+export const caseCostSaid = (m: Pick<AdminMoney, 'cases'>): string => (!m.cases ? '' : `AI work for people-search sites cost ${usd(m.cases.usd / m.cases.n)} ${m.cases.n === 1 ? 'for the one case of the last 30 days' : `a case in the last 30 days, over ${nf(m.cases.n)} cases`}.`)
 
 /** What a month's sum leaves out because nobody has set it: in words, and the settings for whoever sets them. */
 export function missingCosts(m: AdminMoney): { what: string[]; copy: string } | null {

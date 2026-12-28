@@ -1,4 +1,4 @@
-import type { AdminPageHealth, AdminSite, AdminSiteState } from '@sepia/contracts'
+import type { AdminPageHealth, AdminSite, AdminSites, AdminSiteState } from '@sepia/contracts'
 import { ago, CHECK_REASON, isLong, SITE_STATE, span, startOfDay } from './words'
 
 // What the panel makes of a site: the two answers, search and remove, and why one of them is no.
@@ -76,3 +76,6 @@ export function groupSites(sites: readonly AdminSite[], q = ''): SiteGroups {
     untried: fine.filter((s) => !isKnown(s) && !isKnown(s.optOut)),
   }
 }
+
+/** Sites a web search showed that are not in the catalog. */
+export const findUnknown = (unknown: AdminSites['unknown'], q = ''): AdminSites['unknown'] => unknown.filter((u) => u.domain.includes(q.trim().toLowerCase()))

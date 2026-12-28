@@ -5,6 +5,8 @@ export * from './letters.ts'
 export * from './forms.ts'
 export * from './mail.ts'
 export * from './match.ts'
+export * from './frontier.ts'
+export * from './web-query.ts'
 export * from './fields.ts'
 export * from './words.ts'
 

@@ -65,7 +65,7 @@ that need it.
 | `BROWSER_BLOCK_PRIVATE` | browser | Refuse a site whose address is loopback, private or cloud metadata. Unset: `true` when `MODE` is `self` or `cloud`, `false` in dev, so local fixtures work |
 | `BROWSER_ALLOWED_HOSTS` | browser | Extra names the service answers to, comma-separated. It always answers to `localhost`, `127.0.0.1`, `browser` and `host.docker.internal`, and gives 400 to a request addressed to any other name (DNS rebinding) |
 | `BROWSER_PROVIDER` | browser | `local` (default: Playwright's Chromium in the container) \| `agentcore` (Amazon Bedrock AgentCore Browser) \| `own` (a browser installed on this computer, visible, so the person can pass a human check) \| `cdp` (any hosted browser that gives out a Chrome DevTools websocket address). Anything else is rejected at startup |
-| `BROWSER_SEARCH_FALLBACKS` | browser | Browsers a people-search moves on to, in order, when a site turns the first one away, e.g. `agentcore,cdp` (default none). Searches only: a form is never sent twice |
+| `BROWSER_SEARCH_FALLBACKS` | browser | Browsers a people-search uses instead, in order, when the one before it does not start, e.g. `agentcore,cdp` (default none). Never after a site has answered: a refusal or a human check stands. Searches only: a form is never sent twice |
 | `AGENTCORE_BROWSER_ID` | browser (agentcore) | Browser identifier to start sessions on (default `aws.browser.v1`) |
 | `AGENTCORE_REGION` | browser (agentcore) | AWS region for the AgentCore client and the SigV4 signature (default `us-east-1`) |
 | `BROWSER_CDP_URL` | browser (cdp) | The hosted browser's Chrome DevTools websocket address. Must be `wss://` (`ws://` is accepted only for localhost). This value usually carries an API key: it is never logged, and errors are redacted |
@@ -76,7 +76,7 @@ that need it.
 | `BROWSER_MODEL_STRONG` | agent, api | Browser model for the second try at a failed form or search. Unset: a broker form gets no second try in the same turn (the same model would fail the same way); people-search uses the service's `BROWSER_MODEL` |
 | `BROWSER_MAX_COST_USD` | browser | Model spend one browser job may reach before it is stopped (default 0.5; 0 = no ceiling) |
 | `BROWSER_MAX_TOKENS` | browser | Prompt plus completion tokens one browser job may use before it is stopped (default 1000000; 0 = no ceiling). The stop that still works when the provider reports no cost |
-| `BROWSER_CONCURRENCY`, `BROWSER_QUEUE_MAX` | browser | Jobs that run at once (default 2; each is one Chromium) and that may wait (default 20) |
+| `BROWSER_CONCURRENCY`, `BROWSER_QUEUE_MAX` | browser | Jobs that run at once (default 2; each is one Chromium) and that may wait (default 20 forms and 20 searches). One browser is kept free for removal, so searches use at most `BROWSER_CONCURRENCY` minus one (`searchConcurrency` in `GET /health`) |
 | `BROWSER_QUEUE_WAIT_SECONDS` | browser, agent | How long a job may wait for a free browser before it is turned away unstarted with 503 (default 120). The agent's client waits this long, plus the job's time limit, plus 90 s |
 | `REQUEST_VOICE` | agent | In whose voice a web form speaks. `consumer` (default): as the person, like every letter. `agent`: as their authorized agent, and only for a broker with no email address, which never gets a letter (one reference, one voice: `core.formVoice`). Always `consumer` with `MODE=self` |
 | `AUTHORIZED_AGENT_NAME` | agent | The agent's name as the signed authorization gives it (default `Sepia Privacy`). Used only with `REQUEST_VOICE=agent` |
@@ -87,6 +87,14 @@ that need it.
 | `PEOPLE_SEARCH_CONCURRENCY` | api | Sites searched at once per scan (default 2, max 4) |
 | `PEOPLE_SEARCH_RETRY_DELAY_MS` | api | Pause before re-trying a failed site search on the stronger model (default 30000) |
 | `LISTING_RESEARCH_MAX_COST_USD` | api | Model spend per scan for telling people with the same name apart (default 0.01; 0 = off). The agent opens unclear listings and reports facts; code checks each fact is on the page and decides. Never in the free audit. What a scan spent is stored on the scan (`people_search_scans.cost_micros`) |
+| `INVESTIGATOR`, `INVESTIGATOR_ALLOW` | api | `off` (default): scans run in a fixed order. `shadow`: they do, and a model's choices are written down next to them; it costs model money and visits nothing. `on`: a model leads each person's search step by step (docs/ARCHITECTURE.md "The investigator"). Anything else is refused at startup. `INVESTIGATOR_ALLOW`: addresses or domains it is `on` for whatever the switch says; a dependent counts with the owner and admins of their household. `ops investigator stop` stands over both |
+| `INVESTIGATOR_MODEL` | agent, api | Model id of the lead and of the checker that reads saved pages. Any OpenRouter model, or one `MODEL_BASE_URL` serves. Default `AGENT_MODEL`. An `:online` model is refused: it would send the prompt to a web search |
+| `INVESTIGATOR_LEAD_USD`, `INVESTIGATOR_ROUND_USD` | api | Model dollars one round may cost: the lead and the checker (default 0.25), and all of it with the site searches (default 1). At the first the round goes on in the default order; at the second only plain code goes on. The second counts the removal forms and mailed links of the round too, and never holds one back: paid searching stops first. Money for a site search by a model is set aside before it starts, and before each second try, so searches that run at once stay inside it too. Between rounds the lead has the first amount, and `INVESTIGATOR_MAX_WAKES`, for a calendar month of removal work. The spend caps hold as well |
+| `INVESTIGATOR_MAX_JOBS`, `INVESTIGATOR_MAX_WAKES`, `INVESTIGATOR_ROUND_HOURS`, `INVESTIGATOR_WORKERS`, `INVESTIGATOR_OPEN_ROUNDS` | api | Where one round stops (default 150 jobs, 40 wakings of the lead and one more for each site of the round, 6 hours), jobs at once over all customers (default 2), and rounds under way at once (default 3). Other rounds wait in line, and their hours begin when they open. Free audits never wait |
+| `WEB_SEARCH` | api | `on`: the investigator also asks search engines, in our own browser. Default `off`. Before it goes on: build the site with `PUBLIC_WEB_SEARCH_ENGINES` and read the engines' terms, some of which do not allow automated searches |
+| `WEB_SEARCH_ENGINES` | api | The engines in the order they are asked (default `google,startpage`; also `duckduckgo`, `bing`, `brave`, `mojeek`) |
+| `WEB_SEARCHES_PER_ROUND`, `WEB_SEARCH_GAP_SECONDS` | api | Queries per person per round (default 8), and seconds between two queries to one engine over all customers (45). Nobody is searched for there without their own yes |
+| `PUBLIC_WEB_SEARCH_ENGINES` | site (build) | The engines the privacy policy and the security page name: `Google,Startpage`. Empty: none |
 | `FAMILY_BETA` | api | `1` gives new households as many seats as a plan can have (5) while `BILLING_MODE=beta`. On by default in dev, off in cloud and self |
 | `BILLING_MODE` | api | `beta` (default: every account behaves as paid, nothing charged) \| `live` (plans enforced: free accounts get the audit, not removal). Live without the RevenueCat keys: nobody can buy a plan, and an access code gives one. docs/billing.md |
 | `REVENUECAT_SECRET_KEY` | api | Secret. RevenueCat secret API key (v1) for the REST reconcile. In cloud with `BILLING_MODE=live`: set it together with the next one, or neither (no store yet) |
@@ -145,10 +153,12 @@ that need it.
   the site was searched before). Both take the household that shares a limit (`apps/api/src/billing.ts` `sharedLimitOf`; the
   runner asks its dep `shared`)
   and `export function createBrowserClient(env: NodeJS.ProcessEnv): BrowserClient`
+  and `export function createRemovalWork(deps): RemovalWork` (one step of a removal at a time, for the workers of a case: `optOut`,
+  `confirmLink`, `firstLetter`; each asks its `begin` for a key right before anything goes out)
   and `export function applyEffects(...)` (deterministic executor of `core` transition effects)
 - `@sepia/db`: `export function createDb(url: string)`, `export function createStore(db): Store`, `export { schema }`
 - `apps/api`: `pnpm --filter @sepia/api start` runs `tsx src/main.ts` on port 8787; `pnpm --filter @sepia/api migrate` applies migrations
-- `services/browser`: `uv run uvicorn app.main:app --port 8790`; `POST /fill`, `GET /fill/{jobKey}`, `POST /search`, `POST /check`, `GET /health`
+- `services/browser`: `uv run uvicorn app.main:app --port 8790`; `POST /fill`, `GET /fill/{jobKey}`, `POST /search`, `POST /page` (one listing's own page, as proof), `POST /check`, `GET /health`
 - `apps/api`: `pnpm --filter @sepia/api removals [all] [--days N] | stuck | screenshot <ref> <file> | retry <broker id | ref> | senders | approve <broker id> <domain> | reject <broker id> <domain>`
   (operator only: the weekly report of cost per customer and per kind, who a spend cap stopped, failures by reason
   and what is stuck by state and age; then all time, what is failing per broker and people-search per site (searches
@@ -161,7 +171,7 @@ that need it.
 - `apps/api`: `pnpm --filter @sepia/api waitlist count|list [n]|export <file.csv>|invite <n>|remove <email>` (operator only)
 - `apps/api`: `pnpm --filter @sepia/api codes create --people N --uses N --days D [--label TEXT] [--code WORD] [--until DAY] | list | disable <code id> | revoke <code id>`
   (operator only: access codes, docs/billing.md "Access codes")
-- `apps/api`: `pnpm --filter @sepia/api ops status|check|hold-letters on [reason]|hold-letters off|retention|tombstones|redo-deletions <file>|encrypt-existing|web-sales [open]|clear-stop <profile id>`
+- `apps/api`: `pnpm --filter @sepia/api ops status|check|hold-letters on [reason]|hold-letters off|investigator stop [reason]|investigator start|retention|tombstones|redo-deletions <file>|encrypt-existing|web-sales [open]|clear-stop <profile id>`
   (operator only, docs/deploy.md "When something is wrong" and "Restore a backup")
 - `apps/api`: `pnpm --filter @sepia/api store-check` (operator only: reads the RevenueCat project and asks our webhook, docs/billing.md
   "The way to live"); `pnpm --filter @sepia/api local-stack --store` (a stand-in for RevenueCat, apps/app/storekit/README.md)

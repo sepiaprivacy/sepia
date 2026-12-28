@@ -39,11 +39,11 @@ is not there is left out, and is no "0" or "never".
 | Page | The question | What is on it |
 |---|---|---|
 | Today | Is anything broken, and do I have to do something? | The worst thing by its name, then what needs you: what happened, why it matters, and one thing to do. What was done today. Limits when three quarters are used. The hold on letters |
-| Sites | Which sites can we search and remove from, which not, since when, why? | Sites with a problem first, with an answer for Search and one for Remove. Then a line for each that works, and for each that opens and was not searched yet. What nobody tried is folded. Web forms of brokers have a part of their own |
+| Sites | Which sites can we search and remove from, which not, since when, why? | Sites with a problem first, with an answer for Search and one for Remove. Then a line for each that works, and for each that opens and was not searched yet. What nobody tried is folded. Web forms of brokers have a part of their own. Last, sites that web searches showed and our catalog does not have: the address only |
 | One site | Does it work, and how do we know? | The picture of the last visit, what happened there (checks and customers' tries in one list), how a removal goes, "Check now" |
-| Customers | What does each pay, cost and leave, and are they being served? | Those that need a look first, in words. Number, plan, "12 of 40 removed", what they pay a year, and what they cost and leave so far |
+| Customers | What does each pay, cost and leave, and are they being served? | Those that need a look first, in words. Number, plan, "12 of 40 removed", what they pay a year, and what they cost and leave so far. Above them, how the agent that works on people-search sites gets on |
 | One customer | The same for one | What waits and for whom, the money in a line that adds up, what was done and what failed by day, the address on request |
-| Money | What comes in, what goes out, what is left? | One sum for a month once somebody pays, the costs that are not counted yet, what the AI work was for, who pays and who does not |
+| Money | What comes in, what goes out, what is left? | One sum for a month once somebody pays, the costs that are not counted yet, what the AI work was for and what a case costs, who pays and who does not |
 | Activity | What happened? | For looking something up: failed tries, events of trouble and the admin log as one list |
 
 Times are in the reader's own time zone, and "today" is the reader's day. The daily stop on AI spend goes by the UTC day. The demo
@@ -52,6 +52,10 @@ account of the store reviewers is left out everywhere.
 **What needs you** comes from the health check (`apps/api/src/ops.ts`). `apps/app/src/admin/needs.ts` has the words for each alert, and a test fails when
 one has none. The worst comes first. Where the fix is on the server, "Copy the fix instructions" copies the check's own text with the numbers and commands. Sites that changed, a
 hold that is on and customers at their AI limit are said elsewhere on the page.
+
+**How the agent gets on** is a few sentences, from counts over everybody and without a page of its own (`apps/api/src/admin-cases.ts`): cases that run now and in the last 30 days, cases that are stuck,
+steps only the customer can take, removal requests nobody knows arrived, and steps our rules refused. It is not there while the [investigator](investigator.md) worked on nobody. A case is
+stuck when its round should have ended two hours ago. Nothing moves it on by itself then, so the health check reports it and it is on Today.
 
 **A customer needs a look** when a request is stuck, when a removal was given up on, when their AI work waits at a limit, or when they pay and cost more than that.
 

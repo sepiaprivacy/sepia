@@ -23,13 +23,17 @@
 //   retention           daily cron: delete what is no longer needed (retention.ts, docs/retention.md)
 //   updates-tick        every 10 minutes: progress email and alerts, each person's in their own waking hours (notices.ts)
 //   account-tick        daily cron: removed dependents past their 30 days, orphan sweep (account-tick.ts)
+//   case-lead           the investigator's lead for one person, woken by every change of their case (case-work.ts). At most one runs
+//                       and one waits per person, so ten changes at once are one waking that sees all ten
+//   case-work           a nudge: claim the case jobs that may run now (packages/db cases.ts) and work until there are none
+//   case-tick           every minute: jobs whose worker died, jobs whose time came, rounds nobody woke
 //   orphan-sweep        delayed, after a deletion: rows a still-running job wrote under a deleted profile (account.ts)
 
 import { PgBoss } from 'pg-boss'
 import type { AgentTrigger } from '@sepia/contracts'
 import type { Logger } from './log.ts'
 
-export const QUEUES = { turn: 'agent-turn', tick: 'agent-tick', wake: 'agent-wake', poll: 'mail-poll', scan: 'people-search-scan', psTick: 'people-search-tick', billing: 'billing-reconcile', billingTick: 'billing-tick', marketing: 'marketing-tick', ops: 'ops-check', siteCheck: 'site-check', retention: 'retention', accountTick: 'account-tick', updates: 'updates-tick', sweep: 'orphan-sweep' } as const
+export const QUEUES = { turn: 'agent-turn', tick: 'agent-tick', wake: 'agent-wake', poll: 'mail-poll', scan: 'people-search-scan', psTick: 'people-search-tick', billing: 'billing-reconcile', billingTick: 'billing-tick', marketing: 'marketing-tick', ops: 'ops-check', siteCheck: 'site-check', retention: 'retention', accountTick: 'account-tick', updates: 'updates-tick', lead: 'case-lead', caseWork: 'case-work', caseTick: 'case-tick', sweep: 'orphan-sweep' } as const
 export const TICK_CRON = '0 15 * * *' // daily, 15:00 UTC (morning in the US)
 export const PS_TICK_CRON = '0 9 * * *' // daily, 09:00 UTC (night in the US: quiet hours for the sites)
 export const POLL_CRON = '* * * * *'
@@ -38,6 +42,7 @@ export const MARKETING_TICK_CRON = '40 * * * *' // hourly: the lifecycle email (
 export const OPS_CHECK_CRON = '*/10 * * * *'
 export const SITE_CHECK_CRON = '3-59/10 * * * *' // one site each time, so about 50 sites are spread over the first third of a day
 export const UPDATES_CRON = '5-59/10 * * * *'
+export const CASE_TICK_CRON = '* * * * *'
 export const RETENTION_CRON = '20 7 * * *' // daily, 07:20 UTC
 
 /** Seconds without a heartbeat before a long job counts as dead and is retried. The worker refreshes at half this. */
@@ -57,6 +62,12 @@ export interface ScanJobData {
   scanId: string
   siteIds?: string[]
   audit?: boolean
+}
+
+export interface LeadJobData {
+  userId: string
+  /** Shadow: let the lead replay this finished scan. Nothing is visited. */
+  shadow?: string
 }
 
 export interface JobHandlers {
@@ -80,6 +91,13 @@ export interface JobHandlers {
   updatesTick?(): Promise<void>
   /** The daily account tick: removed dependents past their keep time, the orphan sweep. */
   accountTick?(): Promise<void>
+  /** One waking of a person's lead. Given with the next two while the investigator can be on for somebody. */
+  runLead?(job: LeadJobData): Promise<void>
+  /** Work through the case jobs that may run now. */
+  caseWork?(): Promise<void>
+  caseTick?(): Promise<void>
+  /** Case jobs at once. */
+  caseWorkers?: number
   /** Delete rows and files left under profiles that no longer exist. */
   sweepOrphans?(): Promise<void>
   /** User ids the daily tick wakes. */
@@ -93,7 +111,12 @@ export interface Jobs {
   /** Register workers and cron schedules. `schedules: false` in tests (they drain queues by hand). */
   startWorkers(handlers: JobHandlers, opts?: { schedules?: boolean; pollMail?: boolean }): Promise<void>
   enqueueTurn(userId: string, trigger: AgentTrigger, startAfter?: Date): Promise<string | null>
-  enqueueScan(job: ScanJobData): Promise<string | null>
+  /** `afterSeconds`: not before then. */
+  enqueueScan(job: ScanJobData, afterSeconds?: number): Promise<string | null>
+  /** Wake a person's lead. Null: it is about to run already, and will see this change too. */
+  enqueueLead(userId: string, shadow?: string): Promise<string | null>
+  /** Tell idle workers that there are case jobs. */
+  nudgeCaseWork(n?: number): Promise<void>
   enqueueReconcile(userId: string): Promise<string | null>
   scheduleWake(userId: string, at: number, trigger: AgentTrigger): Promise<void>
   /** Run the orphan sweep after `delaySeconds`. The job names no profile. */
@@ -117,7 +140,7 @@ export function createJobs(databaseUrl: string, log: Logger): Jobs {
   let started = false
   // createQueue leaves an existing queue as it is, so a queue made by an older release would keep its old limits
   // (the 15 minute turn limit above all). updateQueue brings it to today's settings on every start.
-  const ensureQueue = async (name: string, options: { policy: 'singleton'; retryLimit: number; retryDelay: number; retryBackoff?: boolean; expireInSeconds: number; heartbeatSeconds: number }) => {
+  const ensureQueue = async (name: string, options: { policy: 'singleton' | 'stately' | 'standard'; retryLimit: number; retryDelay: number; retryBackoff?: boolean; expireInSeconds: number; heartbeatSeconds: number }) => {
     await boss.createQueue(name, options)
     const { policy: _fixed, ...settings } = options
     await boss.updateQueue(name, settings)
@@ -150,6 +173,11 @@ export function createJobs(databaseUrl: string, log: Logger): Jobs {
       await boss.createQueue(QUEUES.accountTick, { policy: 'singleton', retryLimit: 1, expireInSeconds: 30 * 60 })
       // Not retried: the next run is ten minutes away, and the messages that went out are on record.
       await boss.createQueue(QUEUES.updates, { policy: 'singleton', retryLimit: 0, expireInSeconds: 30 * 60 })
+      // One runs and one waits per person: whatever changes meanwhile is seen by the one that waits.
+      await ensureQueue(QUEUES.lead, { policy: 'stately', retryLimit: 2, retryDelay: 30, expireInSeconds: 30 * 60, heartbeatSeconds: HEARTBEAT_SECONDS })
+      // Only nudges: what is to be done, and by whom, is in the case. A lost one is made up for by the tick.
+      await ensureQueue(QUEUES.caseWork, { policy: 'standard', retryLimit: 0, retryDelay: 1, expireInSeconds: 3 * 3600, heartbeatSeconds: HEARTBEAT_SECONDS })
+      await boss.createQueue(QUEUES.caseTick, { policy: 'singleton', retryLimit: 0, expireInSeconds: 10 * 60 })
       await boss.createQueue(QUEUES.sweep, { policy: 'standard', retryLimit: 2, retryDelay: 300 })
     },
 
@@ -210,6 +238,20 @@ export function createJobs(databaseUrl: string, log: Logger): Jobs {
         const tick = handlers.updatesTick
         await boss.work(QUEUES.updates, { pollingIntervalSeconds: 15 }, async () => tick())
       }
+      if (handlers.runLead) {
+        const lead = handlers.runLead
+        await boss.work<LeadJobData>(QUEUES.lead, { batchSize: 1, localConcurrency: 2, pollingIntervalSeconds: 2 }, async ([job]) => {
+          if (job) await lead(job.data)
+        })
+      }
+      if (handlers.caseWork) {
+        const work = handlers.caseWork
+        await boss.work(QUEUES.caseWork, { batchSize: 1, localConcurrency: handlers.caseWorkers ?? 2, pollingIntervalSeconds: 2 }, async () => work())
+      }
+      if (handlers.caseTick) {
+        const tick = handlers.caseTick
+        await boss.work(QUEUES.caseTick, { pollingIntervalSeconds: 10 }, async () => tick())
+      }
       if (handlers.sweepOrphans) {
         const sweep = handlers.sweepOrphans
         await boss.work(QUEUES.sweep, { pollingIntervalSeconds: 30 }, async () => sweep())
@@ -231,6 +273,9 @@ export function createJobs(databaseUrl: string, log: Logger): Jobs {
         // Switching SITE_CHECKS off removes the schedule on the next start.
         if (handlers.siteCheck) await boss.schedule(QUEUES.siteCheck, SITE_CHECK_CRON, null, { tz: 'UTC' })
         else await boss.unschedule(QUEUES.siteCheck).catch(() => {})
+        // Switching the investigator off removes the schedule on the next start.
+        if (handlers.caseTick) await boss.schedule(QUEUES.caseTick, CASE_TICK_CRON, null, { tz: 'UTC' })
+        else await boss.unschedule(QUEUES.caseTick).catch(() => {})
         if (handlers.retention) await boss.schedule(QUEUES.retention, RETENTION_CRON, null, { tz: 'UTC' })
         if (opts.pollMail) await boss.schedule(QUEUES.poll, POLL_CRON)
         else await boss.unschedule(QUEUES.poll).catch(() => {})
@@ -243,8 +288,16 @@ export function createJobs(databaseUrl: string, log: Logger): Jobs {
       return id
     },
 
-    async enqueueScan(data) {
-      return boss.send(QUEUES.scan, data satisfies ScanJobData, { singletonKey: data.userId })
+    async enqueueScan(data, afterSeconds) {
+      return boss.send(QUEUES.scan, data satisfies ScanJobData, { singletonKey: data.userId, ...(afterSeconds ? { startAfter: afterSeconds } : {}) })
+    },
+
+    async enqueueLead(userId, shadow) {
+      return boss.send(QUEUES.lead, { userId, ...(shadow ? { shadow } : {}) } satisfies LeadJobData, { singletonKey: shadow ? `${userId}|shadow` : userId })
+    },
+
+    async nudgeCaseWork(n = 1) {
+      for (let i = 0; i < n; i++) await boss.send(QUEUES.caseWork, {})
     },
 
     async enqueueReconcile(userId) {
@@ -271,7 +324,7 @@ export function createJobs(databaseUrl: string, log: Logger): Jobs {
     async forget(userId) {
       let deleted = 0
       let active = 0
-      for (const queue of [QUEUES.turn, QUEUES.wake, QUEUES.scan, QUEUES.billing]) {
+      for (const queue of [QUEUES.turn, QUEUES.wake, QUEUES.scan, QUEUES.billing, QUEUES.lead]) {
         const found = [
           ...(await boss.findJobs<TurnJob>(queue, { data: { userId }, limit: 100_000 })),
           ...(await boss.findJobs<TurnJob>(queue, { key: userId, limit: 100_000 })),

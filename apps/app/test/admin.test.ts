@@ -2,15 +2,15 @@
 // download it: test/admin-app.test.ts. Times are built from local ones, so this holds in every time zone.
 
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { ADMIN_ACTIONS, ADMIN_LOG_KINDS, ADMIN_PLAN_KINDS, ADMIN_ROUTES, ADMIN_SITE_STATES, SITE_CHECK_REASONS, type AdminActionRow, type AdminActivity, type AdminCustomer, type AdminCustomerDetail, type AdminMoney, type AdminOverview, type AdminPageHealth, type AdminSite, type AdminSiteCheck, type AdminSiteDetail } from '@sepia/contracts'
+import { ADMIN_ACTIONS, ADMIN_LOG_KINDS, ADMIN_PLAN_KINDS, ADMIN_ROUTES, ADMIN_SITE_STATES, SITE_CHECK_REASONS, type AdminActionRow, type AdminActivity, type AdminAgent, type AdminCustomer, type AdminCustomerDetail, type AdminMoney, type AdminOverview, type AdminPageHealth, type AdminSite, type AdminSiteCheck, type AdminSiteDetail } from '@sepia/contracts'
 import { address, SCENES } from '../src/admin/client'
 import { mockAdmin } from '../src/admin/mock'
 import { aiStop, checkedSaid, limitsSaid, needsOf } from '../src/admin/needs'
 import { reasonProblem } from '../src/admin/reason'
-import { customerFix, customerInShort, customerMoney, customerSaid, customersSaid, didToday, formsSaid, freeSaid, lettersSaid, missingCosts, moneySaid, monthSum, payersSaid, planSaid, progressSaid, removalSaid, siteSaid, sitesInShort, sitesSaid, todaySaid, troubleSaid, waitsFor } from '../src/admin/say'
-import { answer, brokeLately, brokenSince, fineLine, groupSites, inTrouble, why } from '../src/admin/sites'
+import { agentSaid, caseCostSaid, customerFix, customerInShort, customerMoney, customerSaid, customersSaid, didToday, formsSaid, freeSaid, lettersSaid, missingCosts, moneySaid, monthSum, payersSaid, planSaid, progressSaid, removalSaid, siteSaid, sitesInShort, sitesSaid, todaySaid, troubleSaid, waitsFor } from '../src/admin/say'
+import { answer, brokeLately, brokenSince, findUnknown, fineLine, groupSites, inTrouble, why } from '../src/admin/sites'
 import { activityLines, byDay, customerLines, lookUp, read, siteLines, SUGGESTED, TOPICS, troubleLine } from '../src/admin/timeline'
-import { ago, CHECK_REASON, clock, count, date, day, listed, month, next, plain, PLAN, SITE_STATE, span, times, usd } from '../src/admin/words'
+import { ago, CHECK_REASON, clock, count, date, day, listed, month, mostlyRefused, next, plain, PLAN, SITE_STATE, span, times, usd } from '../src/admin/words'
 
 const { asked } = vi.hoisted(() => ({ asked: [] as unknown[][] }))
 vi.mock('../src/api/http', () => ({ ask: async (...a: unknown[]) => void asked.push(a) }))
@@ -302,7 +302,7 @@ const NO_COUNTS = { requests: 0, requestsDone: 0, requestsStuck: 0, listings: 0,
 
 describe('customers', () => {
   it('sums them up', () => {
-    const say = (customers: number, paying: number, trouble: number, list: AdminCustomer[] = [], filtered: string | null = null, total = customers) => Object.values(customersSaid({ all: { customers, paying, trouble }, total, page: 1, pages: 1, feesSet: false, customers: list }, filtered)).join(' ').trim()
+    const say = (customers: number, paying: number, trouble: number, list: AdminCustomer[] = [], filtered: string | null = null, total = customers) => Object.values(customersSaid({ all: { customers, paying, trouble }, total, page: 1, pages: 1, feesSet: false, agent: null, customers: list }, filtered)).join(' ').trim()
     expect(say(0, 0, 0)).toBe('No customers yet.')
     expect(say(1, 0, 0, [customer()])).toBe('One customer.')
     expect(say(2000, 1200, 31)).toBe('2,000 customers, 1,200 of them paying. 31 need a look.')
@@ -374,8 +374,41 @@ describe('customers', () => {
   })
 })
 
+describe('the agent', () => {
+  const agent = (more: Partial<AdminAgent> = {}): AdminAgent => ({ days: 30, cases: 20, running: 0, stuck: 0, steps: 500, refused: [], handedOver: { n: 0, oldestAt: null }, unsettled: 0, usd: 12, ...more })
+  const say = (more: Partial<AdminAgent> = {}) => agentSaid(agent(more), NOW).map((l) => l.text)
+  it('says how it gets on, and only what there is', () => {
+    expect(say()).toEqual(['No case is running now, and 20 were worked on in the last 30 days.'])
+    expect(say({ running: 1, cases: 0 })).toEqual(['1 case is running now.'])
+    expect(say({ running: 3, stuck: 2, handedOver: { n: 6, oldestAt: back(3) }, unsettled: 1, refused: [{ why: 'already_done', n: 12 }, { why: 'asked_already', n: 3 }, { why: 'too_wide', n: 5 }] })).toEqual([
+      '3 cases are running now, and 20 were worked on in the last 30 days.',
+      '2 cases are stuck.',
+      '6 steps wait for customers, because the site lets only their own browser in. The oldest is from 3 days ago.',
+      '1 removal request may have gone out without a sign that it arrived. Sepia looks at the listing before it sends another.',
+      'Our rules refused 20 steps the agent asked for, mostly because they were done already. 500 went ahead.',
+    ])
+    expect(agentSaid(agent({ stuck: 1 }), NOW).filter((l) => l.bad).map((l) => l.text)).toEqual(['1 case is stuck.'])
+  })
+  it('gives a reason for refusals only when most of them share one', () => {
+    expect(mostlyRefused([{ why: 'already_done', n: 2 }, { why: 'too_wide', n: 2 }])).toBe('')
+    expect(mostlyRefused([{ why: 'a_new_rule', n: 9 }, { why: 'too_wide', n: 2 }])).toBe('')
+  })
+  it('says what a case costs', () => {
+    expect(caseCostSaid({ cases: null })).toBe('')
+    expect(caseCostSaid({ cases: { n: 1, usd: 0.8 } })).toBe('AI work for people-search sites cost $0.80 for the one case of the last 30 days.')
+    expect(caseCostSaid({ cases: { n: 20, usd: 12 } })).toBe('AI work for people-search sites cost $0.60 a case in the last 30 days, over 20 cases.')
+  })
+  it('is on Today only when cases are stuck', () => {
+    expect(needsOf(overview({ alerts: { checkedAt: NOW, list: [alert('cases_stuck')] } }))[0]).toMatchObject({ what: 'The search for listings has stopped for some customers.', go: null })
+  })
+  it('finds a site that is not on our list by its address', () => {
+    const u = ['find-folks.example', 'kinpages.example'].map((domain) => ({ domain, seen: 1 }))
+    expect([findUnknown(u).length, findUnknown(u, ' KIN ').map((x) => x.domain)]).toEqual([2, ['kinpages.example']])
+  })
+})
+
 describe('money', () => {
-  const money = (more: Partial<AdminMoney> = {}): AdminMoney => ({ estimate: true, paying: { customers: 2, yearUsd: 240, monthUsd: 20, byPlan: [{ people: 1, store: 'web', customers: 1, yearUsd: 100 }, { people: 3, store: 'app_store', customers: 1, yearUsd: 140 }], priceUnknown: 0 }, unpaid: { code: 1, given: 0, test: 0, covered: 2, open: 0 }, free: 0, ai: { todayUsd: 0, days30Usd: 5, days365Usd: 5, byKind: [] }, costs: { fixedMonthUsd: 3, perSaleUsd: 1, perSalePercent: 0 }, result: { incomeUsd: 20, saleCostsUsd: 1, fixedUsd: 3, aiUsd: 5, leftUsd: 11 }, ...more })
+  const money = (more: Partial<AdminMoney> = {}): AdminMoney => ({ estimate: true, paying: { customers: 2, yearUsd: 240, monthUsd: 20, byPlan: [{ people: 1, store: 'web', customers: 1, yearUsd: 100 }, { people: 3, store: 'app_store', customers: 1, yearUsd: 140 }], priceUnknown: 0 }, unpaid: { code: 1, given: 0, test: 0, covered: 2, open: 0 }, free: 0, ai: { todayUsd: 0, days30Usd: 5, days365Usd: 5, byKind: [] }, cases: null, costs: { fixedMonthUsd: 3, perSaleUsd: 1, perSalePercent: 0 }, result: { incomeUsd: 20, saleCostsUsd: 1, fixedUsd: 3, aiUsd: 5, leftUsd: 11 }, ...more })
   it('opens with what is left', () => {
     expect(moneySaid(money())).toEqual({ lead: 'About $11 a month is left.', more: '2 customers pay, about $20 a month in all.' })
     expect(moneySaid(money({ result: { ...money().result, leftUsd: -4.5 } })).lead).toBe('We lose about $4.50 a month.') // word-list-ok: invented numbers
@@ -473,7 +506,7 @@ describe('the made-up answers', () => {
   it('are the three states they are for', async () => {
     const [quiet, bad, busy] = await Promise.all(SCENES.map(async (s) => ({ o: await mockAdmin(s).overview(0), s: (await mockAdmin(s).sites()).sites, c: (await mockAdmin(s).customers({})).all })))
     expect([needsOf(quiet!.o, quiet!.s).length, quiet!.s.filter(inTrouble).length, quiet!.c.customers]).toEqual([0, 0, 1])
-    expect(needsOf(bad!.o, bad!.s).map((n) => n.id)).toEqual(['browser_down', 'letters_failing', 'mail_plan', 'requests_stuck'])
+    expect(needsOf(bad!.o, bad!.s).map((n) => n.id)).toEqual(['browser_down', 'cases_stuck', 'letters_failing', 'mail_plan', 'requests_stuck'])
     expect(busy!.c.customers).toBe(2_000)
   })
   it('page through the activity without losing or repeating a line', async () => {

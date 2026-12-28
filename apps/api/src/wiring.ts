@@ -16,12 +16,14 @@ import { createLimits, type Limits } from './limits.ts'
 import { createLogger, type Logger } from './log.ts'
 import { watchMail } from './mail-watch.ts'
 import { createOutboundHold, holdForms, holdLetters, type OutboundHold } from './ops.ts'
+import { investigatorFor, investigatorPossible } from './investigator.ts'
 import { noticeSignIn } from './notices.ts'
+import { checkWhenFree, oneVisitPerSite, readyFirst } from './one-visit.ts'
 import { createPush, type Push } from './push.ts'
 import { createReviewSignIn, noReviewForms, noReviewMail, noReviewTurns, type ReviewSignIn } from './review.ts'
 import { buildReviewAccount } from './review-data.ts'
 import { isReviewProfile } from './review-ids.ts'
-import { createAgentRunner, createBrowserClient, createPiHarness, createSiteVisitor, envPeopleSearchMode, modelConfigured, modelSettings, providerPreferences, readConfig, type AgentHarness, type PlanStanding, type SharedLimit, type VisitSite } from '@sepia/agent'
+import { createAgentRunner, createBrowserClient, createRemovalWork, createPiHarness, createSiteVisitor, envPeopleSearchMode, modelConfigured, modelSettings, providerPreferences, readConfig, type AgentHarness, type PlanStanding, type RemovalWork, type SharedLimit, type VisitSite } from '@sepia/agent'
 import { createMailCheck, createMailDriver, createMailEvents, createMarketingSender, type MailEventSource, type MailProblem, type MarketingSender } from '@sepia/mail'
 import { newMailHealth, type MailHealth } from './mail-health.ts'
 
@@ -42,6 +44,8 @@ export interface Deps {
   mailHealth: MailHealth
   browser: BrowserClient
   agent: AgentRunner
+  /** The steps of a removal that act in the person's name, for the workers of a case (case-removal.ts). */
+  removal: RemovalWork
   /** The model loop for listing research; null without a model (no OPENROUTER_API_KEY and no MODEL_BASE_URL). */
   harness: AgentHarness | null
   jobs: Jobs
@@ -121,6 +125,7 @@ export function createDeps(rawEnv: NodeJS.ProcessEnv = process.env, overrides: D
     scheduleWake: (userId, at, trigger) => jobs.scheduleWake(userId, at, trigger),
     peopleSearchMode: envPeopleSearchMode(env.raw),
     browserStepUsd: readConfig(env.raw).browserStepUsd,
+    signatureNeeded: env.mode !== 'self',
     payerOf: async (profileId) => (await shared(profileId))?.payerId ?? null,
   })
 
@@ -128,7 +133,9 @@ export function createDeps(rawEnv: NodeJS.ProcessEnv = process.env, overrides: D
   const marketingMail = overrides.marketingMail !== undefined ? overrides.marketingMail : env.mode === 'self' ? null : marketingSenderFrom(env, log)
   // Every form too. A scan only searches, so it is not held.
   const service = overrides.browser ?? createBrowserClient(env.raw)
-  const browser: BrowserClient = env.auditOnly ? searchOnly(service) : noReviewForms(holdForms(service, outbound))
+  const oneByOne = investigatorPossible(env)
+  const visits = oneByOne ? oneVisitPerSite(service, () => ({ db, env, log })) : readyFirst(service)
+  const browser: BrowserClient = env.auditOnly ? searchOnly(visits) : noReviewForms(holdForms(visits, outbound))
   // Billing is enforced inside the agent too: without a plan its removal tools refuse, and a plan paid by the month
   // works at the monthly pace (apps/api/src/billing.ts).
   const plan = async (profileId: string): Promise<PlanStanding> => {
@@ -143,13 +150,17 @@ export function createDeps(rawEnv: NodeJS.ProcessEnv = process.env, overrides: D
   const lettersWait = () => outbound.lettersWait()
   // And asks `active` before each letter and form try: the person may pause, withdraw or delete meanwhile.
   const active = agentMayAct({ env, store })
+  // Where the investigator is on, people-search listings are worked by the person's case, and turns leave them alone.
+  const caseWork = async (profileId: string) => (await investigatorFor({ env, store: store! }, profileId)) === 'on'
   const agent: AgentRunner = noReviewTurns(
     overrides.agent
       ? overrides.agent({ store, mail, browser, env: env.raw, removal, plan, shared, held, lettersWait, active })
-      : createAgentRunner({ store, mail, browser, env: env.raw, removal, plan, shared, held, lettersWait, active, log: log.child({ component: 'agent' }) }),
+      : createAgentRunner({ store, mail, browser, env: env.raw, removal, plan, shared, held, lettersWait, active, caseWork, log: log.child({ component: 'agent' }) }),
   )
+  const harness = env.auditOnly ? null : overrides.harness !== undefined ? overrides.harness : modelConfigured(env.raw) ? createPiHarness({ ...modelSettings(env.raw), routing: providerPreferences(env.raw) }) : null
   const revenuecat = env.revenuecatSecretKey && env.mode !== 'self' ? createRevenueCatClient(env.revenuecatSecretKey, overrides.fetch) : null
 
+  const visitSite = overrides.visitSite ?? createSiteVisitor(env.raw)
   const stripe = env.stripeCheckKey && env.mode !== 'self' ? createStripeClient(env.stripeCheckKey, overrides.fetch) : null
 
   const auth =
@@ -181,7 +192,8 @@ export function createDeps(rawEnv: NodeJS.ProcessEnv = process.env, overrides: D
     marketingMail,
     browser,
     agent,
-    harness: env.auditOnly ? null : overrides.harness !== undefined ? overrides.harness : (modelConfigured(env.raw) ? createPiHarness({ ...modelSettings(env.raw), routing: providerPreferences(env.raw) }) : null),
+    removal: createRemovalWork({ store, mail, browser, env: env.raw, plan, shared, held, lettersWait, active, harness, log: log.child({ component: 'removal' }) }),
+    harness,
     jobs,
     push,
     limits,
@@ -190,7 +202,7 @@ export function createDeps(rawEnv: NodeJS.ProcessEnv = process.env, overrides: D
     review,
     revenuecat,
     stripe,
-    siteChecks: env.siteChecks ? createSiteChecks({ db, env, log: log.child({ component: 'site-checks' }) }, createSiteCheckStore(db, createCipher(env.encryptionKey), files), overrides.visitSite ?? createSiteVisitor(env.raw)) : null,
+    siteChecks: env.siteChecks ? createSiteChecks({ db, env, log: log.child({ component: 'site-checks' }) }, createSiteCheckStore(db, createCipher(env.encryptionKey), files), oneByOne ? checkWhenFree(visitSite, () => ({ db, env, log })) : visitSite) : null,
     async close() {
       await jobs.stop().catch((err) => log.warn('jobs stop failed', { err }))
       await closeDb(db).catch((err) => log.warn('db close failed', { err }))

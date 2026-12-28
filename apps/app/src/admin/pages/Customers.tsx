@@ -3,7 +3,7 @@ import { ADMIN_PLAN_KINDS, type AdminCustomer, type AdminPlanKind } from '@sepia
 import { useLayout } from '../../theme/ThemeProvider'
 import { admin } from '../client'
 import { A, Button, customerAt, Find, Page, Section, Trouble, useAdmin, Views } from '../parts'
-import { customerInShort, customersSaid, planSaid, progressSaid, troubleSaid } from '../say'
+import { agentSaid, customerInShort, customersSaid, planSaid, progressSaid, troubleSaid } from '../say'
 import { nf, usd } from '../words'
 
 type Asked = { number?: string; show?: string; sort?: string; plan?: string; work?: string; page?: string }
@@ -53,6 +53,17 @@ export function Customers() {
           </div>
           {d.all.paying ? <p className="quiet under">{d.feesSet ? 'Costs are AI work and the store and card fees.' : 'Costs are AI work only. Store and card fees are not set yet.'}</p> : null}
         </div>
+      ) : null}
+      {d.agent && view === 'all' && d.page === 1 ? (
+        <Section title="How the agent gets on">
+          <ul className="plain">
+            {agentSaid(d.agent).map((l) => (
+              <li key={l.text} className={l.bad ? 'bad' : undefined}>
+                {l.text}
+              </li>
+            ))}
+          </ul>
+        </Section>
       ) : null}
       {look.length ? (
         <Section title="Need a look">

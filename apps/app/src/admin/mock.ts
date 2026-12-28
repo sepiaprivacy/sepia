@@ -1,4 +1,4 @@
-import { ADMIN_ACTIONS, type AdminActionRow, type AdminActivity, type AdminAlert, type AdminCustomer, type AdminCustomerDetail, type AdminLetters, type AdminLogKind, type AdminLogRow, type AdminMoney, type AdminPageHealth, type AdminPlanKind, type AdminSite, type AdminSiteCheck, type AdminSiteDetail, type AdminSiteState, type AdminSpendKind, type AdminWorkState, type SiteCheckReason, type SiteCheckResult } from '@sepia/contracts'
+import { ADMIN_ACTIONS, type AdminActionRow, type AdminActivity, type AdminAgent, type AdminAlert, type AdminCustomer, type AdminCustomerDetail, type AdminLetters, type AdminLogKind, type AdminLogRow, type AdminMoney, type AdminPageHealth, type AdminPlanKind, type AdminSite, type AdminSiteCheck, type AdminSiteDetail, type AdminSiteState, type AdminSpendKind, type AdminWorkState, type SiteCheckReason, type SiteCheckResult } from '@sepia/contracts'
 import { ApiError } from '../api/types'
 import type { AdminApi, Scene } from './client'
 
@@ -113,7 +113,7 @@ function customersOf(scene: Scene): AdminCustomer[] {
   })
 }
 
-const SHARES: [AdminSpendKind, number][] = [['turn', 0.6], ['scan', 0.3], ['form', 0.08], ['opt_out', 0.02]]
+const SHARES: [AdminSpendKind, number][] = [['turn', 0.5], ['scan', 0.3], ['lead', 0.1], ['form', 0.08], ['opt_out', 0.02]]
 const ending = (state: AdminSiteState) => ({ turns_away: 'blocked', human_check: 'captcha_failed', changed: 'failed' })[state as 'changed'] ?? 'failed'
 
 // ───────────── one state ─────────────
@@ -160,10 +160,15 @@ function make(scene: Scene): AdminApi {
     { id: 'mail_plan', title: 'The email plan is nearly used up', detail: '9200 of 10000 emails (MAIL_PLAN_PER_MONTH) went out this month. Letters to brokers wait, so that sign-in links keep going out.' },
     { id: 'letters_failing', title: 'Letters failed to send', detail: '6 letters could not be sent in the last 24 hours (4 profiles). Check the mail provider.' },
     { id: 'browser_down', title: 'The browser service does not answer', detail: 'Web forms and people-search opt-outs cannot run. Restart the browser container.' },
+    { id: 'cases_stuck', title: 'The investigator does not get on with its cases', detail: '2 rounds of searching are past the limit of 6 hours, the oldest started 11 hours ago. Nothing wakes them. See the API log, then restart the API.' },
     { id: 'requests_stuck', title: 'Requests are waiting on the stuck list', detail: `${sum((c) => c.counts.requestsStuck)} requests are stuck, the oldest since 5 days ago. See them with: pnpm --filter @sepia/api removals stuck` },
     { id: 'sites_changed', title: 'Two people-search sites stopped working', detail: 'Failed two checks in a row: FindFolk (turns us away), Lookup Lane (asks for a human check).' },
   ]
-  const alerts: AdminAlert[] = scene === 'today' ? [] : scene === 'trouble' ? failing : [failing[4]!, failing[3]!, { id: 'spend_stop', title: 'An AI spend cap was reached', detail: 'AI work was stopped for 3 profiles.' }]
+  const agent: AdminAgent | null =
+    scene === 'today'
+      ? { days: 30, cases: 1, running: 0, stuck: 0, steps: 40, refused: [], handedOver: { n: 1, oldestAt: ago(2 * DAY) }, unsettled: 0, usd: 0.8 }
+      : { days: 30, cases: scene === 'busy' ? 900 : 20, running: scene === 'busy' ? 3 : 2, stuck: scene === 'trouble' ? 2 : 0, steps: scene === 'busy' ? 30_000 : 500, refused: [{ why: 'already_done', n: 12 }, { why: 'too_wide', n: 5 }, { why: 'resting', n: 3 }], handedOver: { n: 6, oldestAt: ago(3 * DAY) }, unsettled: 2, usd: scene === 'busy' ? 540 : 12 }
+  const alerts: AdminAlert[] = scene === 'today' ? [] : scene === 'trouble' ? failing : [failing[5]!, failing[4]!, { id: 'spend_stop', title: 'An AI spend cap was reached', detail: 'AI work was stopped for 3 profiles.' }]
 
   return {
     async overview() {
@@ -182,7 +187,7 @@ function make(scene: Scene): AdminApi {
     async sites() {
       await wait()
       const counts = Object.fromEntries((['turns_away', 'human_check', 'changed', 'working', 'not_checked'] as const).map((s) => [s, sites.filter((x) => x.state === s).length])) as Record<AdminSiteState, number>
-      return { counts, checksOn: true, sites: sites.map((s) => ({ ...s })) }
+      return { counts, checksOn: true, sites: sites.map((s) => ({ ...s })), unknown: quiet ? [] : ['find-folks.example', 'streetnames.example', 'who-was-where.example', 'kinpages.example', 'old-numbers.example', 'townrolls.example', 'nameindex.example'].slice(0, scene === 'busy' ? 7 : 2).map((domain, i) => ({ domain, seen: 9 - i })) }
     },
     async site(key) {
       await wait()
@@ -226,7 +231,7 @@ function make(scene: Scene): AdminApi {
       if (q.sort === 'ai') some.sort((a, b) => b.ai.days365Usd - a.ai.days365Usd)
       else if (!q.plan && !q.work && !q.number && !q.show) some.sort((a, b) => Number(b.trouble.length > 0) - Number(a.trouble.length > 0))
       const page = Number(q.page ?? 1)
-      return { all, feesSet: scene === 'busy', total: some.length, page, pages: Math.max(1, Math.ceil(some.length / 50)), customers: some.slice((page - 1) * 50, page * 50) }
+      return { all, feesSet: scene === 'busy', agent, total: some.length, page, pages: Math.max(1, Math.ceil(some.length / 50)), customers: some.slice((page - 1) * 50, page * 50) }
     },
     async customer(number) {
       await wait()
@@ -282,6 +287,7 @@ function make(scene: Scene): AdminApi {
         unpaid: { code: plans('code'), given: plans('given'), test: 0, covered: plans('covered'), open: 0 },
         free: plans('free'),
         ai: { todayUsd: { today: 0.4, trouble: 4, busy: 85 }[scene], days30Usd: ai30, days365Usd: cents(sum((c) => c.ai.days365Usd)), byKind: SHARES.map(([kind, part]) => ({ kind, days30Usd: cents(ai30 * part), days365Usd: cents(sum((c) => c.ai.days365Usd) * part) })) },
+        cases: agent && { n: agent.cases, usd: agent.usd },
         costs: { fixedMonthUsd: fixedUsd, perSaleUsd: set ? 0 : null, perSalePercent: set ? 10 : null },
         result: { incomeUsd, saleCostsUsd, fixedUsd, aiUsd: ai30, leftUsd: cents(incomeUsd - (saleCostsUsd ?? 0) - (fixedUsd ?? 0) - ai30) },
       }

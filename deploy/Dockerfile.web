@@ -55,6 +55,8 @@ ARG PUBLIC_API_URL=https://api.sepiaprivacy.com
 # prices, says plans cannot be bought yet, and its plan buttons ask for an access code.
 ARG PUBLIC_PLANS_FOR_SALE=false
 ARG PUBLIC_LETTERS_HELD=false
+# The search engines the server asks about people (WEB_SEARCH). Empty: off, and the privacy policy names none.
+ARG PUBLIC_WEB_SEARCH_ENGINES=
 # Who the terms and privacy policy are a contract with (docs/deploy.md "Legal identity"). Empty while the waitlist is
 # on: the pages say they are not in force yet. With PUBLIC_WAITLIST=false the site build fails unless all three are set.
 ARG PUBLIC_LEGAL_ENTITY=
@@ -65,6 +67,7 @@ ENV PUBLIC_APP_URL=${PUBLIC_APP_URL} \
     PUBLIC_API_URL=${PUBLIC_API_URL} \
     PUBLIC_PLANS_FOR_SALE=${PUBLIC_PLANS_FOR_SALE} \
     PUBLIC_LETTERS_HELD=${PUBLIC_LETTERS_HELD} \
+    PUBLIC_WEB_SEARCH_ENGINES=${PUBLIC_WEB_SEARCH_ENGINES} \
     PUBLIC_LEGAL_ENTITY=${PUBLIC_LEGAL_ENTITY} \
     PUBLIC_LEGAL_ADDRESS=${PUBLIC_LEGAL_ADDRESS} \
     PUBLIC_LEGAL_EFFECTIVE=${PUBLIC_LEGAL_EFFECTIVE}

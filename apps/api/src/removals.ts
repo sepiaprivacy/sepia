@@ -110,8 +110,8 @@ export interface WeeklyInput {
   names: ReadonlyMap<string, string>
 }
 
-const KINDS: readonly SpendKind[] = ['turn', 'form', 'scan', 'research', 'opt_out']
-const KIND_LABEL: Record<SpendKind, string> = { turn: 'agent turns (model)', form: 'broker web forms', scan: 'people-search searches', research: 'listing research', opt_out: 'people-search opt-outs' }
+const KINDS: readonly SpendKind[] = ['turn', 'form', 'scan', 'research', 'opt_out', 'lead']
+const KIND_LABEL: Record<SpendKind, string> = { turn: 'agent turns (model)', form: 'broker web forms', scan: 'people-search searches', research: 'listing research', opt_out: 'people-search opt-outs', lead: 'choosing and checking case work' }
 const GOOD = new Set(['submitted', 'found', 'none', 'done'])
 const EVENT_LABEL: Record<string, string> = {
   agent_error: 'turns stopped by a model error',

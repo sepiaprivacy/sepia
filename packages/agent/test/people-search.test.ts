@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import type { FillResult } from '@sepia/contracts'
 import { brokers as registry } from '@sepia/broker-data'
 import { checkPick, envPeopleSearchMode, effectiveMode, identifyFacts, OPT_OUT_BACKOFF_MS, OPT_OUT_ROUNDS, optOutValues, searchFor, searchVariants, splitName } from '../src/people-search.ts'
-import { getSite } from '@sepia/broker-data/people-search'
+import { getSite, peopleSearchSites } from '@sepia/broker-data/people-search'
 import { createAgentRunner } from '../src/index.ts'
 import { createBrokerDirectory } from '../src/brokers.ts'
 import { linksIn } from '../src/tools.ts'
@@ -16,6 +16,9 @@ import { BROKERS, DAY, setup as fixture, T0, USER } from './fixture.ts'
 const setup = (opts: Parameters<typeof fixture>[0] = {}) => fixture({ approved: false, ...opts })
 
 const SPOKEO_LISTING = 'https://www.spokeo.com/Jordan-Lee/California/Oakland/p1234'
+
+/** A site that sends no email after its form, and whose form needs nothing special. */
+const NO_MAIL = peopleSearchSites.find((x) => x.active && x.confirmation === 'none' && !x.formRequires && !x.needsAccount && x.optOutUrl.startsWith('http'))!
 
 function withListing(s: ReturnType<typeof setup>, over: Partial<Parameters<typeof s.store.addListing>[1]> = {}) {
   return s.store.addListing(USER, { siteId: 'spokeo', listingUrl: SPOKEO_LISTING, name: 'Jordan Lee', status: 'confirmed', approved: true, ...over })
@@ -207,8 +210,105 @@ describe('people_search_opt_out', () => {
     expect(JSON.stringify(values)).not.toMatch(/03\/14|1988-03|Portland/)
   })
 
+  it.each(['captcha_failed', 'blocked'] as const)('%s is the site\'s answer: no other model is sent to try it again at once', async (outcome) => {
+    const s = setup({ env: { BROWSER_MODEL_STRONG: 'vendor/strong-vision' }, fill: () => ({ outcome }) })
+    s.store.modes.set(USER, 'auto')
+    const id = withListing(s)
+    s.model.queue(call('people_search_opt_out', { listingId: id }))
+    await s.runner.runTurn(USER, { type: 'tick' })
+    expect(s.browser.calls.map((c) => c.model)).toEqual([undefined])
+  })
+
+  it.each([
+    ['a human check', { outcome: 'captcha_failed' as const, reason: 'human_check' }],
+    ['a refusal', { outcome: 'blocked' as const, reason: 'refused' }],
+  ])('%s ends it: nobody goes back to that form, and the person gets the step', async (_, run) => {
+    const s = setup({ env: { BROWSER_MODEL_STRONG: 'vendor/strong-vision' }, fill: () => run })
+    s.store.modes.set(USER, 'auto')
+    const id = withListing(s)
+    s.model.always(() => call('people_search_opt_out', { listingId: id }))
+    await s.runner.runTurn(USER, { type: 'tick' })
+    expect(s.store.listings[0]).toMatchObject({ status: 'manual', needs: 'site', retryAt: null, approved: true })
+    const [card, ...more] = s.store.tasks
+    expect(more).toEqual([])
+    expect(card).toMatchObject({ kind: 'form_blocked', title: "Send Spokeo's removal form yourself", options: ['I did it', 'It did not work'] })
+    expect(s.store.listings[0]!.taskId).toBe(card!.id)
+    for (const days of [1, 3, 7, 30]) {
+      s.advance(days * DAY + 1)
+      await s.runner.runTurn(USER, { type: 'tick' })
+    }
+    expect(s.browser.calls).toHaveLength(1)
+    expect(s.store.tasks).toHaveLength(1)
+  })
+
+  it.each([
+    ['email_link', 'spokeo', SPOKEO_LISTING],
+    ['none', NO_MAIL.id, `https://www.${NO_MAIL.domains[0]}/jordan-lee`],
+  ])('a human check after the button (%s): it may have gone out, so it is waited for, and then the person gets the form', async (_, siteId, listingUrl) => {
+    const s = setup({ fill: () => ({ outcome: 'captcha_failed', reason: 'human_check', submitPressed: true, sameNameShown: 0 }) })
+    s.store.modes.set(USER, 'auto')
+    const id = withListing(s, { siteId, listingUrl })
+    s.model.always(() => call('people_search_opt_out', { listingId: id }))
+    await s.runner.runTurn(USER, { type: 'tick' })
+    expect(s.store.listings[0]).toMatchObject({ submittedAt: expect.any(Number), retryAt: expect.any(Number), formClosedAt: expect.any(Number) })
+    if (siteId === 'spokeo') expect(s.store.listings[0]!.status).toBe('awaiting_email')
+    expect(s.store.tasks).toEqual([])
+    for (const days of [5, 7, 30]) {
+      s.advance(days * DAY + 1)
+      await s.runner.runTurn(USER, { type: 'tick' })
+    }
+    expect(s.browser.calls).toHaveLength(1)
+    expect(s.store.listings[0]).toMatchObject({ status: 'manual', needs: 'site' })
+    expect(s.store.tasks).toHaveLength(1)
+    expect(s.store.tasks[0]!.body).toContain('may already have gone out')
+  })
+
+  it('a form that turned us away stays closed when the record was unclear as well and the person helped with that', async () => {
+    const s = setup({ fill: () => ({ outcome: 'captcha_failed', reason: 'human_check', submitPressed: true, sameNameShown: 3, typedKeys: [] }) })
+    s.store.modes.set(USER, 'auto')
+    const id = withListing(s)
+    s.model.always(() => call('people_search_opt_out', { listingId: id }))
+    await s.runner.runTurn(USER, { type: 'tick' })
+    expect(s.store.listings[0]).toMatchObject({ status: 'manual', needs: 'pick', formClosedAt: expect.any(Number) })
+    await s.store.setListingStatus!(USER, id, 'confirmed', { needs: null })
+    await s.runner.runTurn(USER, { type: 'tick' })
+    expect(s.browser.calls).toHaveLength(1)
+    expect(s.store.listings[0]).toMatchObject({ status: 'manual', needs: 'site' })
+  })
+
+  it('a human check on the second try after an unclear one ends it the same way', async () => {
+    let n = 0
+    const s = setup({ fill: () => (n++ ? { outcome: 'captcha_failed', reason: 'human_check' } : { outcome: 'unconfirmed', submitPressed: true, sameNameShown: 0 }) })
+    s.store.modes.set(USER, 'auto')
+    const id = withListing(s)
+    s.model.always(() => call('people_search_opt_out', { listingId: id }))
+    await s.runner.runTurn(USER, { type: 'tick' })
+    expect(s.store.listings[0]).toMatchObject({ status: 'awaiting_email' })
+    for (const days of [5, 7, 30]) {
+      s.advance(days * DAY + 1)
+      await s.runner.runTurn(USER, { type: 'tick' })
+    }
+    expect(s.browser.calls).toHaveLength(2)
+    expect(s.store.listings[0]).toMatchObject({ status: 'manual', needs: 'site' })
+  })
+
+  it('a form the person\'s case is sending right now is not sent a second time', async () => {
+    const s = setup()
+    s.store.modes.set(USER, 'auto')
+    const id = withListing(s)
+    let state = 'begun'
+    Object.assign(s.store, { unsettledSubmissions: async () => (state === 'begun' ? [{ listingId: id, state }] : []) })
+    s.model.always(() => call('people_search_opt_out', { listingId: id }))
+    await s.runner.runTurn(USER, { type: 'tick' })
+    expect(s.browser.calls).toEqual([])
+    state = 'not_sent'
+    s.advance(3_600_000)
+    await s.runner.runTurn(USER, { type: 'tick' })
+    expect(s.browser.calls.length).toBeGreaterThan(0)
+  })
+
   it('retries after 1, 3 and 7 days on the stronger model, then goes to the operator: the customer gets no card', async () => {
-    const s = setup({ env: { BROWSER_MODEL_STRONG: 'vendor/strong-vision' }, fill: () => ({ outcome: 'captcha_failed' }) })
+    const s = setup({ env: { BROWSER_MODEL_STRONG: 'vendor/strong-vision' }, fill: () => ({ outcome: 'failed' }) })
     s.store.modes.set(USER, 'auto')
     const id = withListing(s)
     s.model.always(() => call('people_search_opt_out', { listingId: id }))
@@ -242,7 +342,7 @@ describe('people_search_opt_out', () => {
     // The model asking again is told plainly that nothing is due. (Nothing says "not approved": it is approved.)
     expect(last.toolCalls.at(-1)!.summary).toBe('Refused an opt-out on Spokeo: nothing is due for that listing.')
     expect(s.store.events.some((e) => e.kind === 'ps_handoff')).toBe(false)
-    expect(s.store.siteStats.filter((x) => x.outcome === 'captcha_failed')).toHaveLength(8)
+    expect(s.store.siteStats.filter((x) => x.outcome === 'failed')).toHaveLength(8)
     // Given up: later turns try nothing more.
     s.advance(30 * DAY)
     await s.runner.runTurn(USER, { type: 'tick' })

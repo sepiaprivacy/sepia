@@ -18,6 +18,12 @@ export interface RetentionCounts {
   resultScreenshots: number
   /** Lines quoted from pages that listed people with the name. */
   quotedPeople: number
+  /** Texts of the case: words quoted from pages, and what was written about ended jobs. */
+  caseTexts: number
+  /** Choices of the lead that were only written down (shadow mode). */
+  shadowChoices: number
+  /** Facts that only a listing showed that is gone or was not theirs. */
+  leftoverFacts: number
   files: number
   sessions: number
   signInLinks: number
@@ -28,7 +34,7 @@ export interface RetentionCounts {
 
 export async function runRetention(deps: Pick<Deps, 'env' | 'store' | 'log'>, now = Date.now()): Promise<RetentionCounts> {
   const { env, store, log } = deps
-  const counts: RetentionCounts = { rejectedListings: 0, resultScreenshots: 0, quotedPeople: 0, files: 0, sessions: 0, signInLinks: 0, staleScans: 0, spentCodeUses: 0 }
+  const counts: RetentionCounts = { rejectedListings: 0, resultScreenshots: 0, quotedPeople: 0, caseTexts: 0, shadowChoices: 0, leftoverFacts: 0, files: 0, sessions: 0, signInLinks: 0, staleScans: 0, spentCodeUses: 0 }
   const remove = async (key: string) => {
     await store.deleteFile(key)
     counts.files++
@@ -56,6 +62,12 @@ export async function runRetention(deps: Pick<Deps, 'env' | 'store' | 'log'>, no
 
   // The line quoted from such a page goes with its picture. What a page said when it listed nobody is kept.
   counts.quotedPeople = await store.forgetQuotedPeople(now - env.retention.resultsScreenshotDays * DAY)
+
+  // The same line can stand in the case, as where a fact came from or in what a job reported.
+  const inCase = await store.forgetCaseTexts(now - env.retention.resultsScreenshotDays * DAY)
+  counts.caseTexts = inCase.texts
+  counts.shadowChoices = inCase.shadow
+  counts.leftoverFacts = inCase.facts
 
   // Sign-in leftovers: ended sessions, and sign-in links past their 15 minutes (each row holds an email address).
   // The devices those sessions registered for notifications stay (push.ts): signing out removes them, time does not.

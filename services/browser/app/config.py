@@ -70,7 +70,6 @@ class Settings:
 	max_steps: int
 	executable_path: str | None
 	coordinate_clicks: bool
-	captcha_attempts: int
 	block_private: bool = False
 	allowed_hosts: tuple[str, ...] = ()
 	provider: str = 'local'
@@ -78,6 +77,7 @@ class Settings:
 	agentcore_region: str = DEFAULT_AGENTCORE_REGION
 	own_profile_dir: str | None = None
 	person_wait_seconds: int = DEFAULT_PERSON_WAIT_SECONDS
+	# Browsers a search may start with instead when the first one does not start. Never after a site has answered.
 	search_fallbacks: tuple[str, ...] = ()
 	cdp_url: str | None = None
 	cdp_headers: dict[str, str] | None = None
@@ -147,7 +147,6 @@ class Settings:
 			max_steps=max(5, _int('BROWSER_MAX_STEPS', 40)),
 			executable_path=os.getenv('BROWSER_EXECUTABLE_PATH') or None,
 			coordinate_clicks=_bool('BROWSER_COORDINATE_CLICKS', True),
-			captcha_attempts=max(1, _int('BROWSER_CAPTCHA_ATTEMPTS', 3)),
 			# On wherever real people's requests run (self, cloud), unless set. Off in dev, where the fixtures are local.
 			block_private=_bool('BROWSER_BLOCK_PRIVATE', (os.getenv('MODE') or '').strip().lower() in ('self', 'cloud')),
 			allowed_hosts=tuple(h.strip().lower() for h in os.getenv('BROWSER_ALLOWED_HOSTS', '').split(',') if h.strip()),

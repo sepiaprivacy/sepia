@@ -1,4 +1,4 @@
-"""HTTP API: GET /health, POST /fill, GET /fill/{jobKey}, POST /search, POST /check. Run with `uv run uvicorn app.main:app --port 8790`."""
+"""HTTP API: GET /health, POST /fill, GET /fill/{jobKey}, POST /search, POST /page, POST /web-search, POST /check. Run with `uv run uvicorn app.main:app --port 8790`."""
 
 from __future__ import annotations
 
@@ -13,7 +13,7 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from .config import DEFAULT_ALLOWED_HOSTS, Settings
 from .jobs import JobQueue, QueueFull, Runner, SearchRunner
-from .models import CheckRequest, CheckResult, FillRequest, FillResult, SearchRequest, SearchResult
+from .models import CheckRequest, CheckResult, FillRequest, FillResult, PageRequest, PageResult, SearchRequest, SearchResult, WebSearchRequest, WebSearchResult
 
 logging.basicConfig(level=logging.INFO, format='%(asctime)s %(levelname)s %(name)s %(message)s')
 log = logging.getLogger('sepia.browser')
@@ -71,6 +71,8 @@ def create_app(settings: Settings | None = None, runner: Runner | None = None, s
 			'running': queue.running,
 			'waiting': queue.waiting,
 			'concurrency': queue.concurrency,
+			# Searches, single pages and site checks that may run at once: one browser is kept free for removal.
+			'searchConcurrency': queue.look_max,
 		}
 
 	@app.post('/fill', response_model=FillResult)
@@ -105,6 +107,32 @@ def create_app(settings: Settings | None = None, runner: Runner | None = None, s
 		except QueueFull:
 			raise HTTPException(status_code=503, detail='queue full', headers={'Retry-After': '60'})
 		log.info('search %s -> %s, %d candidates in %.1fs, %d steps', host, res.outcome, len(res.candidates), res.seconds, res.steps)
+		return res
+
+	@app.post('/page', response_model=PageResult)
+	async def page(req: PageRequest) -> PageResult:
+		"""One listing's own page: its text line by line, its picture and the proof (app/pages.py)."""
+		from .pages import read_page
+
+		host = urlparse(req.url).hostname or '?'
+		try:
+			res = await queue.submit_page(req, lambda r: read_page(r, settings))
+		except QueueFull:
+			raise HTTPException(status_code=503, detail='queue full', headers={'Retry-After': '60'})
+		log.info('page %s -> %s (%s) in %.1fs', host, res.outcome, res.why or '-', res.seconds)
+		return res
+
+	@app.post('/web-search', response_model=WebSearchResult)
+	async def web(req: WebSearchRequest) -> WebSearchResult:
+		"""One query on one search engine, read as it is shown (app/websearch.py)."""
+		from .websearch import web_search
+
+		try:
+			res = await queue.submit_web_search(req, lambda r: web_search(r, settings))
+		except QueueFull:
+			raise HTTPException(status_code=503, detail='queue full', headers={'Retry-After': '60'})
+		# The query holds the person's name: log the engine and the counts only.
+		log.info('web search %s -> %s (%s), %d results, %d fit, in %.1fs', req.engine, res.outcome, res.why or '-', len(res.results), sum(r.fits for r in res.results), res.seconds)
 		return res
 
 	@app.post('/check', response_model=CheckResult)

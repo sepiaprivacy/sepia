@@ -10,7 +10,7 @@ import pytest
 
 from app.config import Settings
 from app.main import create_app
-from app.models import FillRequest, FillResult
+from app.models import FillProof, FillRequest, FillResult
 
 PNG_1PX = base64.b64encode(bytes.fromhex(
 	'89504e470d0a1a0a0000000d4948445200000001000000010806000000'
@@ -44,7 +44,7 @@ CONTRACT_KEYS = {
 
 def settings(**over) -> Settings:
 	base = dict(openrouter_api_key=None, model='test/model', headless=True, concurrency=2, queue_max=20, max_steps=10,
-		executable_path=None, coordinate_clicks=True, captcha_attempts=3)
+		executable_path=None, coordinate_clicks=True)
 	base.update(over)
 	return Settings(**base)
 
@@ -65,6 +65,7 @@ async def test_health():
 	assert r.status_code == 200
 	body = r.json()
 	assert body['ok'] is True and body['concurrency'] == 2 and body['modelKey'] is False
+	assert body['searchConcurrency'] == 1  # one browser stays free for removal
 
 
 async def test_fill_returns_contract_shape():
@@ -87,6 +88,17 @@ async def test_fill_returns_contract_shape():
 	# defaults and list values come through as the contract defines them
 	assert seen[0].timeoutSeconds == 300 and seen[0].kind == 'form' and seen[0].jobKey is None
 	assert seen[0].values['otherEmails'] == ['jane@example.org']
+
+
+async def test_the_proof_of_a_form_is_sent_when_there_is_one():
+	async def runner(req: FillRequest) -> FillResult:
+		proof = FillProof(startUrl=req.url, startedAt=1, finishedAt=3, pressedAt=2, browser='local')
+		return (await ok_runner(req)).model_copy(update={'proof': proof})
+
+	async with client(runner) as c:
+		body = (await c.post('/fill', json=GOOD)).json()
+	assert set(body) == CONTRACT_KEYS | {'proof'}
+	assert set(body['proof']) == {'startUrl', 'finalUrl', 'pageTitle', 'startedAt', 'finishedAt', 'answer', 'httpStatus', 'browser', 'pressedAt', 'humanCheck'}
 
 
 async def test_fill_nullable_fields_serialize_as_null():

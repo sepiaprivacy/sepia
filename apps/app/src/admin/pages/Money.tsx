@@ -1,7 +1,7 @@
 import type { AdminMoney } from '@sepia/contracts'
 import { admin } from '../client'
 import { A, Copy, Fold, Page, Section, Trouble, useAdmin } from '../parts'
-import { freeSaid, missingCosts, moneySaid, monthSum, payersSaid } from '../say'
+import { caseCostSaid, freeSaid, missingCosts, moneySaid, monthSum, payersSaid } from '../say'
 import { capital, listed, SPEND, usd } from '../words'
 
 /** What comes in, what goes out, and what is left? */
@@ -33,6 +33,7 @@ export function Money() {
             Not counted yet: {listed(missing.what)}. <Copy text={missing.copy} label="Copy what to set" />
           </div>
         ) : null}
+        {m.cases ? <p className="text">{caseCostSaid(m)}</p> : null}
         <Ai m={m} />
       </div>
       {pays ? (

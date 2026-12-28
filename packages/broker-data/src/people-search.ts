@@ -35,6 +35,11 @@ export interface PeopleSearchSite {
   needsAccount: Tri
   /** Company family: one opt-out may cover several brands. */
   parent: string | null
+  /**
+   * Sites with the same word here are covered by one opt-out: the owner's own page names them all (in `notes`, read on the
+   * site). Absent wherever that is only likely, such as the same owner or a shared footer.
+   */
+  optOutGroup?: string
   notes: string
   /** When we last read the site's own pages (YYYY-MM-DD); null if never. */
   checkedAt: string | null
@@ -96,11 +101,21 @@ export function validateSite(s: PeopleSearchSite): PeopleSearchSite {
     if (s.formRequiresSource === 'site' && !s.checkedAt) throw bad('formRequires from the site needs checkedAt')
     if (s.formRequiresSource === 'big-ass-list' && !s.source.includes('big-ass-list')) throw bad('formRequires from the Big-Ass list needs that source')
   } else if (s.formRequiresSource !== undefined) throw bad('formRequiresSource without formRequires')
+  if (s.optOutGroup !== undefined) {
+    if (!/^[a-z0-9-]+$/.test(s.optOutGroup)) throw bad('optOutGroup must be a lowercase word')
+    if (!s.parent || s.optOutUrl === 'unknown' || !s.source.startsWith('site')) throw bad('optOutGroup needs an owner, an optOutUrl and a page of the site that says so')
+    // Where the form is about one listing, the request covers that listing and no other site.
+    if (s.needsListingUrl === true) throw bad('optOutGroup on a site whose opt-out is about one listing')
+  }
   if (s.goneText !== undefined && (!Array.isArray(s.goneText) || s.goneText.some((t) => typeof t !== 'string' || t.trim().length < 6))) throw bad('goneText must be phrases of six characters or more')
   return s
 }
 
 export const peopleSearchSites: readonly PeopleSearchSite[] = (data.sites as PeopleSearchSite[]).map(validateSite)
+for (const s of peopleSearchSites) {
+  const other = s.optOutGroup && peopleSearchSites.find((x) => x.optOutGroup === s.optOutGroup && (x.parent !== s.parent || x.optOutUrl !== s.optOutUrl))
+  if (other) throw new Error(`people-search.json: ${s.id} and ${other.id} share an optOutGroup but not the owner and the opt-out page`)
+}
 export const peopleSearchCheckedAt: string = data.updatedAt
 
 const byId = new Map(peopleSearchSites.map((s) => [s.id, s]))
@@ -194,6 +209,11 @@ export function optOutTarget(site: PeopleSearchSite): string {
 /** Sites that share a parent: one opt-out may cover the whole family. */
 export function familyOf(site: PeopleSearchSite): PeopleSearchSite[] {
   return site.parent ? peopleSearchSites.filter((s) => s.parent === site.parent) : [site]
+}
+
+/** The other sites that one opt-out here covers as well, proven by the owner's own page (`optOutGroup`). */
+export function coveredWith(site: PeopleSearchSite): PeopleSearchSite[] {
+  return site.optOutGroup ? peopleSearchSites.filter((s) => s.active && s.optOutGroup === site.optOutGroup && s.id !== site.id) : []
 }
 
 /**

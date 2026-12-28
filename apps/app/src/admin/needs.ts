@@ -24,7 +24,7 @@ type Words = Pick<Need, 'what' | 'why' | 'calm'> & { go?: Need['go']; /** For th
 /** Said on the page in another way: sites that changed, a hold somebody set, and limits that did what they are for. */
 const ELSEWHERE = new Set(['sites_changed', 'outbound_paused', 'spend_stop'])
 /** The worst first: nobody can sign in, data may be lost, all work stands still, some work fails, something waits. */
-const WORST = ['mail_refused', 'unknown', 'disk_full', 'backup_failed', 'backup_stale', 'browser_down', 'ai_failing', 'tick_missed', 'waiting_', 'stuck_', 'web_sale_not_managed', 'refund_still_renews', 'letters_failing', 'inbound_silent', 'delivery_silent', 'errors_logged', 'jobs_failed', 'many_sites', 'mail_plan', 'turn_budget', 'web_sales_unchecked', 'requests_stuck', 'listings_failed', 'senders_waiting']
+const WORST = ['mail_refused', 'unknown', 'disk_full', 'backup_failed', 'backup_stale', 'browser_down', 'ai_failing', 'tick_missed', 'cases_stuck', 'waiting_', 'stuck_', 'web_sale_not_managed', 'refund_still_renews', 'letters_failing', 'inbound_silent', 'delivery_silent', 'errors_logged', 'jobs_failed', 'many_sites', 'mail_plan', 'turn_budget', 'web_sales_unchecked', 'requests_stuck', 'listings_failed', 'senders_waiting']
 const rank = (n: Need) => (WORST.findIndex((w) => n.id.startsWith(w)) + WORST.length + 1) % (WORST.length + 1)
 
 /** ", the oldest for 4 days". */
@@ -49,6 +49,7 @@ const WORDS: Record<string, (o: AdminOverview) => Words> = {
   ai_failing: () => ({ what: 'AI calls are failing.', why: 'Replies are not read and forms are not filled in, for anybody. Most of all look if the account at the model provider has money left.' }),
   jobs_failed: () => ({ what: 'Some work was given up after several tries.', why: 'It is not tried again by itself, so somebody may be waiting for it.' }),
   tick_missed: () => ({ what: 'The daily run did not happen.', why: 'Until it runs, no customer gets a letter or a reminder. Restart the API first.' }),
+  cases_stuck: () => ({ what: 'The search for listings has stopped for some customers.', why: 'Their cases have run longer than they may and nothing moves them on, so nothing is found or removed there. Restart the API first.' }),
   turn_budget: () => ({ what: 'The agent keeps hitting its cost limit.', why: 'It tries again every hour, so this costs money until somebody looks at it.' }),
   errors_logged: () => ({ what: 'The server is logging errors.', why: 'Something may be broken that nothing else here shows.' }),
   inbound_silent: () => ({ what: 'No replies from brokers come in.', why: 'Letters go out, and the answers get lost on the way back.' }),

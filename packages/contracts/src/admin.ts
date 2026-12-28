@@ -155,6 +155,8 @@ export interface AdminSites {
   /** SITE_CHECKS is on: sites are checked, and "check now" works for people-search sites. */
   checksOn: boolean
   sites: AdminSite[]
+  /** Domains from web searches that look like people-search sites and are not in our catalog, the most seen first. The domain only: nobody's data. */
+  unknown: { domain: string; /** In how many rounds of searching. */ seen: number }[]
 }
 
 /** `audit`: a free audit that did not work. It reads by plain code only, so it says nothing about the site and is in no count. */
@@ -185,6 +187,28 @@ export interface AdminSiteDetail extends AdminSite {
 
 export interface AdminSiteCheckStarted {
   started: true
+}
+
+// ───────────── the investigator ─────────────
+
+/** How it does over all customers in the last `days` days. Counts and dollars: no person and no reason text. It has no page of its own (docs/admin.md). */
+export interface AdminAgent {
+  days: number
+  /** People whose case it worked on. */
+  cases: number
+  /** Searches under way now. `stuck`: those that should have ended by their own time limit. */
+  running: number
+  stuck: number
+  /** Steps handed out. */
+  steps: number
+  /** Steps it asked for and code did not allow, by the rule they met. Asked for again, one counts again. */
+  refused: { why: string; n: number }[]
+  /** Cards with a step only the customer can take that nobody answered yet. */
+  handedOver: { n: number; oldestAt: number | null }
+  /** Forms and links that may have been sent, with nothing yet that shows it. */
+  unsettled: number
+  /** Model money for the people it worked on: searching, choosing, checking and opt-outs. */
+  usd: number
 }
 
 // ───────────── customers ─────────────
@@ -251,6 +275,8 @@ export interface AdminCustomers {
   all: { customers: number; paying: number; trouble: number }
   /** The operator set what a sale costs. Without it no customer's cost holds the store and card fees. */
   feesSet: boolean
+  /** null: it worked on nobody. */
+  agent: AdminAgent | null
   total: number
   /** From 1. */
   page: number
@@ -328,7 +354,8 @@ export type AdminLettersInput = z.infer<typeof AdminLettersInput>
 
 // ───────────── money ─────────────
 
-export type AdminSpendKind = 'turn' | 'form' | 'scan' | 'research' | 'opt_out'
+/** `lead`: the model that chooses the next step of a case, and the one that checks a page for it. */
+export type AdminSpendKind = 'turn' | 'form' | 'scan' | 'research' | 'opt_out' | 'lead'
 
 /** Everything here is an estimate: list prices, before tax and refunds, and only the costs that are named. */
 export interface AdminMoney {
@@ -346,6 +373,8 @@ export interface AdminMoney {
   unpaid: { code: number; given: number; test: number; covered: number; open: number }
   free: number
   ai: { todayUsd: number; days30Usd: number; days365Usd: number; byKind: { kind: AdminSpendKind; days30Usd: number; days365Usd: number }[] }
+  /** The people the investigator worked on in the last 30 days, and the AI work that took. null: nobody. */
+  cases: { n: number; usd: number } | null
   /** What the operator set in the environment. null: not set, and then it is in no sum. */
   costs: { fixedMonthUsd: number | null; perSaleUsd: number | null; perSalePercent: number | null }
   /** A month: income, less what sales, the service and the last month of AI work take. */

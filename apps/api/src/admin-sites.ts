@@ -2,7 +2,7 @@
 // from the site checks (docs/admin.md). What we call working is decided here and nowhere else.
 
 import { brokers } from '@sepia/broker-data'
-import { peopleSearchSites } from '@sepia/broker-data/people-search'
+import { peopleSearchSites, siteForHost } from '@sepia/broker-data/people-search'
 import { ADMIN_SITE_STATES, type AdminPageHealth, type AdminSite, type AdminSiteCheck, type AdminSiteDetail, type AdminSites, type AdminSiteState } from '@sepia/contracts'
 import type { AdminStore, PageTries } from '@sepia/db'
 import type { SiteChecks } from './site-checks.ts'
@@ -96,7 +96,7 @@ function toSite(key: string, tries: readonly PageTries[], check: AdminSiteCheck 
   return { key, kind: 'broker_form', name: b.name, domain: b.domains[0] ?? null, ...settled(healthOf(page('form'))), optOut: null, check, note: null }
 }
 
-export async function adminSites(admin: AdminStore, checks: Checks, filter: { state?: AdminSiteState | undefined; kind?: AdminSite['kind'] | undefined; q?: string | undefined }, now: number): Promise<AdminSites> {
+export async function adminSites(admin: AdminStore, checks: Checks, filter: { state?: AdminSiteState | undefined; kind?: AdminSite['kind'] | undefined; q?: string | undefined }, now: number, unknown: readonly { domain: string; seen: number }[] = []): Promise<AdminSites> {
   const [tries, seen] = await Promise.all([admin.pageTries(now), checks?.latest()])
   const bySite = groupBy(tries, (t) => t.site)
   const keys = new Set([
@@ -112,7 +112,9 @@ export async function adminSites(admin: AdminStore, checks: Checks, filter: { st
     .filter((s) => (!filter.state || s.state === filter.state) && (!filter.kind || s.kind === filter.kind) && (!q || s.name.toLowerCase().includes(q) || !!s.domain?.includes(q) || s.key.includes(q)))
     // What does not work first, and there the busiest first.
     .sort((a, b) => order(a) - order(b) || b.days30.tries - a.days30.tries || a.name.localeCompare(b.name))
-  return { counts, checksOn: !!checks, sites }
+  // One that is in the catalog by now is no news any more.
+  const news = unknown.filter((u) => !siteForHost(u.domain)).map(({ domain, seen: n }) => ({ domain, seen: n }))
+  return { counts, checksOn: !!checks, sites, unknown: news }
 }
 
 const known = <T>(v: T | 'unknown'): T | null => (v === 'unknown' ? null : (v as T))

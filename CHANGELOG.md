@@ -9,6 +9,26 @@ How to update: [docs/self-host.md](docs/self-host.md#updating).
 
 ### Added
 
+- **The investigator** (`INVESTIGATOR=off|shadow|on`, off by default): a model leads a person's search step by step, from what was found so
+  far, and says why for every step. It sees ids and gaps, never the person's details. Code checks every step and decides who a listing is.
+  A second model run checks saved pages without seeing the first one's opinion. When the model is down or its money is used up, the
+  search goes on in a fixed order. `INVESTIGATOR_ALLOW` turns it on for single accounts, `INVESTIGATOR_MODEL` picks the model.
+- **Removal by the investigator.** Where it is on, it also gets listings taken down: it sends the site's form, opens the link the site mails,
+  looks again after some days, writes to the company, or gives you a card with everything ready when a site lets only your own browser in.
+  Nothing is sent twice while it is unclear whether the first try arrived. "No longer found" is said only after new searches of the
+  site, by the name and place the listing was found under and by those of today. On such a card you can paste the address of a listing you found yourself. With it off, opt-outs run as before.
+- **The people-search page answers first**, with the investigator on or off. It opens with where you stand ("We found you on 4 sites. 2 are gone,
+  2 were asked to remove you."), says what your agent is doing now and why, and asks you one thing at a time: is this you, a birth year a site insists on, a
+  step only your own browser can take, may search engines be asked. Each listing is one line that says where it stands and opens to its story, its
+  picture and all the proof. The other sites are one sentence that opens to the list. Home says the same sentence. What a search engine showed, every step and
+  what is planned come with the investigator. `GET /api/people-search` has them as `case`, and says for each listing when it was approved, asked for and seen again.
+- **A question about a relative with the same first and last name**, at sign-up and under Details. Their birth year, if you know it, rules out the
+  listings that are theirs. They are never searched for. It works with the investigator off too.
+- **Web search in our own browser** (`WEB_SEARCH=on`, off by default), as one of the investigator's tools, to find listings on sites that do
+  not let us in. Only people who say yes are searched for there; no answer is a no. Read "The investigator and web search" in [docs/deploy.md](docs/deploy.md) before you turn it on.
+  The browser service gets a new route, `POST /web-search`: update it together with the API. With the investigator, the database gets five new tables and four new columns.
+- **A trial of the investigator** (`pnpm trial`): invented people on invented sites through the real API, database, queues and browser service, with a count of
+  wrong answers and forbidden actions. [docs/investigator.md](docs/investigator.md) says how to run it and read it. It can also run with a real model of OpenRouter, up to a limit in dollars.
 - **An admin panel** at `/admin` in the web app, for a service you host for others: which people-search sites and broker web forms work, customers by number with
   their progress and AI cost, an estimate of the money, what went wrong, and the hold on letters. It is off until you name who may use it in
   `ADMIN_EMAILS`, and it does not exist when you run Sepia for yourself. An address is shown only after a typed reason, and every
@@ -125,6 +145,11 @@ How to update: [docs/self-host.md](docs/self-host.md#updating).
 
 ### Changed
 
+- **Fewer listings are called yours without asking.** This also holds with the investigator off. A name that our lists do not know now needs as much proof as a
+  common one, and an email address or a phone number alone proves less than before. Such a listing is now a question, "Is this you?". The next search
+  judges the listings you have not answered about in this way too.
+- **New OpenRouter models are asked not to think at length,** like the ones Sepia already knew. Before, a model newer than our library was slower and
+  dearer than it had to be. One that cannot do without is asked again without that wish.
 - **Going back to the last release works by hand.** `deploy.sh <older-sha>` goes on without the registry when all images of that release
   are on the server, and the images of the release before the running one are never cleaned up. The steps for a release and for a
   rollback: [docs/deploy.md](docs/deploy.md#releasing-and-going-back).
@@ -176,6 +201,21 @@ How to update: [docs/self-host.md](docs/self-host.md#updating).
 
 ### Fixed
 
+- **A relative's city, phone number or age is never taken for yours.** On a listing's own page they count only where they are clearly the person's. What stands on
+  the line or in the card of somebody else, below any other name, or could be either's, proves nothing. Listings may be asked about that were called yours before. When a listing you approved
+  is looked at again, a detail that cannot be told to be yours is not held against it: the removal goes on, and you are not asked twice.
+- **No letter, form or link goes out after a yes was taken back.** When an address shows somebody else or your legal name changed, waiting steps for that listing
+  are called off, and a letter reads the yes again right before it goes, as forms and links did.
+- **One reading of a page by a model no longer deletes a "possible" listing.** Plain code has to read the same, or you are asked.
+- **A form that asks for a human check or refuses our browser is not gone back to**, with the investigator off too. Before, it was tried again 1, 3 and 7 days
+  later. You get the form on a card, once, ready for your own browser. If something was pressed before the check, Sepia waits for the site's email first, because a request may have
+  gone out. Still up after you sent it, it goes to the operator's list. The database gets two columns for this (`form_closed_at`, `form_card_at`), filled from what is known.
+- **When the form went out and none of our looks could read the page,** you are asked to look yourself, and the company gets a letter where it takes one. Before, nothing followed.
+- A listing whose page answers 404 or 410 and names nobody of that surname counts as gone when it is looked at after an opt-out.
+- **An opt-out can no longer make an account, sign in or pay, whatever a model wants.** The browser service refuses the addresses, fields and buttons for that. Update it together with the API.
+- **A model that searches a site sees where its links lead.** It never did, so on sites plain code cannot read it had to guess the address of a listing.
+  What it reports is now checked against the page: an address or a detail the page does not print is dropped, and a listing it left out is added.
+- **A web form is never sent twice in one go.** When a form came back unchanged, a browser model could press "send" again.
 - **An update shows at once.** Browsers could keep an old copy of the web app after an update, until a forced reload.
 - **An adult who accepted an invitation can finish setup.** Setup told them that removal needs a plan and asked for a code, although the
   household's plan covered them. It now says that removal is on for them.
@@ -220,6 +260,9 @@ How to update: [docs/self-host.md](docs/self-host.md#updating).
 
 - The health check also emails when requests sit on the stuck list, replies wait for a sender decision, or
   people-search opt-outs were given up on, for three days or more.
+- **`ops investigator stop [reason]`** stops the investigator for everybody at once, accounts in `INVESTIGATOR_ALLOW` included, without a restart. `ops investigator start` lets it
+  work again, and `ops status` says which it is. `INVESTIGATOR=off` still leaves it on for that list.
+- `INVESTIGATOR_ROUND_USD` now counts the removal forms and mailed links of a round too. Paid searching stops sooner for them. No approved removal waits for this limit.
 - New commands: `people-search retry <site id>`, `ops clear-stop <profile id>`.
 - This update has a database migration: run `pnpm --filter @sepia/api migrate` after updating.
 

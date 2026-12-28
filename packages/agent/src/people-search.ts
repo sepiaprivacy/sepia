@@ -3,7 +3,7 @@
 
 import { fieldSites, fillSearchUrl, stateCode, type PeopleSearchSite } from '@sepia/broker-data/people-search'
 import type { FillResult, ListingNeeds, ListingStatus, PeopleSearchMode, PickedRecord, SearchHintsInput, SearchInputs, Task } from '@sepia/contracts'
-import { birthValues, doubleSurname, matchListing, nameParts, nameReadings, parsePlace, personalFields, type BirthDetail, type MatchProfile, type Profile } from '@sepia/core'
+import { birthValues, doubleSurname, matchRecord, nameParts, nameReadings, parsePlace, personalFields, type BirthDetail, type MatchProfile, type Profile } from '@sepia/core'
 
 export const PEOPLE_SEARCH_MODES: readonly PeopleSearchMode[] = ['dry_run', 'approve', 'auto']
 
@@ -175,7 +175,7 @@ const sameUrl = (a: string, b: string) => {
  *   counts them), so a form that takes the link and then still shows a list cannot be sent for somebody else's row.
  *   From a service that reports no such count, a typed link does not count once a list of namesakes was shown.
  * - `listing_url` / `facts`: the record the run says it chose was printed on a page of the run (`pickedOnPage`) and
- *   carries the listing's own link, or agrees with the listing's facts as surely as `core.matchListing()` demands.
+ *   carries the listing's own link, or agrees with the listing's facts as surely as `core.matchRecord()` demands.
  * - `nothing_to_choose`: no page of the run showed anyone of that surname (`sameNameShown` 0), as on a form that only
  *   takes an email address. On the page behind a confirmation link (`step: 'link'`) that counts only when the form
  *   before it passed this check (`pickChecked`): a page that says "confirmed" and names nobody proves nothing about
@@ -207,7 +207,7 @@ export function checkPick(
       pastCities: older.map(parsePlace).filter((p) => p.city).map((p) => ({ city: p.city!, region: p.state })),
       relatives: listing.relatives ?? [],
     }
-    const m = matchListing(asProfile, { name: picked.name, age: picked.age, locations: picked.locations, relatives: picked.relatives }, { now })
+    const m = matchRecord(asProfile, { name: picked.name, age: picked.age, locations: picked.locations, relatives: picked.relatives }, { now })
     if (m.verdict === 'match') return { ok: true, by: 'facts' }
     return { ok: false, reason: 'mismatch', detail: `The record chosen (${shown}) could not be confirmed as the approved listing.` }
   }
@@ -241,7 +241,30 @@ export interface AgentListing extends ListingFacts {
   recordKnown?: boolean
   /** The form that was sent, or may have been, passed the right-record check (`checkPick`), whichever way. */
   pickChecked?: boolean
+  /** When the site's form turned our browser away, when the person got that form on a card, and when the listing was last back after it was gone. */
+  formClosedAt?: number | null
+  formCardAt?: number | null
+  returnedAt?: number | null
 }
+
+/** What one listing's form tells about another on the same site: for this long our browser stays away from both. */
+const FORM_CLOSED_MS = 90 * 24 * 60 * 60_000
+
+/** The person has had this form on a card since the listing was last put up. They are not asked for the same step again. */
+export const formHandedOver = (l: Pick<AgentListing, 'formCardAt' | 'returnedAt'>): boolean => l.formCardAt != null && l.formCardAt >= (l.returnedAt ?? 0)
+
+/**
+ * May our browser use the site's form for this listing? A human check or a refusal closes it: then the person gets it on a card, once,
+ * and when that did not take the listing down it is for the operator (`stuck`), and a letter where the company takes one. `all`: the
+ * person's listings, because a form that turned us away for one of them does so for the next.
+ */
+export function formDoor(l: AgentListing, all: readonly AgentListing[], now: number): 'open' | 'card' | 'stuck' {
+  const closed = l.formClosedAt != null || all.some((x) => x.siteId === l.siteId && x.formClosedAt != null && x.formClosedAt > now - FORM_CLOSED_MS)
+  return !closed ? 'open' : formHandedOver(l) ? 'stuck' : 'card'
+}
+
+/** A request for it went out since it was last put up, whether or not anything confirmed that. */
+export const mayHaveGoneOut = (l: Pick<AgentListing, 'submittedAt' | 'returnedAt'>): boolean => l.submittedAt != null && l.submittedAt >= (l.returnedAt ?? 0)
 
 /** Optional store methods for people-search. The Postgres store and the memory store implement them. */
 export interface PeopleSearchAgentStore {
@@ -250,6 +273,8 @@ export interface PeopleSearchAgentStore {
   getListing(userId: string, id: string): Promise<AgentListing | null>
   setListingStatus(userId: string, id: string, status: ListingStatus, extra?: { attempts?: number; retryAt?: number | null; needs?: ListingNeeds | null; submittedAt?: number | null; confirmMailAt?: number | null; recordKnown?: boolean; pickChecked?: boolean; unproven?: true }): Promise<void>
   setListingTask(userId: string, id: string, taskId: string | null): Promise<void>
+  /** Writes down that the site's form turned our browser away, or that the person got it on a card. */
+  noteForm(userId: string, id: string, at: { closedAt?: number; cardAt?: number | null }): Promise<void>
   /** Evidence of an opt-out or confirmation-link attempt (screenshot kept). */
   addOptOutRun(userId: string, listingId: string, run: { kind: 'opt_out' | 'verify'; result: FillResult; dryRun: boolean }): Promise<string>
   /** broker_stats per site, so the best model and the failure rate are known. */
@@ -260,8 +285,8 @@ export interface PeopleSearchAgentStore {
 
 /**
  * Opt-out rounds before Sepia gives up on a listing, and the wait after each failed round: 1, 3 and 7 days, the same
- * as a broker's web form (form-ladder.ts). A site that turns the browser away today often does so for days, and a
- * person is not handed the work after an afternoon. Given up, the listing is `failed` and goes to the operator
+ * as a broker's web form (form-ladder.ts), for forms that did not work. One that asks for a human check or refuses the
+ * browser is not tried again at all: the person gets it on a card (`needs: 'site'`). Given up, the listing is `failed` and goes to the operator
  * (the health check alerts), never to a card.
  */
 export const OPT_OUT_ROUNDS = 4
@@ -271,12 +296,13 @@ export const OPT_OUT_BACKOFF_MS = [DAY_MS, 3 * DAY_MS, 7 * DAY_MS]
 const BIRTH_WORDS: Record<BirthDetail, string> = { birthYear: 'birth year', birthDate: 'date of birth' }
 
 /** How a hand-off reason reads in a sentence ("it needs …"). */
-export const NEEDS_LABEL: Record<ListingNeeds, string> = { phone: 'a phone call', account: 'an account', birthYear: 'your birth year', birthDate: 'your date of birth', pick: 'you to say which record is yours' }
+export const NEEDS_LABEL: Record<ListingNeeds, string> = { phone: 'a phone call', account: 'an account', birthYear: 'your birth year', birthDate: 'your date of birth', pick: 'you to say which record is yours', site: 'your own browser' }
 
 /**
  * One clear task with one action per hand-off reason. Only for what nobody but the person can do: a phone call, an
- * account, a birth detail, saying which record is theirs. An opt-out that keeps failing is not one of them.
- * `sent`: the form had already gone out when the run was stopped, so the card says so.
+ * account, a birth detail, saying which record is theirs, a form that lets only their own browser in. An opt-out that
+ * keeps failing is not one of them.
+ * `sent`: the form went out already, or may have, so the card says so.
  */
 export function handoffTask(reason: ListingNeeds, site: { name: string; domains: string[]; optOutUrl: string }, opts: { sent?: boolean } = {}): { kind: Task['kind']; title: string; body: string; options: string[] } {
   const where = site.optOutUrl !== 'unknown' ? site.optOutUrl : `https://${site.domains[0]}/`
@@ -285,6 +311,13 @@ export function handoffTask(reason: ListingNeeds, site: { name: string; domains:
       return { kind: 'form_blocked', title: `Remove your ${site.name} listing: it needs a phone call`, body: `${site.name} only confirms a removal by calling or texting a phone number, and Sepia has no phone line for you yet. Open ${where}, follow its steps with your listing, and answer the call. A later scan checks whether it is gone.`, options: ['I did it'] }
     case 'account':
       return { kind: 'form_blocked', title: `Remove your ${site.name} listing: it needs an account`, body: `${site.name} only removes listings from inside an account with a password, which Sepia does not create for you yet. Sign in at ${where} and remove the listing. A later scan checks whether it is gone.`, options: ['I did it'] }
+    case 'site':
+      return {
+        kind: 'form_blocked',
+        title: `Send ${site.name}'s removal form yourself`,
+        body: `${site.name} does not let Sepia's browser finish its removal form, and Sepia does not get around that. Your own browser is usually let in. Open the form, use the details below, and send it. If it asks for an email address, use your Sepia address: Sepia then sees the confirmation and takes care of it.${opts.sent ? ' A request may already have gone out, but nothing shows that it worked, so please send the form once more.' : ''}`,
+        options: ['I did it', 'It did not work'],
+      }
     case 'birthYear':
     case 'birthDate': {
       // The explanation comes from the field registry, computed against the catalog.

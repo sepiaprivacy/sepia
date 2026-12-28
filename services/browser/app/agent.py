@@ -10,18 +10,20 @@ import tempfile
 import time
 from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from .config import OPENROUTER_BASE_URL, Settings, provider_preferences, redact
 from browser_use import Agent, BrowserSession
+from browser_use.dom.views import DEFAULT_INCLUDE_ATTRIBUTES
 from browser_use.llm.openai.chat import ChatOpenAI
 
-from .answer import PageAnswer, found_line, look, name_sent, quote, read_answer, searched_place
+from .answer import PageAnswer, PageView, check_page, found_line, human_check, human_check_page, in_the_way, look, name_sent, quote, read_answer, searched_place, turned_away
 from .domains import allowed_domains, host_allowed, on_domains, resolves_privately, search_allowed_domains
-from .evidence import clean, confirmation_sentence, link_expired, page_text, quote_in_values, quote_on_page, reads_as_confirmation, reads_as_failure
+from .evidence import bad_news, clean, confirmation_sentence, link_expired, page_text, quote_in_values, quote_on_page, reads_as_confirmation, reads_as_failure
 from .guard import challenge_cleared, challenge_present, GuardedTools, JobBudget
 from .meter import Meter, MeteredOpenRouter, meter_of
-from .models import ID_DEMANDS, JobKind, ListingPage, FillRequest, FillResult, FormOutcome, Missing, SearchCandidate, SearchOutcome, SearchProof, SearchRequest, SearchResult, Why
+from .models import ID_DEMANDS, JobKind, ListingPage, FillProof, FillRequest, FillResult, FormOutcome, Missing, SearchCandidate, SearchOutcome, SearchProof, SearchRequest, SearchResult, Why
+from .printed import keep_printed, left_out
 from .prefill import evaluate, prefill_search_form
 from .prompt import FormReport, build_task, system_extension
 from .providers import BrowserProvider, make_provider
@@ -92,6 +94,12 @@ class RunFacts:
 	# Our side failed (the browser did not start, the model never answered): a short fixed reason, else ''.
 	ours: str = ''
 	over_cost: bool = False
+	# The job stopped at a human check, and nothing on it was touched (guard.py, or the first look at the page).
+	stopped_at_check: bool = False
+	# What the final page is, when it is a human check or a refusal and nothing else (answer.in_the_way).
+	page_kind: Literal['captcha_failed', 'blocked'] | None = None
+	# The run ended before a sign-up, a login or a payment, which code refused (walls.py).
+	wall: Literal['account', 'payment'] | None = None
 
 
 @dataclass
@@ -153,8 +161,21 @@ def decide_outcome(f: RunFacts) -> Decision:
 	confirmation = ''
 	reason = ''
 	missing: tuple[Missing, ...] = ()
-	if f.report is not None:
-		outcome: FormOutcome = f.report.outcome
+	if f.stopped_at_check:
+		outcome: FormOutcome = 'captcha_failed'
+		notes.append('The site asks for a human check. Nothing on it was touched.')
+	elif f.report is None and not f.ours and f.page_kind == 'blocked' and not f.submit_pressed:
+		outcome = 'blocked'
+		reason = 'refused'
+		notes.append('The site refused to show the page.')
+	elif f.wall and not f.submit_pressed and not f.ours and (f.report is None or f.report.outcome in ('submitted', 'failed', 'not_found', 'blocked')):
+		# Code saw the wall, so it says what is missing, whatever the model reports.
+		outcome = 'blocked'
+		reason = 'missing_data'
+		missing = (f.wall,)
+		notes.append(f'The site wants {"an account" if f.wall == "account" else "a payment"} there. Nothing was sent.')
+	elif f.report is not None:
+		outcome = f.report.outcome
 		missing = tuple(dict.fromkeys(f.report.missing))
 		quote = f.report.confirmation.strip()
 		if outcome == 'submitted' and f.kind == 'confirm' and link_expired(f.page_text):
@@ -180,6 +201,10 @@ def decide_outcome(f: RunFacts) -> Decision:
 			reason = 'missing_data'
 		elif outcome == 'failed' and f.kind == 'confirm' and link_expired(f.page_text):
 			reason = 'link_expired'
+		elif f.page_kind and not missing and outcome in ('failed', 'blocked', 'not_found'):
+			# What the last page is, read by code, says more than the model's word for it.
+			outcome = f.page_kind
+			reason = 'refused' if outcome == 'blocked' else ''
 		if outcome in ('blocked', 'needs_id') and not reason:
 			reason = 'id_demanded' if outcome == 'needs_id' else 'missing_data' if missing else 'blocked'
 		if missing:
@@ -192,10 +217,9 @@ def decide_outcome(f: RunFacts) -> Decision:
 		outcome = 'unavailable'
 		reason = f.ours
 		notes.append('The browser service could not run this job; the site was not at fault.')
-	elif f.challenge_on_page or (f.captcha_on_page and not f.submit_pressed):
+	elif f.challenge_on_page or f.page_kind == 'captcha_failed' or (f.captcha_on_page and not f.submit_pressed):
 		# A human check still showing is what stopped the run, whatever was clicked on the way.
 		outcome = 'captcha_failed'
-		reason = 'human_check'
 		notes.append('Agent did not finish; a CAPTCHA is still on the page.')
 	elif f.submit_pressed:
 		outcome = 'unconfirmed'
@@ -209,6 +233,8 @@ def decide_outcome(f: RunFacts) -> Decision:
 		outcome = 'failed'
 		reason = 'cost_limit' if f.over_cost else 'timeout' if f.timed_out else 'no_report'
 		notes.append('Agent did not finish.')
+	if outcome == 'captcha_failed':
+		reason = 'human_check'
 	if f.over_cost:
 		notes.append('Stopped at the ceiling for one job (model cost or tokens).')
 	if f.timed_out:
@@ -307,15 +333,40 @@ async def _read_confirmation(session: BrowserSession, req: FillRequest) -> tuple
 	return True, None
 
 
+async def _open_form(session: BrowserSession, url: str) -> bool:
+	"""Open the form's page in code, so a human check or a refusal is seen before any model is asked. Never raises."""
+	try:
+		await asyncio.wait_for(session.navigate_to(url), timeout=45)
+		return True
+	except Exception:
+		log.warning('could not open the form page in code; the agent will try')  # the traceback can carry the CDP address
+		return False
+
+
+async def _in_the_way(session: BrowserSession) -> PageAnswer | None:
+	"""What stops the job on this page: a human check that did not go away by itself, or a refusal. Never raises."""
+	try:
+		if not await challenge_cleared(session, present=check_page):
+			return in_the_way(await look(session))
+		found = in_the_way(await look(session))
+		return found if found is not None and found.kind == 'blocked' else None
+	except Exception:
+		log.warning('could not look at the page before the agent')
+		return None
+
+
 async def run_fill(req: FillRequest, settings: Settings, llm: Any | None = None) -> FillResult:
 	"""Run one job end to end. Never raises: every failure becomes a FillResult."""
 	started = time.monotonic()
+	started_at = int(time.time() * 1000)
 	model = req.model or settings.model
 	own_mode = settings.provider == 'own'
 	meter = Meter()
-	tools = GuardedTools(req.values, own_mode=own_mode, person_wait_seconds=settings.person_wait_seconds, watch=str(req.identify.get('name') or '') or None, record=wanted_record(req.identify, req.values))
+	view = PageView()  # the last look at the page
+	stopped: PageAnswer | None = None  # what stood in the way before any agent ran
+	tools = GuardedTools(req.values, own_mode=own_mode, person_wait_seconds=settings.person_wait_seconds, watch=str(req.identify.get('name') or '') or None, record=wanted_record(req.identify, req.values), form_start=req.url)
 
-	def result(outcome: FormOutcome, notes: str, *, final_url: str | None = None, shot: str | None = None, steps: int = 0, confirmation: str = '', reason: str = '', missing: tuple[Missing, ...] = ()) -> FillResult:
+	def result(outcome: FormOutcome, notes: str, *, final_url: str | None = None, shot: str | None = None, steps: int = 0, confirmation: str = '', reason: str = '', missing: tuple[Missing, ...] = (), answer: str = '') -> FillResult:
 		return FillResult(
 			outcome=outcome,
 			finalUrl=final_url,
@@ -333,6 +384,18 @@ async def run_fill(req: FillRequest, settings: Settings, llm: Any | None = None)
 			costUsd=meter.cost_usd,
 			promptTokens=meter.prompt_tokens,
 			completionTokens=meter.completion_tokens,
+			proof=FillProof(
+				startUrl=req.url,
+				finalUrl=final_url if final_url and final_url.startswith('http') else None,
+				pageTitle=quote(view.title),
+				startedAt=started_at,
+				finishedAt=int(time.time() * 1000),
+				answer=quote(answer),
+				httpStatus=view.status or None,
+				browser=settings.provider,
+				pressedAt=tools.pressed_at if tools.submit_pressed else None,
+				humanCheck=outcome == 'captcha_failed',
+			),
 		)
 
 	if settings.block_private and await asyncio.to_thread(resolves_privately, req.url):
@@ -363,8 +426,8 @@ async def run_fill(req: FillRequest, settings: Settings, llm: Any | None = None)
 	text = ''
 	challenge = False
 
-	async def over_ceiling() -> bool:
-		return meter.over_ceiling
+	async def must_stop() -> bool:
+		return meter.over_ceiling or tools.check_seen
 
 	try:
 		session = await provider.open(workdir, domains, req.timeoutSeconds)
@@ -375,15 +438,21 @@ async def run_fill(req: FillRequest, settings: Settings, llm: Any | None = None)
 		initial_actions = [{'navigate': {'url': req.url, 'new_tab': False}}]
 		if req.kind == 'confirm':
 			page_open, read = await _read_confirmation(session, req)
-			if page_open:
-				initial_actions = []
-			# Code read the page and no agent runs, so no action would record it. Without the page, the caller is
-			# not told how many people of that name it showed, and a plain "confirmed" would count for nothing.
-			if read is not None and req.identify:
+		else:
+			page_open = await _open_form(session, req.url)
+		if page_open:
+			initial_actions = []
+			# Opened by code, so no action of an agent records it. Without this page the caller is not told how many
+			# people of that name it showed, and a record chosen from its list could not be checked.
+			if req.identify:
 				await tools.remember_page(session)
-		if read is None:
+			if read is None:
+				stopped = await _in_the_way(session)
+				if own_mode and stopped is not None and stopped.kind == 'captcha_failed':
+					stopped = None  # the person at the computer may pass it: the agent calls them
+		if read is None and stopped is None:
 			agent = Agent(
-				task=build_task(req, settings.captcha_attempts, own_mode),
+				task=build_task(req, own_mode),
 				llm=llm,
 				browser_session=session,
 				tools=tools,
@@ -399,11 +468,11 @@ async def run_fill(req: FillRequest, settings: Settings, llm: Any | None = None)
 				enable_signal_handler=False,
 				generate_gif=False,
 				file_system_path=str(workdir / 'agent-fs'),
-				register_should_stop_callback=over_ceiling,
+				register_should_stop_callback=must_stop,
 			)
 			agent.tools.set_coordinate_clicking(settings.coordinate_clicks)
 
-			budget = JobBudget(max(10, req.timeoutSeconds - _EVIDENCE_RESERVE))
+			budget = JobBudget(max(10, req.timeoutSeconds - _EVIDENCE_RESERVE - (time.monotonic() - started)))
 			tools.set_budget(budget)
 			try:
 				await _run_with_budget(agent.run(max_steps=settings.max_steps), budget)
@@ -421,6 +490,7 @@ async def run_fill(req: FillRequest, settings: Settings, llm: Any | None = None)
 			if opened and session is not None:
 				text = await page_text(session)
 				challenge = await challenge_present(session)
+				view = await _last_look(session)
 			final_url, shot, captcha_on_page = await _evidence(session)
 		finally:
 			await _close_provider(provider)
@@ -432,6 +502,7 @@ async def run_fill(req: FillRequest, settings: Settings, llm: Any | None = None)
 	# Ours, not the site's: the browser never started, or the model never answered (no key, no credit, provider down).
 	ours = 'browser_error' if not opened else 'model_error' if meter.provider_down else 'browser_error' if error and answered == 0 else ''
 
+	last = in_the_way(view)
 	d = decide_outcome(
 		RunFacts(
 			report=report,
@@ -450,10 +521,13 @@ async def run_fill(req: FillRequest, settings: Settings, llm: Any | None = None)
 			steps=answered,
 			ours=ours,
 			over_cost=meter.over_ceiling,
+			stopped_at_check=tools.check_seen or (stopped is not None and stopped.kind == 'captcha_failed'),
+			wall=tools.wall,
+			page_kind=last.kind if last is not None and last.kind in ('captcha_failed', 'blocked') else None,  # type: ignore[arg-type]
 		)
 	)
 	notes = d.notes if not meter.last_error or d.outcome == 'submitted' else f'{d.notes} Model: {meter.last_error}.'
-	out = result(d.outcome, notes, final_url=final_url, shot=shot, steps=steps, confirmation=d.confirmation, reason=d.reason, missing=d.missing)
+	out = result(d.outcome, notes, final_url=final_url, shot=shot, steps=steps, confirmation=d.confirmation, reason=d.reason, missing=d.missing, answer=_deciding_sentence(d, view, text))
 	# What code saw, whatever the model says: the values that were typed, and what the pages printed.
 	out.typedKeys = sorted(tools.typed_keys)
 	# Only when every page of the run was read: a page nobody saw may have been the one with the list of people.
@@ -468,6 +542,28 @@ async def run_fill(req: FillRequest, settings: Settings, llm: Any | None = None)
 	# list of people was there and the run reached for the wrong one.
 	out.otherRecordClicks = tools.refused_records
 	return out
+
+
+async def _last_look(session: BrowserSession) -> PageView:
+	"""The page the job ends on, for its proof. Never raises."""
+	try:
+		return await asyncio.wait_for(look(session), timeout=10)
+	except Exception:
+		log.warning('could not look at the last page for the proof')
+		return PageView()
+
+
+def _deciding_sentence(d: Decision, view: PageView, text: str) -> str:
+	"""The page's own words that go with the outcome, or ''. Never the model's."""
+	if d.outcome == 'submitted':
+		return d.confirmation
+	if d.outcome == 'captcha_failed':
+		check = human_check(view)
+		return check.text if check else ''
+	if d.reason == 'refused':
+		refusal = turned_away(view)
+		return refusal.text if refusal else ''
+	return bad_news(text) if d.reason == 'link_expired' else ''
 
 
 def _supplied(values: dict[str, str | list[str]]) -> tuple[str, ...]:
@@ -487,16 +583,14 @@ async def _close_provider(provider: BrowserProvider) -> None:
 LISTING_PAUSE_SECONDS = 2.0
 
 
-# A search that ended like this never got its answer from the site, so another browser may still get one.
-_TRY_ELSEWHERE = ('blocked', 'captcha_failed', 'failed')
 # Not worth starting another browser with less time than this left.
 _MIN_ATTEMPT_SECONDS = 60
 
 
 async def run_search(req: SearchRequest, settings: Settings, llm: Any | None = None) -> SearchResult:
-	"""Search one site with BROWSER_PROVIDER, then with each of BROWSER_SEARCH_FALLBACKS while the site turns us away.
-	All attempts share the request's one time budget. Only searches move on: they read and change nothing, while a form
-	that may already have been submitted must never be sent twice. Never raises."""
+	"""Search one site with BROWSER_PROVIDER. When that browser does not even start, BROWSER_SEARCH_FALLBACKS are tried in
+	order, within the request's one time budget. Once a browser has reached the site, its answer stands: a site that
+	refuses it or asks for a human check is never tried again with another one. Never raises."""
 	started = time.monotonic()
 	if req.readUrls:
 		return await _read_listings(req, settings)
@@ -509,7 +603,7 @@ async def run_search(req: SearchRequest, settings: Settings, llm: Any | None = N
 		res = await _search_once(attempt, replace(settings, provider=name), llm)
 		tried.append(name)
 		log.info('search with %s browser -> %s', name, res.outcome)
-		if res.outcome not in _TRY_ELSEWHERE:
+		if res.reason != 'browser_error':
 			break
 	if len(tried) > 1:
 		res = res.model_copy(update={'notes': f'{res.notes} (browsers tried: {", ".join(tried)})'[-_NOTES_MAX:], 'seconds': round(time.monotonic() - started, 1)})
@@ -563,8 +657,8 @@ async def _search_once(req: SearchRequest, settings: Settings, llm: Any | None =
 	if llm is not None:
 		meter = meter_of(llm, settings.max_cost_usd, settings.max_tokens)
 
-	async def over_ceiling() -> bool:
-		return meter.over_ceiling
+	async def must_stop() -> bool:
+		return meter.over_ceiling or tools.check_seen
 
 	workdir = Path(tempfile.mkdtemp(prefix='sepia-search-'))
 	provider = make_provider(settings, req.cloudCredentials)
@@ -595,16 +689,21 @@ async def _search_once(req: SearchRequest, settings: Settings, llm: Any | None =
 				read = await read_results(session, req)
 				if not read:
 					said = await read_answer(session, req, searched_place(req, typed), name_sent(req, typed))
-			# A page that plainly says "no results" for this name needs no model to say it again.
-			if not read and use_ai and said.kind != 'none':
+			# A page that plainly says "no results" for this name needs no model to say it again, and a refusal or a
+			# human check ends the search. Only at the person's own computer may the agent call them to pass a check.
+			settled = said.kind in ('none', 'blocked') or (said.kind == 'captcha_failed' and not own_mode)
+			if not read and use_ai and not settled:
+				await tools.remember_links(session)
 				agent = Agent(
-					task=build_search_task(req, settings.captcha_attempts, own_mode),
+					task=build_search_task(req, own_mode),
 					llm=llm,
 					browser_session=session,
 					tools=tools,
 					use_vision=True,
 					use_judge=False,
 					extend_system_message=search_system_extension(own_mode),
+					# Without it the model never sees where a link leads, and has to make a listing's address up.
+					include_attributes=[*DEFAULT_INCLUDE_ATTRIBUTES, 'href'],
 					initial_actions=initial_actions,
 					directly_open_url=False,
 					max_failures=3,
@@ -614,7 +713,7 @@ async def _search_once(req: SearchRequest, settings: Settings, llm: Any | None =
 					enable_signal_handler=False,
 					generate_gif=False,
 					file_system_path=str(workdir / 'agent-fs'),
-					register_should_stop_callback=over_ceiling,
+					register_should_stop_callback=must_stop,
 				)
 				agent.tools.set_coordinate_clicking(settings.coordinate_clicks)
 				# Half the budget for searching; the rest is for the listing screenshots.
@@ -634,6 +733,9 @@ async def _search_once(req: SearchRequest, settings: Settings, llm: Any | None =
 		if session is not None and opened and agent is not None:
 			typed |= tools.typed_keys | set(tools.filled)
 			said = await read_answer(session, req, searched_place(req, typed), name_sent(req, typed))
+			if tools.check_seen and said.kind is None:
+				# The check sat in the site's own search form, on a page with other words on it.
+				said = replace(said, kind='captcha_failed', why='captcha_box')
 		final_url, shot, _ = await _evidence(session)
 
 		report: SearchReport | None = SearchReport(outcome='found', candidates=read, notes='Read from the results page.') if read else None
@@ -643,6 +745,18 @@ async def _search_once(req: SearchRequest, settings: Settings, llm: Any | None =
 				report = out if isinstance(out, SearchReport) else None
 			except Exception:
 				report = None
+			if report is not None:
+				if session is not None and opened:
+					await tools.remember_links(session)
+				# The model reads, the page decides: what no page printed beside that link is not a finding.
+				held = [keep_printed(c, final_url or req.url, tools.printed) for c in report.candidates]
+				if not all(held):
+					log.warning('dropped %d listing(s) a model reported that no page printed', held.count(None))
+				kept_reports = [c for c in held if c]
+				more = left_out(*req.inputs.names(), tools.printed, kept_reports) if report.outcome in ('found', 'none', 'failed') else []
+				if more:
+					log.warning('the model left out %d listing(s) of that name that the page shows', len(more))
+				report = report.model_copy(update={'candidates': [*kept_reports, *more], **({'outcome': 'found'} if more else {})})
 		steps = agent.history.number_of_steps() if agent is not None else 0
 		kept = clean_candidates(report.candidates, final_url or req.url, req.domains, req.maxCandidates) if report else []
 
@@ -650,10 +764,11 @@ async def _search_once(req: SearchRequest, settings: Settings, llm: Any | None =
 			said = await _what_found_it(session, kept[0].name)
 		# Code, not the model, opens each listing and takes its screenshot.
 		candidates: list[SearchCandidate] = []
+		closed: Literal['captcha_failed', 'blocked'] | None = None  # a listing's page did not let us in: no more of them are opened
 		for c in kept:
 			listing_shot: str | None = None
-			if session is not None and len(candidates) < req.maxScreenshots and time.monotonic() < deadline - 10:
-				listing_shot = await _listing_screenshot(session, c.listing_url, req.domains)
+			if session is not None and closed is None and len(candidates) < req.maxScreenshots and time.monotonic() < deadline - 10:
+				listing_shot, closed = await _visit(session, c.listing_url, req.domains)
 			candidates.append(SearchCandidate(listingUrl=c.listing_url, name=c.name, age=c.age, locations=c.locations, relatives=c.relatives, phones=c.phones, screenshot=listing_shot))
 	finally:
 		await _close_provider(provider)
@@ -675,7 +790,7 @@ async def _search_once(req: SearchRequest, settings: Settings, llm: Any | None =
 		elif outcome == 'failed':
 			opened_page = bool(final_url and final_url.startswith('http'))
 			why = 'broke' if error else 'not_opened' if not opened_page else 'timed_out' if timed_out else said.why or 'no_answer'
-	return result(outcome, notes, candidates=candidates, final_url=final_url, shot=shot, steps=steps, reason=ours, why=why)
+	return result(outcome, notes, candidates=candidates, final_url=final_url, shot=shot, steps=steps, reason=ours, why=why).model_copy(update={'listingsClosed': closed})
 
 
 async def _what_found_it(session: BrowserSession, name: str) -> PageAnswer:
@@ -710,10 +825,12 @@ _PAGE_TEXT_MAX = 6000
 
 async def _read_listings(req: SearchRequest, settings: Settings) -> SearchResult:
 	"""Open listing pages of one site and return what they show. Plain code: nothing is typed, clicked or sent to a
-	model. Pages behind a human check, off the site, or on an opt-out, account or payment address are left out."""
+	model. Pages off the site, or on an opt-out, account or payment address, are left out. A human check or a refusal ends
+	the visit: that page and those after it are not read."""
 	started = time.monotonic()
 	pages: list[ListingPage] = []
 	error: str | None = None
+	turned: Literal['captcha_failed', 'blocked'] | None = None
 	workdir = Path(tempfile.mkdtemp(prefix='sepia-read-'))
 	provider = make_provider(settings, req.cloudCredentials)
 	try:
@@ -725,8 +842,10 @@ async def _read_listings(req: SearchRequest, settings: Settings) -> SearchResult
 				break
 			if settings.block_private and await asyncio.to_thread(resolves_privately, url):
 				continue
-			shot = await _listing_screenshot(session, url, req.domains)
-			if shot is None or not await challenge_cleared(session):
+			shot, turned = await _visit(session, url, req.domains)
+			if turned is not None:
+				break
+			if shot is None:
 				continue
 			text = await evaluate(session, 'document.body ? document.body.innerText : ""')
 			pages.append(ListingPage(url=url, finalUrl=await _final_url(session), text=str(text or '')[:_PAGE_TEXT_MAX], screenshot=shot))
@@ -736,7 +855,10 @@ async def _read_listings(req: SearchRequest, settings: Settings) -> SearchResult
 	finally:
 		await _close_provider(provider)
 		shutil.rmtree(workdir, ignore_errors=True)
-	return SearchResult(outcome='found' if pages else 'failed', candidates=[], finalUrl=None, screenshot=None, notes=error or f'Read {len(pages)} of {len(req.readUrls)} listing pages.', steps=0, model='', seconds=round(time.monotonic() - started, 1), pages=pages)
+	notes = f'Read {len(pages)} of {len(req.readUrls)} listing pages.'
+	if turned is not None:
+		notes += ' Then the site asked for a human check.' if turned == 'captcha_failed' else ' Then the site refused.'
+	return SearchResult(outcome='found' if pages else turned or 'failed', candidates=[], finalUrl=None, screenshot=None, notes=error or notes, steps=0, model='', seconds=round(time.monotonic() - started, 1), pages=pages)
 
 
 async def _final_url(session: BrowserSession) -> str | None:
@@ -747,20 +869,26 @@ async def _final_url(session: BrowserSession) -> str | None:
 		return None
 
 
-async def _listing_screenshot(session: BrowserSession, url: str, domains: list[str]) -> str | None:
+async def _visit(session: BrowserSession, url: str, domains: list[str]) -> tuple[str | None, Literal['captcha_failed', 'blocked'] | None]:
+	"""Open a listing's page: its screenshot, or why the site did not show it. A check that goes away by itself is waited
+	for, untouched. (None, None): not a page that may be opened, or it could not be."""
 	if not on_domains(url, domains) or forbidden_for_search(url):
-		return None
+		return None, None
 	try:
 		await asyncio.sleep(LISTING_PAUSE_SECONDS)
 		await asyncio.wait_for(session.navigate_to(url), timeout=30)
 		landed = await asyncio.wait_for(session.get_current_page_url(), timeout=10)
 		if not on_domains(landed, domains) or forbidden_for_search(landed):
-			return None
+			return None, None
+		if not await challenge_cleared(session, present=human_check_page):
+			return None, 'captcha_failed'
+		if turned_away(await asyncio.wait_for(look(session), timeout=8)) is not None:
+			return None, 'blocked'
 		png = await asyncio.wait_for(session.take_screenshot(format='png'), timeout=15)
-		return base64.b64encode(png).decode('ascii')
+		return base64.b64encode(png).decode('ascii'), None
 	except Exception:
 		log.warning('could not screenshot a listing', exc_info=True)
-		return None
+		return None, None
 
 
 def _model_steps(agent: Agent | None) -> int:

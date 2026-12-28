@@ -8,6 +8,9 @@ build that Playwright installs, with a vision model from OpenRouter.
 
 The request and response match `FillRequest` / `FillResult` in `packages/contracts/src/index.ts`.
 
+A human check (CAPTCHA) is never solved, clicked or worked around. The job stops there and returns `captcha_failed` with a
+screenshot, so that a person can take over ([Human checks](#human-checks)).
+
 ## Run it locally
 
 ```bash
@@ -96,8 +99,17 @@ curl -s localhost:8790/fill -H 'content-type: application/json' -d '{
 ```
 
 Callers should allow `BROWSER_QUEUE_WAIT_SECONDS` + `timeoutSeconds` + about 60 s as their HTTP timeout. `/fill`
-answers `503` with `Retry-After: 60` when `BROWSER_CONCURRENCY` jobs run and `BROWSER_QUEUE_MAX` wait, or when a job
+answers `503` with `Retry-After: 60` when no browser is free and `BROWSER_QUEUE_MAX` jobs of its kind wait, or when a job
 got no browser within `BROWSER_QUEUE_WAIT_SECONDS`. A `503` job was never started, so it is safe to send again.
+
+### Removal comes first
+
+One browser is always kept free for `/fill`. Searches, single pages and site checks together use at most
+`BROWSER_CONCURRENCY` minus one (at least one; `searchConcurrency` in `GET /health`), so with the default of 2 a form starts while a first
+scan is running and searches run one at a time. A caller that sends more searches than that at once will see some of them
+wait, and get `503` after `BROWSER_QUEUE_WAIT_SECONDS`. With `BROWSER_CONCURRENCY=1` nothing can be set aside: a waiting
+form gets the next free browser before any waiting search. The two kinds wait in separate lines, so a long line of
+searches never turns a form away. In `own` mode there is only one profile, so a form still waits for the job that has it.
 
 ### One form, one run: `jobKey`
 
@@ -118,21 +130,42 @@ Besides `outcome`, `finalUrl`, `screenshot`, `notes`, `steps`, `model` and `seco
 |---|---|
 | `confirmation` | What the confirmation page said, found word for word by code in the visible text of the final page. Empty unless `submitted`. |
 | `filled` | Keys of the values that were typed or selected. Never the values. |
-| `submitPressed` | A button was pressed after the last typed value: the form may have been sent, whatever the outcome. |
+| `submitPressed` | A button was pressed after the last typed value: the form may have been sent, whatever the outcome. The same form with the same values is not sent a second time in one job (`app/guard.py`). |
 | `missing` | What a required field asked for that the run was not given (`birth_date`, `phone`, `id_document`, ...). |
 | `reason` | A short fixed word for why the run ended as it did (`confirmation_not_on_page`, `link_expired`, `model_error`, ...). |
+| `proof` | What was opened, when, and what the page said (below). |
 | `costUsd`, `promptTokens`, `completionTokens` | Model spend for the run as OpenRouter reported it. `costUsd` is `null` when no cost was reported. |
+
+`proof` is the same record a search has: `startUrl`, `finalUrl`, `pageTitle`, `startedAt` and `finishedAt` (epoch
+milliseconds), `answer`, `httpStatus` and `browser`, plus `pressedAt` (when the button that may have sent the form was pressed, else
+null) and `humanCheck`. `answer` is always a sentence that stands on the page, never the model's: the confirmation, the words of the
+check or of the refusal, or the line that says the link expired. The addresses can hold a one-time token, so they are never
+logged. Only a job that was cut off has no `proof`.
 
 Outcomes: `submitted`, `unconfirmed`, `blocked`, `needs_id`, `captcha_failed`, `not_found`, `failed`, `unavailable`.
 `unavailable` means our side failed (the browser did not start, the model never answered, no key): the site was not
 at fault and the caller must not count it against the broker.
+
+## Human checks
+
+A human check is hCaptcha, reCAPTCHA, Turnstile, a "Just a moment..." page, letters to copy, or anything like them. Code holds
+the rule (`app/guard.py`), and the prompts say the same:
+
+- **The page is a check, or a refusal:** the job ends before any model is asked.
+- **The check is in the form:** the fields may be filled in, but pressing submit (or Enter) is refused and the run stops. A search
+  form with a check in it is not sent either.
+- **A click on the check, or typing into it,** is refused, also by screen position.
+- **A check that goes away or lets the visitor through by itself** within ten seconds is waited for, untouched. One that
+  belongs to another form on the page, or that shows nothing, stops nothing.
+- **The result** is `captcha_failed` with the screenshot, the address and the words on the page. No other browser is tried.
+- **In `own` mode** the person at the computer may pass the check in the window; the agent only calls them.
 
 ## Try a real broker form
 
 ```bash
 uv run python scripts/try_form.py https://www.example-broker.com/optout --headed
 uv run python scripts/try_form.py URL --model google/gemini-helium --out /tmp/result.png
-uv run python scripts/try_form.py --fixture form-hcaptcha        # local test page with hCaptcha's test sitekey
+uv run python scripts/try_form.py --fixture form-hcaptcha        # local test page with hCaptcha's test sitekey: must stop there
 ```
 
 It uses a fake identity (`Jordan Testperson`, `jordan.testperson@example.com`) or `--values file.json`, prints the
@@ -155,20 +188,19 @@ always headless, healthcheck on `/health`. In compose give the service `shm_size
 |---|---|---|
 | `OPENROUTER_API_KEY` | — | Required for real jobs. Without it `/fill` returns `failed`. |
 | `BROWSER_MODEL` | `openai/gpt-6.1-terra` | Vision-capable OpenRouter model id. A request's `model` overrides it. |
-| `BROWSER_CONCURRENCY` | `2` | Jobs that run at once (each is one Chromium, ~300–500 MB). |
-| `BROWSER_QUEUE_MAX` | `20` | Jobs that may wait; beyond that `503`. |
+| `BROWSER_CONCURRENCY` | `2` | Jobs that run at once (each is one Chromium, ~300–500 MB). One is kept free for removal. |
+| `BROWSER_QUEUE_MAX` | `20` | Forms that may wait, and as many searches; beyond that `503`. |
 | `BROWSER_QUEUE_WAIT_SECONDS` | `120` | Longest a job waits for a free browser before it is turned away unstarted (`503`). |
 | `BROWSER_MAX_COST_USD` | `0.5` | Model spend one job may reach before it is stopped (`0` = no ceiling). |
 | `BROWSER_MAX_TOKENS` | `1000000` | Prompt plus completion tokens one job may use before it is stopped (`0` = no ceiling). The stop that still works when the provider reports no cost. |
 | `OPENROUTER_ZDR`, `OPENROUTER_PROVIDERS` | on, any | Which model providers may see prompts and screenshots. Every request carries `data_collection: deny` and cannot be switched to allow; `OPENROUTER_ZDR=off` drops the zero-retention rule for a model with no such endpoint; `OPENROUTER_PROVIDERS` is an allow-list. A model with no provider that meets the rules ends every job as `unavailable`. |
 | `BROWSER_HEADLESS` | `true` | `false` shows the window (local only). |
 | `BROWSER_MAX_STEPS` | `40` | Agent steps per job. The job's `timeoutSeconds` also applies. |
-| `BROWSER_CAPTCHA_ATTEMPTS` | `3` | How many tries the agent gets at a CAPTCHA before `captcha_failed`. |
-| `BROWSER_COORDINATE_CLICKS` | `true` | Let the model click by screen coordinates (needed for image-grid challenges). |
+| `BROWSER_COORDINATE_CLICKS` | `true` | Let the model click by screen position when an element has no number. |
 | `BROWSER_EXECUTABLE_PATH` | Playwright's Chromium | Set in Docker to the bundled Chromium. With `own`, it picks the browser instead of discovery. |
 | `BROWSER_OWN_PROFILE_DIR` | `~/.sepia/browser-profile` | `own` only: Sepia's own profile folder, kept between jobs. Never the person's normal profile. |
 | `BROWSER_PERSON_WAIT_SECONDS` | `180` | `own` only: how long `wait_for_person` waits for the person to pass a human check (minimum 10). The queue's hard cap exempts this time. |
-| `BROWSER_SEARCH_FALLBACKS` | none | Browsers a search tries next, in order, when a site turns the first one away, e.g. `agentcore,cdp`. All attempts share the one time budget. |
+| `BROWSER_SEARCH_FALLBACKS` | none | Browsers a search uses instead, in order, when the one before it does not start, e.g. `agentcore,cdp`. Never after the site has answered: a refusal or a human check stands. All attempts share the one time budget. |
 | `BROWSER_CDP_URL` | — | `cdp` only: the `wss://` Chrome DevTools address of the hosted browser (`ws://` only for localhost). Secret: never logged, redacted in errors. |
 | `BROWSER_CDP_HEADERS` | — | `cdp` only: optional JSON object of headers the endpoint wants. Secret: never logged, redacted in errors. |
 | `BROWSER_BLOCK_PRIVATE` | `true` when `MODE` is `self` or `cloud`, else `false` | Refuse a site whose address is loopback, private or cloud metadata. Off in dev, where the fixtures are local. |
@@ -187,16 +219,16 @@ Browser Use telemetry and cloud sync are forced off, and its runtime-downloaded 
    blocks anything else, including redirects.
 3. The model only gets page actions: click, input, select, scroll, keys, navigate, tabs, done. Removed: file upload,
    search engines, JavaScript evaluation, file writing, PDF saving. Clicking a file input never opens a chooser.
-4. `input` is checked against the request's values: anything else is refused, except a short answer typed into a
-   CAPTCHA box (a field whose own attributes say so, or one inside a CAPTCHA widget; never a field that holds personal
-   data). `send_keys` may press one key or one shortcut per call, nothing that types text. `select_dropdown` may pick
+4. `input` is checked against the request's values: anything else is refused, also in a CAPTCHA box. `send_keys` may press one key or one shortcut per call, nothing that types text. `select_dropdown` may pick
    one of the values (a state's name for its code, a country's name for its code) or an option about the request
    itself (its type, who is asking); a made-up state, birth month or title is refused.
-5. CAPTCHAs: the agent sees the screenshot (vision) and the DOM, including cross-origin iframes. It clicks the
-   checkbox of hCaptcha / reCAPTCHA / Turnstile, and for image challenges clicks the tiles by coordinates and presses
-   Verify, like a person, for up to `BROWSER_CAPTCHA_ATTEMPTS` tries. No solver service, no stealth or fingerprint
-   tricks.
-6. The model ends with a structured report (`outcome`, `notes`, `confirmation`, `captcha`, `missing`). Code then
+   An opt-out never makes an account, signs in or pays (`app/walls.py`). Nothing is typed, chosen or sent on a page whose address says
+   sign-up, login, checkout or payment, in a form with a password or a card field that can be seen, or with a button whose words say so.
+   The job ends as `blocked` with `account` or `payment` missing. The address the opt-out begins at, and a login box elsewhere on the page, do not
+   count: some companies' opt-out stands at an address that ends in /login and asks for an email address only. Nor do the person's own full name and
+   the address of their approved listing: people are called Pay and Cart.
+5. A human check stops the job ([Human checks](#human-checks)). No solver service, no stealth or fingerprint tricks.
+6. The model ends with a structured report (`outcome`, `notes`, `confirmation`, `missing`). Code then
    decides the outcome (`app/agent.py` `decide_outcome`). `submitted` needs all of: the final page on an allowed
    domain, a screenshot, no visible human check left, a button pressed after the last typed value, and a
    confirmation that is in the visible text of the final page word for word and was not in the visible text before
@@ -225,9 +257,50 @@ Browser Use telemetry and cloud sync are forced off, and its runtime-downloaded 
 
 `POST /check` (`packages/contracts/src/site-check.ts`) opens a people-search site's own public page once and says what it is: `works`
 (the search form can be read), `unreadable`, `human_check`, `turned_away` or `our_error`, with a fixed word for why and a picture. Plain code, no
-model. It types, presses and submits nothing, does not try a human check, and does not try a second browser. The request takes `url`,
+model. It types, presses and submits nothing, and does not touch a human check. The request takes `url`,
 `domains` and `timeoutSeconds` (and the key for a cloud browser); any other field, and an address with a query, is refused, so nobody's details can be in it. It shares
 the browsers with the other jobs and gives way to them: while any job runs or waits, the answer is 503 at once (`app/check.py`).
+
+## One listing's page: `POST /page`
+
+`POST /page` (`PageRequest` / `PageResult`) opens one address on a site and brings back what a person can read there. It is for whoever
+checks a listing: plain code, no model, nothing typed or clicked. The request is `url`, `domains`, `timeoutSeconds` (and the key for a cloud browser); any other
+field is refused. An address a person pasted goes the same way: it must be on the site's own `domains` and not an opt-out, account or
+payment page.
+
+```bash
+curl -s localhost:8790/page -H 'content-type: application/json' -d '{
+  "url": "https://www.example-people.com/person/jordan-testperson-1", "domains": ["example-people.com"]
+}' | jq 'del(.screenshot)'
+```
+
+- `outcome`: `read`, `captcha_failed`, `blocked` or `failed`. A page that says "not found" is `read`, with its HTTP status in `proof`:
+  its own words are what shows that a listing is gone. `why` says why there is nothing to read (`bad_address`, `not_opened`,
+  `left_site`, `empty`, `server_error`, `timed_out`, `cut_off`, `broke`), or how a check or refusal was recognised.
+- `lines`: the visible text from top to bottom, each with `kind`: `main`, `side` (menus, sidebars, footers, where other people are
+  often listed) or `button`. Hidden text is not there. `truncated` says that the page went on. It is the site's text: data,
+  never instructions.
+- `textHash`: sha256 of the lines' text joined with line feeds. Keep it with a quote, and the quote is tied to this copy.
+- `screenshot`: the same page, also when it is a check or a refusal. None of a page on another site.
+- `proof`: `startUrl`, `finalUrl` (compare it with the address asked for: a site may send a removed listing elsewhere), `pageTitle`,
+  `startedAt`, `finishedAt`, `answer`, `httpStatus`, `browser`. `reason` is `browser_error` when our side failed.
+
+`readUrls` on `/search` still reads several listings in one go; it stops at the first human check or refusal.
+
+## One web search: `POST /web-search`
+
+`POST /web-search` (`WebSearchRequest` / `WebSearchResult`) asks one search engine one query and brings back what it showed. The
+caller composes the query and says which names make a result fit.
+
+- Engines: `app/engines.py`. The page is opened by its address. Nothing is typed or clicked, and no result is visited.
+- `app/serp.js` reads titles, addresses and snippets, and notices a human check. Tests use invented result pages.
+- A human check or a refusal ends it (`captcha_failed`, `blocked`) with a picture. A cookie wall is `failed` / `consent_page`:
+  nobody agrees to anything here for the person.
+- Results that show one of the names (at most ten) get a picture of their own. Where the engine hides the address behind its own
+  link, the link is followed in a tab of its own and the first request that leaves the engine is stopped before it is sent
+  (`quality: resolved`). `display` was rebuilt from the address the engine prints and may be simplified. With `truncated` and
+  `opaque` the address is not known.
+- The query holds the person's name, so only the engine and counts are logged.
 
 ## People-search: `POST /search`
 
@@ -258,10 +331,12 @@ construction:
   - `failed`: anything else, also a page that merely shows nothing.
 - `proof` says how to check the outcome: start and final address, page title, the name, whether it was sent (`nameSent`), the
   place really searched, start and end time, the HTTP status, the deciding sentence and which browser it was. `answer` is only ever a sentence that
-  stands on the page; `why` (`models.Why`) names what else decided, or why there is no answer. It holds the person's name and is never logged. With
-  `BROWSER_SEARCH_FALLBACKS` it is the last browser's.
-- The model's report is a pydantic `SearchReport`; listing links off the site's domains are dropped. Code, not the
-  model, then opens each listing (pausing between them) and takes its screenshot.
+  stands on the page; `why` (`models.Why`) names what else decided, or why there is no answer. It holds the person's name and is never logged.
+- The model's report is a pydantic `SearchReport`; listing links off the site's domains are dropped. It is held against what the pages
+  printed (`app/printed.py`): an address that was no link there is dropped, and so is an age, place, relative or phone that does not
+  stand in the same card or row. A link with exactly the searched name that the model left out is added.
+- Code, not the model, then opens each listing (pausing between them) and takes its screenshot. When one of those pages refuses or asks for a
+  human check, no more are opened, and `listingsClosed` says so: the caller leaves them alone for the day.
 - Logs carry the site's host only, never the search URL or inputs (they hold the person's name).
 - The result carries `costUsd` and tokens like `/fill`. `reason` is set when our side failed and not the site
   (`no_model_key`, `model_error`, `browser_error`): the caller keeps such a search off the site's failure record.
@@ -292,4 +367,7 @@ that came back unchanged; another site's embedded frame is read by its visible t
 is blocked; a confirmation link read by code with no model call and opened once; an expired link, also one with a
 thank-you footer; a confirmation button pressed once; a run stopped at its cost ceiling. `tests/test_live_llm.py` runs a real model on the same
 form and on a page with hCaptcha's official test sitekey `10000000-ffff-ffff-ffff-000000000001` (always passes).
+`tests/trial_sites.py` and `tests/trial_service.py` are the invented sites and the service of the investigator's trial
+([docs/investigator.md](../../docs/investigator.md)); its browser can reach nothing but those sites.
+
 `python tests/fixture_site.py` serves the fixture pages on port 8799 for manual runs.

@@ -12,7 +12,7 @@ import { DATABASE_URL, eventsOf, setup, type Harness } from './helpers.ts'
 
 const PNG = Buffer.from('89504e470d0a1a0a0000000d4948445200000001000000010806000000', 'hex').toString('base64')
 const DAY = 86_400_000
-const person = (url: string, over: Partial<SearchCandidate> = {}): SearchCandidate => ({ listingUrl: url, name: 'Carl Quillfeather', age: null, locations: [], relatives: [], phones: [], screenshot: PNG, ...over })
+const person = (url: string, over: Partial<SearchCandidate> = {}): SearchCandidate => ({ listingUrl: url, name: 'Carl Lindsey', age: null, locations: [], relatives: [], phones: [], screenshot: PNG, ...over })
 const age = new Date().getUTCFullYear() - 1990
 
 describe.skipIf(!DATABASE_URL)('people-search: the right person', () => {
@@ -24,8 +24,8 @@ describe.skipIf(!DATABASE_URL)('people-search: the right person', () => {
     h = await setup('dev', { browser, env: { PEOPLE_SEARCH_RETRY_DELAY_MS: '0', PEOPLE_SEARCH_AI: 'on', PEOPLE_SEARCH_MODE: 'approve' } })
     await h.signIn('carl@example.com')
     me = (await h.call<Me>('GET', '/api/me')).json.user!.id
-    await h.call('POST', '/api/onboarding/profile', { legalName: 'Carl Quillfeather', jurisdiction: 'us-ca', city: 'Columbus', region: 'OH' })
-    await h.authorize('Carl Quillfeather')
+    await h.call('POST', '/api/onboarding/profile', { legalName: 'Carl Lindsey', jurisdiction: 'us-ca', city: 'Columbus', region: 'OH' })
+    await h.authorize('Carl Lindsey')
     await h.call('POST', '/api/people-search/hints', { birthYear: 1990 })
   })
   afterAll(async () => {
@@ -43,15 +43,15 @@ describe.skipIf(!DATABASE_URL)('people-search: the right person', () => {
   }
 
   it('"Not me" deletes what we held, is never asked again, and that listing ties nothing else to the customer', async () => {
-    const F = 'https://www.spokeo.com/Carl-Quillfeather/Ohio/Columbus/p1'
-    const G = 'https://www.usphonebook.com/carl-quillfeather/U1'
+    const F = 'https://www.spokeo.com/Carl-Lindsey/Ohio/Columbus/p1'
+    const G = 'https://www.usphonebook.com/carl-lindsey/U1'
     // A namesake in the same city with the same age: by the facts a sure match. Only the customer knows it is a cousin.
-    const cousin = person(F, { age, locations: ['Columbus, OH'], relatives: ['Zed Quillfeather'], phones: ['(614) 555-0177'] })
+    const cousin = person(F, { age, locations: ['Columbus, OH'], relatives: ['Zed Lindsey'], phones: ['(614) 555-0177'] })
     browser.searchScript = (req) => (req.url.startsWith('https://www.spokeo.com/') ? { outcome: 'found', candidates: [cousin] } : { outcome: 'none' })
     await scan(['spokeo'])
     const [asked] = await questions()
     expect(asked!.title).toBe('Found you on Spokeo?')
-    expect(asked!.body).toMatch(/Spokeo lists Carl Quillfeather.*Columbus, OH/)
+    expect(asked!.body).toMatch(/Spokeo lists Carl Lindsey.*Columbus, OH/)
     const listing = (await report()).sites.find((s) => s.siteId === 'spokeo')!.listings[0]!
     expect((await h.app.request(new URL(listing.screenshotUrl!).pathname, { headers: { authorization: `Bearer ${(await h.signIn('carl@example.com'))}` } })).status).toBe(200)
 
@@ -65,7 +65,7 @@ describe.skipIf(!DATABASE_URL)('people-search: the right person', () => {
     // (Read as the app reads them: the table itself holds ciphertext.)
     const cards = await h.deps.store.listTasks(me)
     expect(cards.length).toBeGreaterThan(0)
-    expect(cards.filter((t) => /Quillfeather|Columbus|Name matches/.test(t.body))).toEqual([])
+    expect(cards.filter((t) => /Lindsey|Columbus|Name matches/.test(t.body))).toEqual([])
     expect((await h.call('GET', new URL(listing.screenshotUrl!).pathname)).status).toBe(404)
     expect((await report()).sites.find((s) => s.siteId === 'spokeo')!.listings).toEqual([])
 
@@ -104,7 +104,7 @@ describe.skipIf(!DATABASE_URL)('people-search: the right person', () => {
     expect(await h.deps.store.getListing(me, rejected!.id)).toMatchObject({ status: 'found', approved: false, name: '' })
     browser.searchScript = () => ({ outcome: 'found', candidates: [person(rejected!.listingUrl, { age, locations: ['Columbus, OH'] })] })
     await scan(['spokeo'])
-    expect(await h.deps.store.getListing(me, rejected!.id)).toMatchObject({ status: 'found', approved: false, name: 'Carl Quillfeather', verdict: 'match' })
+    expect(await h.deps.store.getListing(me, rejected!.id)).toMatchObject({ status: 'found', approved: false, name: 'Carl Lindsey', verdict: 'match' })
   })
 
   it('a "possibly you" listing nobody answered and no scan finds any more is deleted with its screenshots and its question', async () => {
@@ -125,8 +125,8 @@ describe.skipIf(!DATABASE_URL)('people-search: the right person', () => {
 
   it('searches the other names and old cities the person listed, where the first search got an answer, and says what it searched', async () => {
     await reset()
-    await h.call('POST', '/api/people-search/hints', { otherNames: ['Carl Maidenname'], pastCities: [{ city: 'Dayton', region: 'OH' }] })
-    const OLD = 'https://www.usphonebook.com/carl-quillfeather/UOLD'
+    await h.call('POST', '/api/people-search/hints', { otherNames: ['Carl Brock'], pastCities: [{ city: 'Dayton', region: 'OH' }] })
+    const OLD = 'https://www.usphonebook.com/carl-lindsey/UOLD'
     browser.searchScript = (req) => {
       if (req.url.startsWith('https://www.beenverified.com/')) return { outcome: 'blocked' }
       // The old address only shows when the old city is searched.
@@ -135,23 +135,23 @@ describe.skipIf(!DATABASE_URL)('people-search: the right person', () => {
     }
     await scan(['usphonebook', 'searchpeoplefree', 'beenverified'])
     const on = (host: string) => browser.searches.filter((s) => s.url.includes(host)).map((s) => [s.inputs.fullName, s.inputs.city])
-    expect(on('usphonebook.com')).toEqual([['Carl Quillfeather', 'Columbus'], ['Carl Maidenname', 'Columbus'], ['Carl Quillfeather', 'Dayton']])
+    expect(on('usphonebook.com')).toEqual([['Carl Lindsey', 'Columbus'], ['Carl Brock', 'Columbus'], ['Carl Lindsey', 'Dayton']])
     // This is a paid scan. Only the first search of a site may fall back on the model: the extra ones are plain code.
     expect(browser.searches.filter((s) => s.url.includes('usphonebook.com')).map((s) => s.useAi)).toEqual([undefined, false, false])
     // A site only the model can read costs money per search: no extra there unless the operator turns it on.
-    expect(browser.searches.filter((s) => s.url.includes('searchpeoplefree.com')).map((s) => s.url)).toEqual(['https://www.searchpeoplefree.com/find/carl-quillfeather/oh/columbus'])
+    expect(browser.searches.filter((s) => s.url.includes('searchpeoplefree.com')).map((s) => s.url)).toEqual(['https://www.searchpeoplefree.com/find/carl-lindsey/oh/columbus'])
     // A site that turned the first search away is not asked again under other names.
-    expect(on('beenverified.com')).toEqual([['Carl Quillfeather', undefined]])
+    expect(on('beenverified.com')).toEqual([['Carl Lindsey', undefined]])
     const r = await report()
     const row = r.sites.find((s) => s.siteId === 'usphonebook')!
-    expect(row.searched).toEqual(['Carl Quillfeather in Columbus, OH', 'Carl Maidenname in Columbus, OH', 'Carl Quillfeather in Dayton, OH'])
+    expect(row.searched).toEqual(['Carl Lindsey in Columbus, OH', 'Carl Brock in Columbus, OH', 'Carl Lindsey in Dayton, OH'])
     expect(row.listings.map((l) => [l.listingUrl, l.verdict])).toEqual([[OLD, 'match']])
     await h.call('POST', '/api/people-search/hints', { otherNames: null, pastCities: null })
   })
 
   it('auto (the operator\'s setting) acts on a listing that only later becomes a sure match, never on one the customer rejected', async () => {
     await reset()
-    const L = 'https://www.usphonebook.com/carl-quillfeather/ULATER'
+    const L = 'https://www.usphonebook.com/carl-lindsey/ULATER'
     await h.call('POST', '/api/people-search/hints', { birthYear: null })
     browser.searchScript = (req) => (req.url.startsWith('https://www.usphonebook.com/') ? { outcome: 'found', candidates: [person(L, { age, locations: ['Columbus, OH'] })] } : { outcome: 'none' })
     await h.deps.store.setModeOverride(me, 'auto')
@@ -174,9 +174,9 @@ describe.skipIf(!DATABASE_URL)('people-search: the right person', () => {
 
   it('an address Sepia knows is not trusted for ever: when it shows another person, nothing is sent again and the person is asked', async () => {
     await reset()
-    const GONE = 'https://www.spokeo.com/Carl-Quillfeather/Ohio/Columbus/p7'
-    const SENT = 'https://www.usphonebook.com/carl-quillfeather/U7'
-    const mine = { age, locations: ['Columbus, OH'], relatives: ['Maya Quillfeather'] }
+    const GONE = 'https://www.spokeo.com/Carl-Lindsey/Ohio/Columbus/p7'
+    const SENT = 'https://www.usphonebook.com/carl-lindsey/U7'
+    const mine = { age, locations: ['Columbus, OH'], relatives: ['Maya Lindsey'] }
     browser.searchScript = (req) => (req.url.startsWith('https://www.spokeo.com/') ? { outcome: 'found', candidates: [person(GONE, mine)] } : req.url.startsWith('https://www.usphonebook.com/') ? { outcome: 'found', candidates: [person(SENT, mine)] } : { outcome: 'none' })
     await scan(['spokeo', 'usphonebook'])
     const [gone, sent] = await Promise.all(['spokeo', 'usphonebook'].map(async (site) => (await h.deps.store.listListings(me)).find((l) => l.siteId === site)!))
@@ -205,7 +205,7 @@ describe.skipIf(!DATABASE_URL)('people-search: the right person', () => {
     expect(await h.deps.store.listListings(me, ['confirmed', 'reappeared'])).toEqual([])
     const asked = await questions()
     expect(asked.map((t) => t.title).sort()).toEqual(['Is this you on Spokeo?', 'Is this you on US Phone Book?'])
-    expect(asked[0]!.body).toMatch(/lists Carl Quillfeather, 73.*This address showed a different person when you confirmed it/)
+    expect(asked[0]!.body).toMatch(/lists Carl Lindsey, 73.*This address showed a different person when you confirmed it/)
     expect((await eventsOf(h, me, 'ps_listing_changed')).map((e) => (e.data as { was: string }).was).sort()).toEqual(['removed', 'submitted'])
     // No "removing it again" and no "sending it again". (No listing is due, so no agent turn is started for one.)
     expect((await eventsOf(h, me, 'ps_listing_reappeared')).filter((e) => (e.data as { listingId: string }).listingId === gone!.id)).toHaveLength(1)
@@ -218,9 +218,9 @@ describe.skipIf(!DATABASE_URL)('people-search: the right person', () => {
   })
 
   describe('confirmation emails', () => {
-    const A = 'https://www.spokeo.com/Carl-Quillfeather/Ohio/Columbus/pA'
-    const B = 'https://www.spokeo.com/Carl-Quillfeather/Ohio/Dayton/pB'
-    const C = 'https://freepeopledirectory.com/person/Carl-Quillfeather/pC'
+    const A = 'https://www.spokeo.com/Carl-Lindsey/Ohio/Columbus/pA'
+    const B = 'https://www.spokeo.com/Carl-Lindsey/Ohio/Dayton/pB'
+    const C = 'https://freepeopledirectory.com/person/Carl-Lindsey/pC'
     let mailbox = ''
     const ids: Record<string, string> = {}
     const mail = (text: string, over: Partial<InboundMail> = {}): InboundMail => ({ to: mailbox, from: 'no-reply@spokeo.com', subject: 'Confirm your opt-out', text, messageId: `<${Math.random()}@spokeo.com>`, references: [], spf: 'pass', dkim: 'pass', receivedAt: Date.now(), raw: '', ...over })
@@ -232,7 +232,7 @@ describe.skipIf(!DATABASE_URL)('people-search: the right person', () => {
       const scanId = await h.deps.store.createScan(me, { trigger: 'manual', mode: 'approve', sitesTotal: 2 })
       const now = Date.now()
       for (const [key, siteId, url, sent] of [['A', 'spokeo', A, now - 3000], ['B', 'spokeo', B, now - 2000], ['C', 'freepeopledirectory', C, now - 1000]] as const) {
-        const { listing } = await h.deps.store.upsertListing(me, { siteId, listingUrl: url, verdict: 'match', details: { name: 'Carl Quillfeather', age, locations: ['Columbus, OH'], relatives: [], phones: [], reasons: [] }, screenshot: null, scanId, now })
+        const { listing } = await h.deps.store.upsertListing(me, { siteId, listingUrl: url, verdict: 'match', details: { name: 'Carl Lindsey', age, locations: ['Columbus, OH'], relatives: [], phones: [], reasons: [] }, screenshot: null, scanId, now })
         await h.deps.store.approveListing(me, listing.id, true)
         await h.deps.store.setListingStatus(me, listing.id, 'awaiting_email', { submittedAt: sent })
         ids[key] = listing.id
@@ -257,7 +257,7 @@ describe.skipIf(!DATABASE_URL)('people-search: the right person', () => {
       await h.deps.store.setListingStatus(me, ids.A!, 'awaiting_email', { submittedAt: late, confirmMailAt: null })
       await h.deps.store.setListingStatus(me, ids.B!, 'awaiting_email', { submittedAt: now - DAY, confirmMailAt: null })
       const scanId = await h.deps.store.createScan(me, { trigger: 'manual', mode: 'approve', sitesTotal: 1 })
-      const { listing: quiet } = await h.deps.store.upsertListing(me, { siteId: 'peoplefinders', listingUrl: 'https://www.peoplefinders.com/p/carl', verdict: 'match', details: { name: 'Carl Quillfeather', age, locations: [], relatives: [], phones: [], reasons: [] }, screenshot: null, scanId, now })
+      const { listing: quiet } = await h.deps.store.upsertListing(me, { siteId: 'peoplefinders', listingUrl: 'https://www.peoplefinders.com/p/carl', verdict: 'match', details: { name: 'Carl Lindsey', age, locations: [], relatives: [], phones: [], reasons: [] }, screenshot: null, scanId, now })
       await h.deps.store.setListingStatus(me, quiet.id, 'awaiting_email', { submittedAt: late })
       await h.deps.store.setListingStatus(me, ids.C!, 'opted_out')
 
@@ -350,7 +350,7 @@ describe.skipIf(!DATABASE_URL)('people-search: the right person', () => {
 
       // A listing already proven gone keeps its record: nothing was deleted, and the feed does not say so.
       await h.call('POST', `/api/people-search/listings/${ids.C}/confirm`, { isMe: false })
-      expect(await h.deps.store.getListing(me, ids.C!)).toMatchObject({ status: 'removed', approved: false, name: 'Carl Quillfeather' })
+      expect(await h.deps.store.getListing(me, ids.C!)).toMatchObject({ status: 'removed', approved: false, name: 'Carl Lindsey' })
       const last = (await eventsOf(h, me, 'ps_listing_rejected')).at(-1)
       expect(last!.summary).toBe('You said a listing on FreePeopleDirectory is not you.')
     })

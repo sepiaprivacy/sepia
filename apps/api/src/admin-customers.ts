@@ -5,6 +5,7 @@ import { CAP_MONTH_MS, CAP_YEAR_MS, checkBudget, readConfig } from '@sepia/agent
 import { ADMIN_CUSTOMERS_PER_PAGE, ADMIN_LOG_KINDS, type AdminCustomer, type AdminCustomerDetail, type AdminCustomerShow, type AdminCustomers, type AdminLogRow, type AdminMoney, type AdminPays, type AdminPlanKind, type AdminTrouble, type AdminWorkState } from '@sepia/contracts'
 import { limitAfterChange, planPriceUsd, sharedLimitUsd } from '@sepia/core'
 import type { AdminCustomerRow, AdminStore, AppStore, EntitlementInput, TroubleRow } from '@sepia/db'
+import { adminAgent } from './admin-cases.ts'
 import { groupBy, siteName } from './admin-sites.ts'
 import { counted, entitlementOf, isEntitled, removalAccess, sharedLimitOf } from './billing.ts'
 import type { Deps } from './wiring.ts'
@@ -129,6 +130,7 @@ export async function adminCustomers(deps: Deps, admin: AdminStore, f: Customers
   return {
     all: { customers: everyone.length, paying: everyone.filter((x) => x.paying).length, trouble: everyone.filter((x) => x.c.trouble.length).length },
     feesSet: saleCosts(deps, 0, 0) !== null,
+    agent: await adminAgent(deps, now),
     total: some.length,
     page: f.page,
     pages: Math.max(1, Math.ceil(some.length / ADMIN_CUSTOMERS_PER_PAGE)),
@@ -190,7 +192,7 @@ export async function adminCustomer(deps: Deps, admin: AdminStore, row: AdminCus
 }
 
 export async function adminMoney(deps: Deps, admin: AdminStore, now: number): Promise<AdminMoney> {
-  const [all, kinds, todayUsd] = await Promise.all([everybody(deps, admin, now), admin.spendKinds(now), deps.store.spentByAllSince(now - (now % DAY))])
+  const [all, kinds, todayUsd, agent] = await Promise.all([everybody(deps, admin, now), admin.spendKinds(now), deps.store.spentByAllSince(now - (now % DAY)), adminAgent(deps, now)])
   const paying = all.filter((d) => d.pays.yearUsd !== 0)
   const priced = paying.filter((d) => d.pays.yearUsd !== null)
   const yearUsd = priced.reduce((n, d) => n + d.pays.yearUsd!, 0)
@@ -212,6 +214,7 @@ export async function adminMoney(deps: Deps, admin: AdminStore, now: number): Pr
     unpaid: { code: unpaid('code'), given: unpaid('given'), test: unpaid('test'), covered: unpaid('covered'), open: unpaid('open') },
     free: unpaid('free'),
     ai: { todayUsd, days30Usd: aiUsd, days365Usd: total('days365'), byKind: kinds.map((k) => ({ kind: k.kind, days30Usd: k.days30, days365Usd: k.days365 })) },
+    cases: agent?.cases ? { n: agent.cases, usd: agent.usd } : null,
     costs: deps.env.adminCosts,
     result: { incomeUsd: cents(incomeUsd), saleCostsUsd: saleCostsUsd === null ? null : cents(saleCostsUsd), fixedUsd: fixedMonthUsd, aiUsd: cents(aiUsd), leftUsd: cents(incomeUsd - (saleCostsUsd ?? 0) - (fixedMonthUsd ?? 0) - aiUsd) },
   }

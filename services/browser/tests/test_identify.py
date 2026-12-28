@@ -18,21 +18,21 @@ def request(**over) -> FillRequest:
 
 
 def test_the_task_shows_the_facts_as_read_only_and_asks_for_the_chosen_record():
-	task = build_task(request(identify=IDENTIFY), 3)
+	task = build_task(request(identify=IDENTIFY))
 	assert 'READ-ONLY: never type any of these' in task
 	assert '"age": "36"' in task and 'Mary Smith' in task and 'Dayton, OH' in task
 	assert 'If more than one record fits' in task and 'do NOT submit' in task
-	assert task.rstrip().endswith('captcha, missing, picked, fitting.')
+	assert task.rstrip().endswith('missing, picked, fitting.')
 	# The page behind a confirmation link can be the real removal form with a list of people: the same facts, the
 	# same rule, and the same report.
-	confirm = build_task(request(identify=IDENTIFY).model_copy(update={'kind': 'confirm'}), 3)
+	confirm = build_task(request(identify=IDENTIFY).model_copy(update={'kind': 'confirm'}))
 	assert 'READ-ONLY: never type any of these' in confirm and 'do NOT submit' in confirm
-	assert confirm.rstrip().endswith('captcha, missing, picked, fitting.')
-	assert 'picked' not in build_task(request().model_copy(update={'kind': 'confirm'}), 3).rsplit('Finish with', 1)[1]
+	assert confirm.rstrip().endswith('missing, picked, fitting.')
+	assert 'picked' not in build_task(request().model_copy(update={'kind': 'confirm'})).rsplit('Finish with', 1)[1]
 
 
 def test_without_facts_the_task_is_unchanged():
-	task = build_task(request(), 3)
+	task = build_task(request())
 	assert 'READ-ONLY' not in task and 'picked' not in task
 
 

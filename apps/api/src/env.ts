@@ -3,7 +3,7 @@
 import { createHash, randomBytes } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
-import { Mode, PORTS } from '@sepia/contracts'
+import { InvestigatorMode, Mode, PORTS, WEB_ENGINES, type WebEngine } from '@sepia/contracts'
 import { weakKey } from './review-key.ts'
 import { parseStripeProducts, type StripeProducts } from './stripe.ts'
 
@@ -95,6 +95,8 @@ export interface Env {
    * then only what needs the person is written. UPDATES_ALLOW: addresses or domains that get it before that.
    */
   updates: { on: boolean; allow: string[] }
+  /** INVESTIGATOR and WEB_SEARCH: the lead that works a case step by step, and its searches on the web (investigator.ts). */
+  investigator: InvestigatorEnv
   /** OUTBOUND_PAUSED=1: hold every outgoing letter and form while inbound mail keeps arriving (ops.ts). */
   outboundPaused: boolean
   /** Retention periods in days (retention.ts, docs/retention.md). */
@@ -135,6 +137,69 @@ export const listed = (email: string, allow: readonly string[]): boolean => {
 export const updatesOnFor = (env: Pick<Env, 'updates'>, email: string | null): boolean => env.updates.on || (!!email && listed(email, env.updates.allow))
 
 const DEV_SECRET ='sepia-dev-only-secret-change-me-0000000000'
+
+export interface InvestigatorEnv {
+  /** INVESTIGATOR: `off`, `shadow` (its choices are written down and compared, nothing is done with them) or `on`. */
+  mode: InvestigatorMode
+  /** INVESTIGATOR_ALLOW: addresses or domains it is on for whatever the switch says. */
+  allow: string[]
+  /** INVESTIGATOR_LEAD_USD: what the lead and the checker may cost in one round. */
+  leadUsd: number
+  /** INVESTIGATOR_ROUND_USD: what one round may cost with its site searches. */
+  roundUsd: number
+  /** INVESTIGATOR_MAX_JOBS, INVESTIGATOR_MAX_WAKES, INVESTIGATOR_ROUND_HOURS: where one round stops. */
+  maxJobs: number
+  maxWakes: number
+  roundHours: number
+  /** INVESTIGATOR_WORKERS: jobs at once, over all customers. */
+  workers: number
+  /** INVESTIGATOR_OPEN_ROUNDS: rounds under way at once. The others wait in line, and their hours have not begun. */
+  openRounds: number
+  web: {
+    /** WEB_SEARCH: ask search engines too. */
+    on: boolean
+    /** WEB_SEARCH_ENGINES: in the order they are asked. */
+    engines: WebEngine[]
+    /** WEB_SEARCHES_PER_ROUND: queries sent to engines for one person in one round. */
+    perRound: number
+    /** WEB_SEARCH_GAP_SECONDS: at least this long between two queries to one engine, over all customers. */
+    gapSeconds: number
+  }
+}
+
+/** The investigator's settings. A word that is not known is refused: a typo must not switch it on, or off, unseen. */
+export function investigatorEnv(raw: NodeJS.ProcessEnv): InvestigatorEnv {
+  const mode = InvestigatorMode.safeParse(raw.INVESTIGATOR?.trim().toLowerCase() || 'off')
+  if (!mode.success) throw new Error(`INVESTIGATOR must be off, shadow or on (got ${raw.INVESTIGATOR})`)
+  const web = raw.WEB_SEARCH?.trim().toLowerCase() || 'off'
+  if (web !== 'on' && web !== 'off') throw new Error(`WEB_SEARCH must be on or off (got ${raw.WEB_SEARCH})`)
+  const engines = (raw.WEB_SEARCH_ENGINES?.trim() || 'google,startpage').split(',').map((e) => e.trim().toLowerCase()).filter(Boolean)
+  const unknown = engines.find((e) => !(WEB_ENGINES as readonly string[]).includes(e))
+  if (unknown) throw new Error(`WEB_SEARCH_ENGINES may only name ${WEB_ENGINES.join(', ')} (got ${unknown})`)
+  const amount = (value: string | undefined, fallback: number, min: number, max: number) => {
+    const v = value?.trim()
+    const n = Number(v)
+    return v && Number.isFinite(n) ? Math.min(max, Math.max(min, n)) : fallback
+  }
+  const whole = (value: string | undefined, fallback: number, min: number, max: number) => Math.floor(amount(value, fallback, min, max))
+  return {
+    mode: mode.data,
+    allow: list(raw.INVESTIGATOR_ALLOW),
+    leadUsd: amount(raw.INVESTIGATOR_LEAD_USD, 0.25, 0, 20),
+    roundUsd: amount(raw.INVESTIGATOR_ROUND_USD, 1, 0, 100),
+    maxJobs: whole(raw.INVESTIGATOR_MAX_JOBS, 150, 1, 1000),
+    maxWakes: whole(raw.INVESTIGATOR_MAX_WAKES, 40, 0, 500),
+    roundHours: amount(raw.INVESTIGATOR_ROUND_HOURS, 6, 0.1, 72),
+    workers: whole(raw.INVESTIGATOR_WORKERS, 2, 1, 8),
+    openRounds: whole(raw.INVESTIGATOR_OPEN_ROUNDS, 3, 1, 100),
+    web: {
+      on: web === 'on',
+      engines: [...new Set(engines)] as WebEngine[],
+      perRound: whole(raw.WEB_SEARCHES_PER_ROUND, 8, 0, 50),
+      gapSeconds: whole(raw.WEB_SEARCH_GAP_SECONDS, 45, 0, 3600),
+    },
+  }
+}
 
 export function loadEnv(raw: NodeJS.ProcessEnv = process.env): Env {
   // A production image with no MODE would otherwise start in dev mode, with the built-in secret and key below.
@@ -301,6 +366,7 @@ export function loadEnv(raw: NodeJS.ProcessEnv = process.env): Env {
     siteChecks,
     mailPlanPerMonth: Math.max(0, Math.floor(Number(raw.MAIL_PLAN_PER_MONTH?.trim()) || 0)),
     updates: { on: raw.CUSTOMER_UPDATES?.trim() ? on(raw.CUSTOMER_UPDATES) : mode !== 'cloud', allow: list(raw.UPDATES_ALLOW) },
+    investigator: investigatorEnv(raw),
     outboundPaused: /^(on|1|true|yes)$/i.test(raw.OUTBOUND_PAUSED?.trim() ?? ''),
     retention: { rejectedListingDays: days(raw.RETENTION_REJECTED_LISTING_DAYS, 7), resultsScreenshotDays: days(raw.RETENTION_RESULTS_SCREENSHOT_DAYS, 30) },
     review: reviewEmail ? { email: reviewEmail, key: reviewKey } : null,

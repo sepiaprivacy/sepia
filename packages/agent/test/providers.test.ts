@@ -55,4 +55,18 @@ describe('the request that leaves for OpenRouter', () => {
     }
     expect([...seen].sort()).toEqual(['/api/v1/chat/completions', '/api/v1/messages'])
   })
+
+  it('asks every model not to think at length, also one the library does not know, and takes no for an answer once', async () => {
+    const [first] = (await capture({ apiKey: 'test-key' }, 'some-lab/a-new-model')).bodies
+    expect(first!.body.reasoning).toEqual({ effort: 'none' })
+    const asked: unknown[] = []
+    vi.stubGlobal('fetch', async (input: string | URL | Request, init?: RequestInit) => {
+      const req = input instanceof Request ? input : new Request(String(input), init)
+      asked.push(JSON.parse(await req.text()).reasoning)
+      return new Response(JSON.stringify({ error: { message: 'Reasoning is mandatory for this endpoint and cannot be disabled.', code: 400 } }), { status: 400, headers: { 'content-type': 'application/json' } })
+    })
+    const res = await createPiHarness({ apiKey: 'test-key' }).run({ model: 'some-lab/always-thinks', system: '', prompt: 'Say hi.', tools: [], maxSteps: 1, maxToolCalls: 1, maxCostUsd: 0.01 })
+    expect(asked).toEqual([{ effort: 'none' }, undefined])
+    expect(res.stop).toBe('error')
+  })
 })

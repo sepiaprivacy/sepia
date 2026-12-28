@@ -13,6 +13,10 @@ import { execFileSync } from 'node:child_process'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { parseArgs } from 'node:util'
+import { readFileSync } from 'node:fs'
+
+/** The biggest plan, which the walk's code gives: read from the plan itself. */
+const MAX_PEOPLE = Number(/maxPeople: (\d+)/.exec(readFileSync(new URL('../../../packages/core/src/plan.ts', import.meta.url), 'utf8'))[1])
 
 const APP = 'com.sepiaprivacy.app'
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
@@ -346,7 +350,7 @@ export async function walk(phone, { code, mail, email = `casey-${Date.now()}@exa
   await phone.see('Set it up')
   phone.shot('agent') // on ink: light buttons
   await phone.tap('Set it up', { scroll: true })
-  await phone.see('Sepia Privacy for 5 people is on.', { seconds: 60 })
+  await phone.see(`Sepia Privacy for ${MAX_PEOPLE} people is on.`, { seconds: 60 })
   phone.shot('plan')
   await phone.tap('Choose what letters say', { scroll: true })
 
@@ -392,8 +396,8 @@ export async function walk(phone, { code, mail, email = `casey-${Date.now()}@exa
   phone.shot('home')
 
   step('The listings, with screenshots that need the session')
-  await phone.tap('People-search scan.', { starts: true, scroll: true })
-  await phone.see('Screenshot of the listing on', { starts: true, scroll: true, seconds: 90 })
+  await phone.tap('People-search sites.', { starts: true, scroll: true })
+  await phone.see('The listing as we found it on', { starts: true, scroll: true, seconds: 90 })
   await sleep(2000)
   phone.shot('listings')
   await phone.back()
@@ -475,7 +479,7 @@ export async function walk(phone, { code, mail, email = `casey-${Date.now()}@exa
   phone.stop()
   phone.start()
   await phone.see('Hi, Casey', { seconds: 90 })
-  await phone.see('People-search scan.', { starts: true, scroll: true })
+  await phone.see('People-search sites.', { starts: true, scroll: true })
   phone.shot('home-animated')
   await phone.tap('Settings', { seconds: 90 })
   await phone.tap('Sign out', { scroll: true, seconds: 90 })

@@ -38,6 +38,7 @@ const LISTING_WORDS: Record<string, string> = {
   'manual:pick': 'could not tell which record',
   'manual:phone': 'needs a phone call',
   'manual:account': 'needs an account',
+  'manual:site': 'waits for their own browser',
   'manual:birthYear': 'needs a birth year',
   'manual:birthDate': 'needs a date of birth',
 }

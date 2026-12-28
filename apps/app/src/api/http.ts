@@ -227,6 +227,7 @@ export const httpApi: Api = {
   peopleSearch: () => call<PeopleSearchReport>('peopleSearch'),
   startScan: () => call<PeopleSearchReport>('startScan'),
   confirmListing: (id, isMe) => call<PeopleSearchReport>('confirmListing', { params: { id }, body: { isMe } }),
+  pasteListing: (taskId, url) => call<Task>('pasteListing', { params: { id: taskId }, body: { url } }),
   searchHints: () => call<SearchHintsInput>('hints'),
   saveSearchHints: (input) => call<{ ruledOut: number }>('saveHints', { body: input }),
   billing: () => call<BillingStatus>('billing'),

@@ -88,7 +88,7 @@ requires_chromium = pytest.mark.skipif(not _chromium_available(), reason='no Chr
 
 def _settings() -> Settings:
 	return Settings(openrouter_api_key=None, model='unused', headless=True, concurrency=1, queue_max=1, max_steps=5,
-		executable_path=None, coordinate_clicks=False, captcha_attempts=1)
+		executable_path=None, coordinate_clicks=False)
 
 
 @pytest.fixture

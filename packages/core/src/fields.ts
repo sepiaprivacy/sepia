@@ -7,10 +7,10 @@
 // Core does not depend on the catalog: callers pass the sites in (`@sepia/broker-data/people-search` `fieldSites()`,
 // or the app's generated copy).
 
-export type PersonalFieldId = 'legalName' | 'emails' | 'place' | 'jurisdiction' | 'phones' | 'otherNames' | 'pastCities' | 'relatives' | 'birthYear' | 'birthDate' | 'inviteEmail' | 'productUpdates' | 'waitlistEmail'
+export type PersonalFieldId = 'legalName' | 'emails' | 'place' | 'jurisdiction' | 'phones' | 'otherNames' | 'pastCities' | 'relatives' | 'sameNameRelative' | 'birthYear' | 'birthDate' | 'inviteEmail' | 'productUpdates' | 'waitlistEmail'
 
 /** What a piece of information is used for. */
-export type FieldUse = 'letters' | 'search' | 'matching' | 'opt_out_forms' | 'invitation' | 'product_updates' | 'waitlist'
+export type FieldUse = 'letters' | 'search' | 'matching' | 'opt_out_forms' | 'web_search' | 'invitation' | 'product_updates' | 'waitlist'
 
 /**
  * A birth detail a people-search site's opt-out will not proceed without. `birthDate` means the full date; a site that
@@ -52,6 +52,7 @@ export const FIELD_USE_LABEL: Record<FieldUse, string> = {
   search: 'searching people-search sites',
   matching: 'recognizing your listings',
   opt_out_forms: 'opt-out forms',
+  web_search: 'web searches you allow',
   invitation: 'your household invitation',
   product_updates: 'optional product updates',
   waitlist: 'telling you when Sepia opens',
@@ -72,7 +73,7 @@ export const AI_RECIPIENT = 'AI model providers (through OpenRouter), when your 
 const AI_FOR_SITE = 'The AI model provider (through OpenRouter) that fills that form or runs that search'
 
 /** The order fields appear in on the "What we do with your information" screen. */
-export const PERSONAL_FIELD_IDS: readonly PersonalFieldId[] = ['legalName', 'emails', 'place', 'jurisdiction', 'phones', 'otherNames', 'pastCities', 'relatives', 'birthYear', 'birthDate', 'inviteEmail', 'productUpdates', 'waitlistEmail']
+export const PERSONAL_FIELD_IDS: readonly PersonalFieldId[] = ['legalName', 'emails', 'place', 'jurisdiction', 'phones', 'otherNames', 'pastCities', 'relatives', 'sameNameRelative', 'birthYear', 'birthDate', 'inviteEmail', 'productUpdates', 'waitlistEmail']
 
 /** "A", "A and B", "A, B and C". */
 export function listNames(names: readonly string[]): string {
@@ -177,6 +178,16 @@ export function personalFields(sites: readonly FieldSite[] = []): Record<Persona
       withoutIt: 'Your agent asks you about more listings.',
       storage: `${STORED} ${NOT_SENT}`,
     }),
+    sameNameRelative: f({
+      id: 'sameNameRelative',
+      label: 'A relative with the same name',
+      why: 'A father and son with one name share a home, a phone and relatives, so sites mix them up. Knowing that there are two, and their birth year if you have it, keeps your agent from taking their listing for yours.',
+      usedFor: ['matching'],
+      sentTo: [],
+      required: false,
+      withoutIt: 'Your agent asks you about more listings, and some may be theirs.',
+      storage: `${STORED} ${NOT_SENT} Your agent never searches for them.`,
+    }),
     birthYear: f({
       id: 'birthYear',
       label: 'Birth year',
@@ -240,12 +251,21 @@ export function personalFields(sites: readonly FieldSite[] = []): Record<Persona
   }
 }
 
+/** What a web search may be made of (web-query.ts), and how each is written there. */
+const IN_WEB_SEARCH: Partial<Record<PersonalFieldId, string>> = { legalName: '', place: '', otherNames: '', pastCities: '', relatives: '', birthYear: ', as an age' }
+
+/** The disclosure where search engines can be asked about a person: they receive some fields too, after that person's yes. */
+export function withSearchEngines(d: FieldDisclosure, engines: readonly string[]): FieldDisclosure {
+  const how = IN_WEB_SEARCH[d.id]
+  return !engines.length || how === undefined ? d : { ...d, usedFor: [...d.usedFor, 'web_search'], sentTo: [...d.sentTo, `${listNames(engines)}${how}, only if you say yes to searching there`] }
+}
+
 /** The short line shown under a field or group: what it is used for, and who receives it. */
 export function disclosureLine(d: FieldDisclosure): { usedFor: string; sentTo: string } {
   const uses = d.usedFor.map((u) => FIELD_USE_LABEL[u])
   return {
     usedFor: uses.length ? `Used for ${listNames(uses)}` : 'Not used today',
-    sentTo: d.sentTo.length ? `Sent to ${d.sentTo.map(lowerGeneric).join('; ')}` : 'Never sent to a broker or a site',
+    sentTo: d.sentTo.length ? `Sent to ${d.sentTo.map(lowerGeneric).join('; ')}` : 'Not sent to a data broker or a people-search site',
   }
 }
 

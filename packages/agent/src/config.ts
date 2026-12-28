@@ -14,6 +14,8 @@ export const DEFAULT_MODEL_STRONG = 'anthropic/claude-sonnet-5.5'
 export interface AgentConfig {
   model: string
   modelStrong: string
+  /** INVESTIGATOR_MODEL: the lead that chooses what to try next, and the checker that reads saved pages. Default: AGENT_MODEL. */
+  investigatorModel: string
   maxSteps: number
   maxCostUsd: number
   lettersPerDay: number
@@ -100,6 +102,7 @@ export function readConfig(env: NodeJS.ProcessEnv): AgentConfig {
   return {
     model,
     modelStrong: env.AGENT_MODEL_STRONG?.trim() || (custom ? model : DEFAULT_MODEL_STRONG),
+    investigatorModel: env.INVESTIGATOR_MODEL?.trim() || model,
     /** Model requests per turn; tool calls per turn are capped at the same number. */
     maxSteps: int(env.AGENT_MAX_STEPS, 30, 1, 200),
     /** Spend per turn, in US dollars, after which the agent stops asking the model. */

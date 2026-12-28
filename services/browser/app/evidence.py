@@ -133,6 +133,11 @@ def link_expired(text: str) -> bool:
 	return bool(_DEAD.search(text))
 
 
+def bad_news(text: str) -> str:
+	"""The line of the page that says the link is no good, or ''."""
+	return next((' '.join(line.split())[:_QUOTE_MAX] for line in text.splitlines() if _DEAD.search(line)), '')
+
+
 def reads_as_failure(quote: str) -> bool:
 	"""The quote is an error message, not a confirmation."""
 	return bool(_FAILURE.search(quote))

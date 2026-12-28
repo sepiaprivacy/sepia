@@ -38,6 +38,9 @@ const GONE = new RegExp(
  */
 const SHORT_PAGE = 400
 
+/** The surname without its particles: a page that shows "Maria Cruz" still shows Maria de la Cruz. */
+const showsSurname = (words: ReadonlySet<string>, last: string[]) => surnameCore(last).every((part) => words.has(part)) || words.has(last.join(''))
+
 export type PageState = 'gone' | 'listed' | 'unreadable'
 
 /** Is this the address that was asked for? Scheme, "www.", a trailing slash and a fragment do not make another page. */
@@ -59,13 +62,69 @@ export function listingPageState(text: string, names: readonly string[], site: {
   const page = normalizeText(text)
   const words = new Set(page.split(' '))
   const people = names.flatMap(nameReadings)
-  // The surname without its particles: a page that shows "Maria Cruz" still shows Maria de la Cruz.
-  const shows = (last: string[]) => surnameCore(last).every((part) => words.has(part)) || words.has(last.join(''))
+  const shows = (last: string[]) => showsSurname(words, last)
   if (people.some((p) => shows(p.last))) return people.some((p) => words.has(p.first) && shows(p.last)) ? 'listed' : 'unreadable'
   if (BLOCKED.test(page)) return 'unreadable'
   const siteSays = (site.goneText ?? []).some((t) => normalizeText(t).length > 3 && page.includes(normalizeText(t)))
   if (siteSays) return 'gone'
   return !moved && page.length <= SHORT_PAGE && GONE.test(page) ? 'gone' : 'unreadable'
+}
+
+/**
+ * The site answered "not found" (404) or "gone" (410) for the address, and nothing on the page speaks against it: it names nobody of
+ * that surname, and it is no wall or error. A status alone is not believed: some sites send 404 with the whole listing.
+ */
+export function pageIsAway(httpStatus: number | null | undefined, text: string, names: readonly string[]): boolean {
+  if (httpStatus !== 404 && httpStatus !== 410) return false
+  const page = normalizeText(text)
+  const words = new Set(page.split(' '))
+  return !BLOCKED.test(page) && !names.flatMap(nameReadings).some((p) => showsSurname(words, p.last))
+}
+
+export interface GoneSearch {
+  name: string
+  city: { city: string; region: string | null } | null
+}
+
+/**
+ * The searches that have to come back empty before a site is said not to show the person any more: as the listing was found (a
+ * former name, a past city), and as they are called and live now. Only names and places known to be theirs are searched, so null
+ * where the listing's own are not among them: then no search can show it, and only "that page is gone" is left to say.
+ * `names` and `cities`: known to be theirs, the legal name and the current city first.
+ */
+export function searchesForGone(
+  l: { name: string; locations: readonly string[]; foundAs?: readonly { name: string; place: string | null }[] },
+  known: { names: readonly string[]; cities: readonly { city: string; region: string | null }[] },
+  takesPlace: boolean,
+): GoneSearch[] | null {
+  const nameOf = (n: string) => known.names.find((k) => nameStrength(k, n) === 2) ?? known.names.find((k) => nameStrength(k, n) === 1) ?? null
+  const cityOf = (place: string) => {
+    const p = parsePlace(place)
+    return known.cities.find((k) => {
+      const q = parsePlace(k.region ? `${k.city}, ${k.region}` : k.city)
+      return !!q.city && q.city === p.city && (!p.state || !q.state || p.state === q.state)
+    }) ?? null
+  }
+  const legal = known.names[0]
+  if (!legal) return null
+  const home = (takesPlace && known.cities[0]) || null
+  const out: GoneSearch[] = []
+  if (l.foundAs?.length) {
+    for (const f of l.foundAs) {
+      const name = nameOf(f.name)
+      const city = takesPlace && f.place ? cityOf(f.place) : null
+      if (!name || (takesPlace && f.place && !city)) return null
+      out.push({ name, city })
+    }
+  } else {
+    // Which search showed it is not on record: every place it named that is known to be theirs, three at most.
+    const name = nameOf(l.name)
+    const cities = takesPlace ? l.locations.flatMap((x) => cityOf(x) ?? []) : []
+    if (!name || (takesPlace && l.locations.length > 0 && !cities.length)) return null
+    for (const city of cities.length ? cities.slice(0, 3) : [home]) out.push({ name, city })
+  }
+  out.push({ name: legal, city: home })
+  return [...new Map(out.map((s) => [JSON.stringify([normalizeText(s.name), s.city && normalizeText(`${s.city.city} ${s.city.region ?? ''}`)]), s])).values()]
 }
 
 /** The line of the page that shows the verdict, to keep as proof. Null: none does. At most 200 characters. */

@@ -18,6 +18,7 @@ import { signedDate } from '../lib/format'
 import { kv } from '../lib/storage'
 import { getActiveProfile } from './profile'
 import { mockProgress, mockReport, mockUpdate, type MockWork } from './mock-progress'
+import { mockCaseTasks, mockPaste } from './mock-case'
 import { MOCK_SCREENSHOT, mockAnswerListing, mockHints, mockPeopleSearchReport, mockPeopleSearchTasks, mockRescan, mockResolvePeopleSearchTask, mockSaveHints } from './mock-people-search'
 import { ApiError, type Api, type Customer } from './types'
 
@@ -645,7 +646,7 @@ function totalsFor(profileId: string): Totals4 | null {
   const p = state.profiles[profileId]
   if (!p?.customer.firstLettersApprovedAt) return p ? { contacted: 0, removed: 0, waiting: 0, needsYou: 0 } : null
   const f = fixture(p.customer)
-  const open = f.tasks.filter((t) => (p.taskStatus[t.id] ?? t.status) === 'open').length + mockPeopleSearchTasks(p.customer.firstLettersApprovedAt).length
+  const open = f.tasks.filter((t) => (p.taskStatus[t.id] ?? t.status) === 'open').length + mockPeopleSearchTasks(p.customer.firstLettersApprovedAt, p.customer).length
   const t = totalsOf(rowsOf(p, f), open)
   // As the API counts it: open cards, whatever they are about.
   return { contacted: t.contacted, removed: t.removed, waiting: t.waiting, needsYou: open }
@@ -1039,7 +1040,7 @@ export const mockApi: Api = {
       const did: ActivityItem = { id: 'held-approved', at: c.firstLettersApprovedAt, actor: 'user', kind: 'approved', ref: null, summary: 'You approved the first letters.' }
       return { generatedAt, totals: totalsOf(queued, 0), requests: queued, tasks: [], activity: [did], agent }
     }
-    const tasks = [...f.tasks.map((t) => ({ ...t, status: p.taskStatus[t.id] ?? t.status })), ...mockPeopleSearchTasks(c.firstLettersApprovedAt)]
+    const tasks = [...f.tasks.map((t) => ({ ...t, status: p.taskStatus[t.id] ?? t.status })), ...mockPeopleSearchTasks(c.firstLettersApprovedAt, c)]
     const open = tasks.filter((t) => t.status === 'open')
     const rows = rowsOf(p, f)
     const answers: ActivityItem[] = Object.entries(p.answers).map(([id, answer], i) => ({ id: `ans${i}`, at: generatedAt - i * 1000, actor: 'user', kind: 'answered', ref: tasks.find((t) => t.id === id)?.ref ?? null, summary: `You answered: ${answer}` }))
@@ -1087,7 +1088,7 @@ export const mockApi: Api = {
     await wait(150)
     const { p } = current(profile)
     const c = p.customer
-    const all = [...(c.firstLettersApprovedAt ? fixture(c).tasks : []), ...mockPeopleSearchTasks(c.firstLettersApprovedAt)]
+    const all = [...(c.firstLettersApprovedAt ? fixture(c).tasks : []), ...mockPeopleSearchTasks(c.firstLettersApprovedAt, c)]
     const t = all.find((x) => x.id === id)
     if (!t) throw new ApiError(404, 'No such task', 'not_found')
     return { ...t, status: p.taskStatus[id] ?? t.status }
@@ -1476,6 +1477,14 @@ export const mockApi: Api = {
     mockAnswerListing(id, isMe)
     const c = current().p.customer
     return mockPeopleSearchReport(c.legalName, c.city, c.region)
+  },
+  async pasteListing(taskId, url) {
+    await load()
+    await wait()
+    const r = config.mockCase ? mockPaste(taskId, url) : null
+    if (!r) throw new ApiError(404, 'This card is closed.', 'not_found')
+    if (r === 'not_a_listing') throw new ApiError(400, 'That is not the address of a listing on BeenVerified. It starts with https:// and has beenverified.com in it. Open your listing and copy the address from the top of your browser.', 'not_a_listing')
+    return mockCaseTasks('', ', ').find((t) => t.id === taskId)!
   },
   async searchHints() {
     await load()
