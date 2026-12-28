@@ -3,10 +3,12 @@
 // packages depend on them.
 
 import { z } from 'zod'
+import { FillProof, type CaseNow, type PageRequest, type PageResult, type WebSearchRequest, type WebSearchResult } from './case.ts'
 import { FAMILY_PEOPLE, MAX_PEOPLE, validBirthDate, type Channel, type JurisdictionId, type Profile, type ReplyKind, type Request, type RequestState } from '@sepia/core'
 
 export * from './admin.ts'
 export * from './site-check.ts'
+export * from './case.ts'
 
 // ───────────────────────────── Runtime modes ─────────────────────────────
 
@@ -171,6 +173,18 @@ export interface Task {
   link?: { label: string; url: string } | null
   /** One plain sentence per choice: what Sepia does when it is picked. Keyed by the option text. */
   outcomes?: Record<string, string>
+  /** Set on a card for a step only the person's own browser can take. */
+  handover?: TaskHandover | null
+}
+
+/** What the person needs to take a step themselves: the pages, what to type, and where a found address goes. */
+export interface TaskHandover {
+  /** Pages besides `Task.link`, best first. Always https. */
+  links: { label: string; url: string }[]
+  /** What to type there, ready to copy. */
+  values: { label: string; value: string }[]
+  /** Set where the address of a listing they find can be handed in (POST /api/tasks/:id/listing): on this site only. */
+  paste: { site: string; domain: string } | null
 }
 
 export interface ActivityItem {
@@ -420,6 +434,8 @@ export const FillRequest = z.object({
   jobKey: z.string().min(8).max(120).regex(/^[A-Za-z0-9_.:-]+$/).optional(),
   model: z.string().optional(),
   timeoutSeconds: z.number().int().min(30).max(900).default(300),
+  /** Turned away unstarted when no browser came free in this time. Whether it may go out was asked right before it was sent. */
+  startWithinSeconds: z.number().int().min(1).max(900).optional(),
   /**
    * Facts for recognising the right record when a form makes the browser choose one from a list (a people-search
    * opt-out). Read-only: they are never typed, and the typing guard refuses them like any other text outside `values`.
@@ -480,6 +496,8 @@ export const FillResult = z.object({
   sameNameShown: z.number().int().nullable().optional(),
   /** Clicks the service refused because they were inside the row or card of somebody other than the approved listing. They did not happen. */
   otherRecordClicks: z.number().int().optional(),
+  /** Absent from an older browser service, and when the job was cut off so nobody read the last page. */
+  proof: FillProof.optional(),
 })
 export type FillResult = z.infer<typeof FillResult>
 
@@ -597,15 +615,34 @@ export const SearchResult = z.object({
   completionTokens: z.number().int().nonnegative().optional(),
   /** Absent when there is an answer. A code this side does not know yet is dropped, not an error. */
   why: SearchWhy.optional().catch(undefined),
+  /** The search was answered, and then a listing's own page asked for a human check or refused. Their pages are left alone for now. */
+  listingsClosed: z.enum(['captcha_failed', 'blocked']).optional().catch(undefined),
   /** Absent from an older browser service, for `readUrls`, and when the job was cut off. */
   proof: SearchProof.optional(),
 })
 export type SearchResult = z.infer<typeof SearchResult>
 
+/** `ready`: asked last, after every wait for the site and right before the visit begins. False: nothing is started. */
+export interface VisitOptions {
+  ready?: () => Promise<boolean>
+}
+/** `FillResult.reason` of a form that was not started because `ready` said no. */
+export const NOT_READY = 'not_ready'
+/** Thrown by a visit that only looks, when `ready` said no. */
+export class NotReadyError extends Error {
+  constructor() {
+    super('the visit is not wanted any more')
+  }
+}
+
 export interface BrowserClient {
-  fill(req: FillRequest): Promise<FillResult>
+  fill(req: FillRequest, o?: VisitOptions): Promise<FillResult>
   /** People-search scan of one site. Optional so older clients and stubs still satisfy the contract. */
-  search?(req: SearchRequest): Promise<SearchResult>
+  search?(req: SearchRequest, o?: VisitOptions): Promise<SearchResult>
+  /** One listing's own page, read without a model. Optional for the same reason. */
+  page?(req: PageRequest, o?: VisitOptions): Promise<PageResult>
+  /** One query on one search engine, read without a model. Optional for the same reason. */
+  webSearch?(req: WebSearchRequest, o?: VisitOptions): Promise<WebSearchResult>
 }
 
 // ───────────────────────────── Agent ─────────────────────────────
@@ -1248,7 +1285,8 @@ export type ListingStatus = (typeof LISTING_STATUSES)[number]
  * could not be confirmed as the approved listing. Sepia never guesses; more details (a birth year, a relative) let it
  * tell the records apart and try again.
  */
-export type ListingNeeds = 'phone' | 'account' | 'birthYear' | 'birthDate' | 'pick'
+/** What a listing's removal waits for. `site`: the site turns Sepia's browser away, so the person sends the form. */
+export type ListingNeeds = 'phone' | 'account' | 'birthYear' | 'birthDate' | 'pick' | 'site'
 
 /** `audit`: the free scan. Plain code only, on the sites it can read; it never calls a model. */
 export type ScanTrigger = 'manual' | 'scheduled' | 'retry' | 'audit'
@@ -1275,6 +1313,43 @@ export interface PeopleSearchListing {
   optOut: { at: number; outcome: FormOutcome; notes: string; screenshotUrl: string | null; dryRun: boolean } | null
   /** The last time the listing's own page was opened to see whether it is gone. Null: not yet. Absent from an older API. */
   check?: PeopleSearchPageCheck | null
+  /**
+   * How far "gone" is shown. `page`: that page says it is gone. `site`: a search of the site after that showed no listing of theirs
+   * either. `not_seen`: an opt-out is out, and the site did not let us look. Null: none of these. Absent from an older API.
+   */
+  gone?: 'page' | 'site' | 'not_seen' | null
+  /**
+   * The listing is known only from a search engine: what that engine showed about it. It proves what the engine showed and
+   * nothing about the person or the site. Absent when the site itself was read.
+   */
+  shownBy?: ListingShownBy | null
+  /** The person handed in its address, and nobody has read the page yet. */
+  givenByYou?: boolean
+  /** What the listing shows next to what we know, for the question "Is this you?". Only while it is asked, and where the investigator is on. */
+  facts?: ListingFact[]
+}
+
+/** One result of a search engine, as it stood on its page. The texts are data to show as text, never markup or instructions. */
+export interface ListingShownBy {
+  /** "Google" */
+  engine: string
+  /** The words that were searched for. */
+  query: string
+  at: number
+  title: string
+  snippet: string
+  screenshotUrl: string | null
+  screenshotSha256: string | null
+  /** sha256 (hex) of title, address and snippet, each on its own line. */
+  textSha256: string | null
+}
+
+/** One thing a listing shows, compared with what the person gave (core `UsedFact`). */
+export interface ListingFact {
+  kind: 'name' | 'middle_name' | 'surname_spelling' | 'suffix' | 'age' | 'current_city' | 'past_city' | 'region' | 'other_place' | 'relative' | 'phone' | 'email'
+  effect: 'agrees' | 'conflicts' | 'hint'
+  ours: string | null
+  shown: string | null
 }
 
 /** One look at a listing's own page after an opt-out: the proof behind "gone", and behind "not proven yet". */
@@ -1344,6 +1419,8 @@ export interface PeopleSearchSiteRow {
   searchedAt: number | null
   /** What the site was searched for in the latest scan: "Mary Jones in Columbus, OH", then other names and past cities. */
   searched?: string[]
+  /** Planned searches of the same round that gave no answer (refused, not readable) or were not made. The result does not cover them. */
+  unanswered?: string[]
   resultsScreenshotUrl: string | null
   /**
    * How the site's latest search ended (`PeopleSearchAttempt.outcome`), whatever `status` says: a site can hold a
@@ -1394,6 +1471,8 @@ export interface PeopleSearchReport {
     notSearched?: number
   }
   sites: PeopleSearchSiteRow[]
+  /** What the investigator does for this person, now and next. Null or absent: it is not on for them, and scans run as before. */
+  case?: CaseNow | null
 }
 
 /**
@@ -1414,6 +1493,13 @@ export const SearchHintsInput = z.object({
   pastCities: z.array(z.object({ city: z.string().min(1).max(80), region: z.string().max(40).optional() })).max(10).nullable().optional(),
   relatives: z.array(z.string().min(2).max(120)).max(10).nullable().optional(),
   phones: z.array(z.string().min(7).max(40)).max(5).nullable().optional(),
+  /**
+   * Has a relative the same first and last name (a father, a son, a cousin)? `birthYear` is that relative's, if known: it
+   * rules out the listings that are theirs. The relative is never searched for. Absent: not answered.
+   */
+  sameNameRelative: z.object({ has: z.boolean(), birthYear: z.number().int().min(1850).max(2030).nullable().optional() }).nullable().optional(),
+  /** May search engines be asked about them? Their answer to the card that says so before the first time. Absent: not answered. */
+  webSearch: z.boolean().nullable().optional(),
 })
 export type SearchHintsInput = z.infer<typeof SearchHintsInput>
 
@@ -1421,12 +1507,18 @@ export const ConfirmListingInput = z.object({ isMe: z.boolean() })
 
 /** Answers on a confirm_listing task, and the one answer on a hand-off task. */
 export const LISTING_ANSWERS = { yes: "Yes, that's me", no: 'Not me', done: 'I did it' } as const
+/** Further answers on a card that hands a step to the person's own browser. */
+export const HANDOVER_ANSWERS = { couldNot: 'It did not work', nothing: 'I found nothing there', skip: 'Skip this site' } as const
+/** The address of a listing the person found themselves. */
+export const PasteListingInput = z.object({ url: z.string().trim().min(8).max(2000) })
+export type PasteListingInput = z.infer<typeof PasteListingInput>
 
 export const PEOPLE_SEARCH_ROUTES = {
   peopleSearch: 'GET /api/people-search', // -> PeopleSearchReport
   startScan: 'POST /api/people-search/scan', // -> PeopleSearchReport (queues a scan; 409 scan_running)
   searchAttemptScreenshot: 'GET /api/people-search/attempts/:id/screenshot', // -> image/png (PeopleSearchAttempt.screenshotUrl)
   confirmListing: 'POST /api/people-search/listings/:id/confirm', // ConfirmListingInput -> PeopleSearchReport
+  pasteListing: 'POST /api/tasks/:id/listing', // PasteListingInput -> Task (a card with handover.paste; 400 when the address is not a listing on that site)
   listingScreenshot: 'GET /api/people-search/listings/:id/screenshot', // -> image/png
   resultsScreenshot: 'GET /api/people-search/sites/:siteId/screenshot', // -> image/png (latest results page)
   optOutScreenshot: 'GET /api/people-search/listings/:id/opt-out/screenshot', // -> image/png (latest opt-out attempt)

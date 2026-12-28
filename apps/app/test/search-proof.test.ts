@@ -40,6 +40,7 @@ describe('the result of a site', () => {
   it('does not guess for an older API, which sends no outcome', () => {
     expect(siteResult({ status: 'error' }, null).label).toBe('No answer')
     expect(siteResult({ status: 'not_found' }, null).label).toBe('No clear match')
+    expect(siteResult({ status: 'not_found', outcome: 'none', unanswered: ['Dale Holt'] }, null).label).toBe('Partly searched')
     expect(answerCounts({ totals: { sites: 7, found: 1, possible: 0, notFound: 6, optedOut: 0 } })).toBeNull()
   })
   it('a site that waits is only "searching" while a scan runs', () => {

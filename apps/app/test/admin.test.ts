@@ -78,7 +78,7 @@ describe('the made-up answers', () => {
   })
   it('names no real site, and shows nothing personal but the address that was asked for', async () => {
     expect(sites.sites.every((s) => s.domain!.endsWith('.example'))).toBe(true)
-    const pages = [await mockAdmin.overview(), sites, await mockAdmin.site('ps:findfolk'), await mockAdmin.customers({}), await mockAdmin.customer('12'), await mockAdmin.money(), await mockAdmin.logs({})]
+    const pages = [await mockAdmin.overview(), sites, await mockAdmin.site('ps:findfolk'), await mockAdmin.cases(), await mockAdmin.customers({}), await mockAdmin.customer('12'), await mockAdmin.money(), await mockAdmin.logs({})]
     expect(JSON.stringify(pages)).not.toContain('@')
     expect((await mockAdmin.email('12', 'Ticket 3')).email).toBe('customer-12@example.com')
     const { rows } = await mockAdmin.adminLog()

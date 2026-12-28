@@ -207,8 +207,17 @@ describe('people_search_opt_out', () => {
     expect(JSON.stringify(values)).not.toMatch(/03\/14|1988-03|Portland/)
   })
 
+  it.each(['captcha_failed', 'blocked'] as const)('%s is the site\'s answer: no other model is sent to try it again at once', async (outcome) => {
+    const s = setup({ env: { BROWSER_MODEL_STRONG: 'vendor/strong-vision' }, fill: () => ({ outcome }) })
+    s.store.modes.set(USER, 'auto')
+    const id = withListing(s)
+    s.model.queue(call('people_search_opt_out', { listingId: id }))
+    await s.runner.runTurn(USER, { type: 'tick' })
+    expect(s.browser.calls.map((c) => c.model)).toEqual([undefined])
+  })
+
   it('retries after 1, 3 and 7 days on the stronger model, then goes to the operator: the customer gets no card', async () => {
-    const s = setup({ env: { BROWSER_MODEL_STRONG: 'vendor/strong-vision' }, fill: () => ({ outcome: 'captcha_failed' }) })
+    const s = setup({ env: { BROWSER_MODEL_STRONG: 'vendor/strong-vision' }, fill: () => ({ outcome: 'failed' }) })
     s.store.modes.set(USER, 'auto')
     const id = withListing(s)
     s.model.always(() => call('people_search_opt_out', { listingId: id }))
@@ -242,7 +251,7 @@ describe('people_search_opt_out', () => {
     // The model asking again is told plainly that nothing is due. (Nothing says "not approved": it is approved.)
     expect(last.toolCalls.at(-1)!.summary).toBe('Refused an opt-out on Spokeo: nothing is due for that listing.')
     expect(s.store.events.some((e) => e.kind === 'ps_handoff')).toBe(false)
-    expect(s.store.siteStats.filter((x) => x.outcome === 'captcha_failed')).toHaveLength(8)
+    expect(s.store.siteStats.filter((x) => x.outcome === 'failed')).toHaveLength(8)
     // Given up: later turns try nothing more.
     s.advance(30 * DAY)
     await s.runner.runTurn(USER, { type: 'tick' })

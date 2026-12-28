@@ -4,6 +4,7 @@ is scripted. Needs Chromium (`uv run playwright install chromium`); skipped when
 from __future__ import annotations
 
 import base64
+import re
 import time
 from dataclasses import replace
 from typing import Any
@@ -14,7 +15,9 @@ from browser_use.llm.views import ChatInvokeCompletion
 from app.agent import run_search
 from app.config import Settings
 from app.models import SearchRequest
+from tests import fixture_site
 from tests.fixture_site import start_fixture_site
+from tests.scripted_llm import _text_of
 from tests.test_e2e_fixture import _chromium_available
 
 pytestmark = [pytest.mark.integration, pytest.mark.skipif(not _chromium_available(), reason='no Chromium installed')]
@@ -82,7 +85,7 @@ def site():
 
 def settings() -> Settings:
 	return Settings(openrouter_api_key=None, model='unused', headless=True, concurrency=1, queue_max=1, max_steps=8,
-		executable_path=None, coordinate_clicks=False, captcha_attempts=1)
+		executable_path=None, coordinate_clicks=False)
 
 
 def request(site, path: str = '/people/results?name=Jane%20Q%20Public&state=CA') -> SearchRequest:
@@ -186,9 +189,14 @@ async def test_a_check_before_the_search_says_the_name_was_never_sent(site):
 	assert (res.outcome, res.proof.nameSent, res.proof.searchedPlace) == ('captcha_failed', False, None), res.notes
 
 
-async def test_a_model_that_saw_somebody_and_says_none_is_not_believed(site):
+async def test_a_model_that_saw_somebody_and_says_none_is_not_believed(site, monkeypatch):
 	seen = {'listing_url': 'https://elsewhere.example/1', 'name': 'Jane Public', 'age': 38, 'locations': ['Austin, TX'], 'relatives': [], 'phones': []}
-	res = await run_search(request(site, '/people/empty?name=Jane%20Public'), settings(), llm=ScriptedSearchLLM([], {'outcome': 'none', 'candidates': [seen], 'notes': 'Nobody.'}))
+	says_none = {'outcome': 'none', 'candidates': [seen], 'notes': 'Nobody.'}
+	# Somebody the page never showed is nobody, and the page still does not say that there are none.
+	res = await run_search(request(site, '/people/empty?name=Jane%20Public'), settings(), llm=ScriptedSearchLLM([], says_none))
+	assert (res.outcome, res.proof.answer, res.why) == ('failed', None, 'no_answer'), res.notes
+	monkeypatch.setitem(fixture_site.PAGES, '/people/empty', '<!doctype html><title>Acme People</title><p><a href="https://elsewhere.example/1">Jane Public, Years: 38</a></p>')
+	res = await run_search(request(site, '/people/empty?name=Jane%20Public'), settings(), llm=ScriptedSearchLLM([], says_none))
 	assert (res.outcome, res.proof.answer, res.why) == ('blocked', None, 'no_link'), res.notes
 
 
@@ -229,6 +237,78 @@ async def test_a_listing_page_that_redirects_reports_where_it_ended(site):
 	assert [p.url for p in res.pages] == [url], res.notes
 	assert res.pages[0].finalUrl == f'{site.base_url}/people'
 	assert 'Find anyone' in res.pages[0].text
+
+
+async def test_a_human_check_or_a_refusal_ends_the_search_without_a_model(site):
+	for path, outcome in (('/people/check', 'captcha_failed'), ('/people/refused', 'blocked')):
+		llm = ScriptedSearchLLM([], FOUND)
+		res = await run_search(request(site, f'{path}?name=Jane%20Public'), settings(), llm=llm)
+		assert (res.outcome, llm.calls, res.steps, bool(res.screenshot)) == (outcome, 0, 0, True), res.notes
+		assert res.proof.answer
+
+
+class PressesSearch(ScriptedSearchLLM):
+	"""Types the name, then goes for the check, then presses the search button beside it."""
+
+	def __init__(self, order: list[str]):
+		super().__init__([], {'outcome': 'found', 'candidates': [], 'notes': ''})
+		self.order = order
+
+	async def ainvoke(self, messages, output_format=None, **kwargs):
+		state = '\n'.join(_text_of(m) for m in messages)
+		at = {'name': r'\[(\d+)\]<input[^>]*name=name\b', 'box': r'\[(\d+)\]<button[^>]*I am not a robot', 'letters': r'\[(\d+)\]<input[^>]*captcha_answer', 'go': r'\[(\d+)\]<button[^>]*type=submit'}
+		self.steps = []
+		for what in self.order:
+			m = re.findall(at[what], state)
+			assert m, (what, state[-3000:])
+			index = int(m[-1])
+			self.steps.append([{'input': {'index': index, 'text': 'Jane Public' if what == 'name' else 'XK7P2'}}] if what in ('name', 'letters') else [{'click': {'index': index}}])
+		return await super().ainvoke(messages, output_format, **kwargs)
+
+
+@pytest.mark.parametrize('order', [['name', 'go'], ['box'], ['letters', 'box']])
+async def test_a_check_inside_the_search_form_is_never_touched_and_the_search_is_not_sent(site, order):
+	res = await run_search(request(site, '/people-check'), settings(), llm=PressesSearch(order))
+	assert (res.outcome, res.why, res.candidates) == ('captcha_failed', 'captcha_box', []), res.notes
+	assert site.touched == [] and not any(v.startswith('/people/results') for v in site.visits)
+	assert res.screenshot and res.proof.finalUrl == f'{site.base_url}/people-check'
+
+
+async def test_reading_listings_stops_at_a_human_check_or_a_refusal(site):
+	first, last = f'{site.base_url}/person/jane-q-public-oakland-ca', f'{site.base_url}/person/jane-public-austin-tx'
+	for bad, note in (('/person/check', 'human check'), ('/person/refused', 'refused')):
+		site.visits.clear()
+		res = await run_search(request(site).model_copy(update={'readUrls': [first, site.base_url + bad, last], 'useAi': False}), settings())
+		assert [p.url for p in res.pages] == [first] and note in res.notes and '/person/jane-public-austin-tx' not in site.visits
+	res = await run_search(request(site).model_copy(update={'readUrls': [f'{site.base_url}/person/check'], 'useAi': False}), settings())
+	assert (res.outcome, res.pages) == ('captcha_failed', [])
+
+
+async def test_says_when_the_listing_pages_do_not_let_us_in(site, monkeypatch):
+	first, last = '/person/jane-q-public-oakland-ca', '/person/jane-public-austin-tx'
+	monkeypatch.setitem(fixture_site.PAGES, first, fixture_site.PEOPLE_REFUSED)
+	monkeypatch.setitem(fixture_site.STATUS, first, 403)
+	res = await run_search(request(site).model_copy(update={'useAi': False}), settings())
+	assert (res.outcome, res.listingsClosed, [bool(c.screenshot) for c in res.candidates]) == ('found', 'blocked', [False, False])
+	assert last not in site.visits
+
+
+async def test_a_model_reads_a_page_code_cannot_and_only_what_it_prints_counts(site, monkeypatch):
+	monkeypatch.setitem(fixture_site.PAGES, '/people/table', '<!doctype html><title>Acme People</title><table>'
+		'<tr><td><a href="/person/jane-q-public-oakland-ca">Jane Public</a></td><td>Years: 38</td><td>Oakland CA</td></tr>'
+		'<tr><td><a href="/person/jane-public-austin-tx">Jane Public</a></td><td>Years: 71</td><td>Austin TX</td></tr></table>')
+	made_up = {'listing_url': '/person/made-up', 'name': 'Jane Public', 'age': 38, 'locations': ['Oakland, CA'], 'relatives': [], 'phones': []}
+	mixed = {**made_up, 'listing_url': '/person/jane-public-austin-tx', 'relatives': ['Riley Public']}
+	llm = ScriptedSearchLLM([], {'outcome': 'found', 'notes': '', 'candidates': [made_up, mixed, {**made_up, 'listing_url': '/person/jane-q-public-oakland-ca'}]})
+	seen: list[str] = []
+	real = llm.ainvoke
+	async def ainvoke(messages, *args, **kwargs):
+		seen.extend(_text_of(m) for m in messages)
+		return await real(messages, *args, **kwargs)
+	monkeypatch.setattr(llm, 'ainvoke', ainvoke)
+	res = await run_search(request(site, '/people/table?name=Jane%20Public'), settings(), llm=llm)
+	assert any('href=/person/jane-q-public-oakland-ca' in t for t in seen)  # the model is shown where a link leads
+	assert [(c.listingUrl.rsplit('/', 1)[1], c.age, c.locations, c.relatives) for c in res.candidates] == [('jane-public-austin-tx', None, [], []), ('jane-q-public-oakland-ca', 38, ['Oakland, CA'], [])]
 
 
 async def test_only_the_first_listings_get_a_screenshot(site):

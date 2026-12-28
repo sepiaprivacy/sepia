@@ -10,7 +10,7 @@ import { DATABASE_URL, setup, type Harness } from './helpers.ts'
 
 const SITE = 'searchpeoplefree'
 const LISTING = (slug: string) => `https://www.searchpeoplefree.com/find/${slug}`
-const cand = (slug: string, over: Partial<SearchCandidate>): SearchCandidate => ({ listingUrl: LISTING(slug), name: 'Jordan Testperson', age: null, locations: [], relatives: [], phones: [], screenshot: null, ...over })
+const cand = (slug: string, over: Partial<SearchCandidate>): SearchCandidate => ({ listingUrl: LISTING(slug), name: 'Jordan Brock', age: null, locations: [], relatives: [], phones: [], screenshot: null, ...over })
 
 // Whole scans of 43 sites, several in one test: room for them on a busy machine, as in scan-cost.test.ts.
 describe.skipIf(!DATABASE_URL)('a changed legal name and people-search', { timeout: 30_000 }, () => {
@@ -19,10 +19,10 @@ describe.skipIf(!DATABASE_URL)('a changed legal name and people-search', { timeo
   let me = ''
   /** Called at the start of every search, before the fake answers (a test changes the name from here). */
   let onSearch: (req: SearchRequest) => Promise<void> = async () => {}
-  // The site lists people called Jordan Testperson, whatever name is searched for.
+  // The site lists people called Jordan Brock, whatever name is searched for.
   const fake = createFakeBrowser(undefined, (req) => {
     if (!req.url.startsWith('https://www.searchpeoplefree.com/')) return { outcome: 'none' }
-    return { outcome: 'found', candidates: [cand('jordan-testperson-oakland', { age: 38, locations: ['Oakland, CA'] }), cand('jordan-testperson-fresno', { locations: ['Fresno, CA'] })] }
+    return { outcome: 'found', candidates: [cand('jordan-brock-oakland', { age: 38, locations: ['Oakland, CA'] }), cand('jordan-brock-fresno', { locations: ['Fresno, CA'] })] }
   })
   const browser = {
     fill: fake.fill,
@@ -50,7 +50,7 @@ describe.skipIf(!DATABASE_URL)('a changed legal name and people-search', { timeo
     h = await setup('dev', { browser, env: { PEOPLE_SEARCH_RETRY_DELAY_MS: '0', PEOPLE_SEARCH_AI: 'on', PEOPLE_SEARCH_MODE: 'approve', NAME_CHANGES_PER_90_DAYS: '5' } })
     token = await h.signIn('jordan@example.com')
     me = (await h.call<Me>('GET', '/api/me')).json.user!.id
-    await rename('Jordan Testperson')
+    await rename('Jordan Brock')
     await h.call('POST', '/api/people-search/hints', { birthYear: 1988 })
   })
   afterAll(async () => {
@@ -68,7 +68,7 @@ describe.skipIf(!DATABASE_URL)('a changed legal name and people-search', { timeo
     await h.call('POST', `/api/people-search/listings/${oakland.id}/confirm`, { isMe: true })
     expect(await h.deps.store.getListing(me, oakland.id)).toMatchObject({ status: 'confirmed', approved: true })
     // One more, already sent to the site under the old name: history.
-    const sent = (await h.deps.store.upsertListing(me, { siteId: SITE, listingUrl: LISTING('jordan-testperson-sent'), verdict: 'match', details: { name: 'Jordan Testperson', age: 38, locations: ['Oakland, CA'], relatives: ['Riley Testperson'], phones: [], reasons: ['Name matches.'] }, screenshot: null, scanId: (await h.deps.store.latestScan(me))!.id, now: Date.now() })).listing
+    const sent = (await h.deps.store.upsertListing(me, { siteId: SITE, listingUrl: LISTING('jordan-brock-sent'), verdict: 'match', details: { name: 'Jordan Brock', age: 38, locations: ['Oakland, CA'], relatives: ['Riley Brock'], phones: [], reasons: ['Name matches.'] }, screenshot: null, scanId: (await h.deps.store.latestScan(me))!.id, now: Date.now() })).listing
     await h.deps.store.approveListing(me, sent.id, true)
     await h.deps.store.setListingStatus(me, sent.id, 'submitted')
 
@@ -96,7 +96,7 @@ describe.skipIf(!DATABASE_URL)('a changed legal name and people-search', { timeo
 
     // Back to the first name (the "typo" was the other way round): the listings are found again and asked about
     // again. The earlier "that's me" does not stand in for a fresh answer.
-    expect((await rename('Jordan Testperson')).status).toBe(200)
+    expect((await rename('Jordan Brock')).status).toBe(200)
     await drainScans()
     const asked = await cards()
     expect(asked).toHaveLength(2)
@@ -112,7 +112,7 @@ describe.skipIf(!DATABASE_URL)('a changed legal name and people-search', { timeo
     const [sent] = (await h.deps.store.listListings(me)).filter((l) => l.status === 'submitted')
     expect(sent).toMatchObject({ approved: false })
     const before = fake.searchScript
-    fake.searchScript = (req, n) => (req.url.startsWith('https://www.searchpeoplefree.com/') && !req.readUrls ? { outcome: 'found', candidates: [cand('jordan-testperson-sent', { age: 38, locations: ['Oakland, CA'] })] } : before(req, n))
+    fake.searchScript = (req, n) => (req.url.startsWith('https://www.searchpeoplefree.com/') && !req.readUrls ? { outcome: 'found', candidates: [cand('jordan-brock-sent', { age: 38, locations: ['Oakland, CA'] })] } : before(req, n))
     await h.call('POST', '/api/people-search/scan')
     await drainScans()
     fake.searchScript = before
@@ -149,7 +149,7 @@ describe.skipIf(!DATABASE_URL)('a changed legal name and people-search', { timeo
   it('a name changed while the agent is paused is searched at the next daily tick after resuming, not a month later', async () => {
     await h.call('POST', '/api/agent/pause')
     const before = (await h.deps.store.latestScan(me))!
-    expect((await rename('Jordan Testperson')).status).toBe(200)
+    expect((await rename('Jordan Brock')).status).toBe(200)
     // Paused: nothing is searched now.
     expect((await h.deps.store.latestScan(me))!.id).toBe(before.id)
     expect(await scheduleScans(h.deps)).toBe(0)

@@ -3,7 +3,7 @@
 
 import { fieldSites, fillSearchUrl, stateCode, type PeopleSearchSite } from '@sepia/broker-data/people-search'
 import type { FillResult, ListingNeeds, ListingStatus, PeopleSearchMode, PickedRecord, SearchHintsInput, SearchInputs, Task } from '@sepia/contracts'
-import { birthValues, doubleSurname, matchListing, nameParts, nameReadings, parsePlace, personalFields, type BirthDetail, type MatchProfile, type Profile } from '@sepia/core'
+import { birthValues, doubleSurname, matchRecord, nameParts, nameReadings, parsePlace, personalFields, type BirthDetail, type MatchProfile, type Profile } from '@sepia/core'
 
 export const PEOPLE_SEARCH_MODES: readonly PeopleSearchMode[] = ['dry_run', 'approve', 'auto']
 
@@ -175,7 +175,7 @@ const sameUrl = (a: string, b: string) => {
  *   counts them), so a form that takes the link and then still shows a list cannot be sent for somebody else's row.
  *   From a service that reports no such count, a typed link does not count once a list of namesakes was shown.
  * - `listing_url` / `facts`: the record the run says it chose was printed on a page of the run (`pickedOnPage`) and
- *   carries the listing's own link, or agrees with the listing's facts as surely as `core.matchListing()` demands.
+ *   carries the listing's own link, or agrees with the listing's facts as surely as `core.matchRecord()` demands.
  * - `nothing_to_choose`: no page of the run showed anyone of that surname (`sameNameShown` 0), as on a form that only
  *   takes an email address. On the page behind a confirmation link (`step: 'link'`) that counts only when the form
  *   before it passed this check (`pickChecked`): a page that says "confirmed" and names nobody proves nothing about
@@ -207,7 +207,7 @@ export function checkPick(
       pastCities: older.map(parsePlace).filter((p) => p.city).map((p) => ({ city: p.city!, region: p.state })),
       relatives: listing.relatives ?? [],
     }
-    const m = matchListing(asProfile, { name: picked.name, age: picked.age, locations: picked.locations, relatives: picked.relatives }, { now })
+    const m = matchRecord(asProfile, { name: picked.name, age: picked.age, locations: picked.locations, relatives: picked.relatives }, { now })
     if (m.verdict === 'match') return { ok: true, by: 'facts' }
     return { ok: false, reason: 'mismatch', detail: `The record chosen (${shown}) could not be confirmed as the approved listing.` }
   }
@@ -271,7 +271,7 @@ export const OPT_OUT_BACKOFF_MS = [DAY_MS, 3 * DAY_MS, 7 * DAY_MS]
 const BIRTH_WORDS: Record<BirthDetail, string> = { birthYear: 'birth year', birthDate: 'date of birth' }
 
 /** How a hand-off reason reads in a sentence ("it needs …"). */
-export const NEEDS_LABEL: Record<ListingNeeds, string> = { phone: 'a phone call', account: 'an account', birthYear: 'your birth year', birthDate: 'your date of birth', pick: 'you to say which record is yours' }
+export const NEEDS_LABEL: Record<ListingNeeds, string> = { phone: 'a phone call', account: 'an account', birthYear: 'your birth year', birthDate: 'your date of birth', pick: 'you to say which record is yours', site: 'your own browser' }
 
 /**
  * One clear task with one action per hand-off reason. Only for what nobody but the person can do: a phone call, an
@@ -285,6 +285,13 @@ export function handoffTask(reason: ListingNeeds, site: { name: string; domains:
       return { kind: 'form_blocked', title: `Remove your ${site.name} listing: it needs a phone call`, body: `${site.name} only confirms a removal by calling or texting a phone number, and Sepia has no phone line for you yet. Open ${where}, follow its steps with your listing, and answer the call. A later scan checks whether it is gone.`, options: ['I did it'] }
     case 'account':
       return { kind: 'form_blocked', title: `Remove your ${site.name} listing: it needs an account`, body: `${site.name} only removes listings from inside an account with a password, which Sepia does not create for you yet. Sign in at ${where} and remove the listing. A later scan checks whether it is gone.`, options: ['I did it'] }
+    case 'site':
+      return {
+        kind: 'form_blocked',
+        title: `Send ${site.name}'s removal form yourself`,
+        body: `${site.name} does not let Sepia's browser finish its removal form, and Sepia does not get around that. Your own browser is usually let in. Open the form, use the details below, and send it. If it asks for an email address, use your Sepia address: Sepia then sees the confirmation and takes care of it.`,
+        options: ['I did it', 'It did not work'],
+      }
     case 'birthYear':
     case 'birthDate': {
       // The explanation comes from the field registry, computed against the catalog.

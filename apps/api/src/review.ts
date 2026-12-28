@@ -16,13 +16,14 @@
 //   - other accounts: it is an ordinary account to tenancy.ts, and it can join no household and invite nobody.
 
 import { createHash } from 'node:crypto'
-import type { AgentRunner, BrowserClient, MailDriver, SearchRequest } from '@sepia/contracts'
+import type { AgentRunner, BrowserClient, MailDriver } from '@sepia/contracts'
 import { authSchema, type Db } from '@sepia/db'
 import { createAuthEndpoint, APIError } from 'better-auth/api'
 import { setSessionCookie } from 'better-auth/cookies'
 import type { BetterAuthPlugin } from 'better-auth'
 import { like } from 'drizzle-orm'
 import type { Context, MiddlewareHandler } from 'hono'
+import { looks } from './audit-only.ts'
 import { deleteProfileEverywhere } from './account.ts'
 import { forwardedIp, networkOf } from './limits.ts'
 import { plainKey, sameKey } from './review-key.ts'
@@ -235,11 +236,11 @@ export function noReviewMail(mail: MailDriver, demo: (address: string) => boolea
 
 export function noReviewForms(browser: BrowserClient): BrowserClient {
   return {
-    async fill(req) {
+    async fill(req, o) {
       if (Object.values(req.values).flat().some(isReviewMailbox)) throw new ReviewAccountError('fills in a form')
-      return browser.fill(req)
+      return browser.fill(req, o)
     },
-    ...(browser.search ? { search: (req: SearchRequest) => browser.search!(req) } : {}),
+    ...looks(browser),
   }
 }
 

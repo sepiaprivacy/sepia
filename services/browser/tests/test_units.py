@@ -70,14 +70,14 @@ def test_allowed_texts_flatten_lists_and_normalize():
 
 def test_task_lists_only_nonempty_values_and_rules():
 	req = FillRequest(url='https://x.com/f', goal='Delete my data', values={'fullName': 'Jane', 'city': '', 'otherEmails': []})
-	task = build_task(req, 3)
+	task = build_task(req)
 	assert '"fullName": "Jane"' in task and 'city' not in task and 'otherEmails' not in task
 	assert 'needs_id' in task and 'captcha_failed' in task and 'ONCE' in task
 
 
 def test_a_date_of_birth_the_run_was_not_given_is_missing_data_not_an_id_demand():
 	req = FillRequest(url='https://x.com/f', goal='Delete my data', values={'fullName': 'Jane Public'})
-	task = build_task(req, 3)
+	task = build_task(req)
 	assert birth_supplied(req.values) == (False, False)
 	assert 'a date of birth (missing: birth_date) or only a birth year (missing: birth_year): stop with outcome blocked' in task
 	assert 'date of birth or birth year: stop with outcome needs_id' not in task
@@ -86,7 +86,7 @@ def test_a_date_of_birth_the_run_was_not_given_is_missing_data_not_an_id_demand(
 
 def test_birth_year_supplied_for_this_run_is_given_not_needs_id():
 	req = FillRequest(url='https://x.com/f', goal='Delete my data', values={'fullName': 'Jane Public', 'birthYear': '1988'})
-	task = build_task(req, 3)
+	task = build_task(req)
 	assert birth_supplied(req.values) == (True, False)
 	assert 'this run supplied birthYear' in task
 	assert '"birthYear": "1988"' in task
@@ -96,7 +96,7 @@ def test_birth_year_supplied_for_this_run_is_given_not_needs_id():
 
 def test_full_date_supplied_for_this_run_is_given_not_needs_id():
 	values = {'fullName': 'Jane Public', 'dateOfBirth': '03/14/1988', 'dateOfBirthIso': '1988-03-14', 'birthYear': '1988', 'birthMonth': '03', 'birthDay': '14'}
-	task = build_task(FillRequest(url='https://x.com/f', goal='Delete my data', values=values), 3)
+	task = build_task(FillRequest(url='https://x.com/f', goal='Delete my data', values=values))
 	assert birth_supplied(values) == (True, True)
 	assert 'a date of birth or birth year: this run supplied it' in task
 	# ID numbers, licenses and photos stay needs_id whatever was supplied.
@@ -105,14 +105,14 @@ def test_full_date_supplied_for_this_run_is_given_not_needs_id():
 
 
 def test_the_task_says_who_is_submitting_from_the_values():
-	agent = build_task(FillRequest(url='https://x.com/f', goal='Delete', values={'fullName': 'Jane', 'submitterRole': 'authorized agent'}), 3)
+	agent = build_task(FillRequest(url='https://x.com/f', goal='Delete', values={'fullName': 'Jane', 'submitterRole': 'authorized agent'}))
 	assert 'authorized agent acting with the consumer' in agent and 'agentName' in agent
-	own = build_task(FillRequest(url='https://x.com/f', goal='Delete', values={'fullName': 'Jane', 'submitterRole': 'the consumer (myself)'}), 3)
+	own = build_task(FillRequest(url='https://x.com/f', goal='Delete', values={'fullName': 'Jane', 'submitterRole': 'the consumer (myself)'}))
 	assert 'the consumer themself' in own and 'authorized agent' not in own
 
 
 def test_a_confirmation_link_gets_its_own_instructions():
-	task = build_task(FillRequest(url='https://x.com/confirm?t=1', goal='Confirm the request.', values={}, kind='confirm'), 3)
+	task = build_task(FillRequest(url='https://x.com/confirm?t=1', goal='Confirm the request.', values={}, kind='confirm'))
 	assert 'opened from the confirmation link' in task and 'do not open\nthe link again' in task
 	# Nothing here tells it to hunt for a form or to call a page without one not_found.
 	assert 'not_found' not in task and 'Find the privacy request form' not in task
@@ -203,6 +203,20 @@ def test_unfinished_with_captcha_is_captcha_failed():
 	assert decide_outcome(facts(captcha_on_page=True, submit_pressed=True, timed_out=True, steps=9)).outcome == 'unconfirmed'
 	# The model never answered: ours, even with a check on the page it never got to.
 	assert decide_outcome(facts(captcha_on_page=True, challenge_on_page=True, ours='model_error')).outcome == 'unavailable'
+
+
+def test_a_human_check_or_a_refusal_on_the_last_page_decides_whatever_the_model_says():
+	said = FormReport(outcome='submitted', notes='Done.', confirmation='Reference number: ACME-0001')
+	d = decide_outcome(facts(report=said, stopped_at_check=True, submit_pressed=False))
+	assert (d.outcome, d.reason, d.confirmation) == ('captcha_failed', 'human_check', '') and 'Nothing on it was touched' in d.notes
+	for outcome in ('failed', 'blocked', 'not_found'):
+		r = FormReport(outcome=outcome, notes='Could not go on.')
+		assert (decide_outcome(facts(report=r, page_kind='captcha_failed')).outcome, decide_outcome(facts(report=r, page_kind='captcha_failed')).reason) == ('captcha_failed', 'human_check')
+		assert (decide_outcome(facts(report=r, page_kind='blocked')).outcome, decide_outcome(facts(report=r, page_kind='blocked')).reason) == ('blocked', 'refused')
+	assert decide_outcome(facts(page_kind='blocked')).reason == 'refused'
+	# After a button press the form may have been sent, whatever the next page is.
+	assert decide_outcome(facts(page_kind='blocked', submit_pressed=True, steps=3)).outcome == 'unconfirmed'
+	assert decide_outcome(facts(report=FormReport(outcome='captcha_failed', notes='Letters to copy.'))).reason == 'human_check'
 
 
 def test_unfinished_is_failed():
@@ -358,7 +372,7 @@ class _Session:
 		return self.nodes.get(index)
 
 
-def test_the_captcha_exception_needs_a_captcha_box_not_a_word_on_some_section():
+def test_nothing_is_ever_typed_into_a_captcha_box():
 	section = _Node('fieldset', {'id': 'identity-verification', 'class': 'human-answer challenge'})
 	widget = _Node('div', {'class': 'h-captcha'})
 	session = _Session({
@@ -373,11 +387,61 @@ def test_the_captcha_exception_needs_a_captcha_box_not_a_word_on_some_section():
 	def typed(index: int, text: str = '1988') -> str | None:
 		return asyncio.run(tools._check_input({'index': index, 'text': text}, session))
 
-	assert typed(1) is not None
-	assert typed(2, 'XK7P2') is None
-	assert typed(3, 'XK7P2') is None
-	assert typed(4, '5105550100') is not None
-	assert typed(5) is not None
+	for index, text in ((1, '1988'), (2, 'XK7P2'), (3, 'XK7P2'), (4, '5105550100'), (5, '1988')):
+		assert typed(index, text) is not None
+	# The refusal says what to do about it: a human check ends the job, a missing value is reported as missing.
+	assert 'captcha_failed' in typed(2, 'XK7P2') and 'captcha_failed' in typed(3, 'XK7P2')
+	assert 'captcha_failed' not in typed(1) and 'captcha_failed' not in typed(4, '5105550100')
+
+
+class _Tree(_Node):
+	"""A node that also knows its children."""
+
+	def __init__(self, tag: str, attrs: dict[str, str] | None = None, *children: '_Tree'):
+		super().__init__(tag, attrs)
+		self.children_nodes = list(children)
+		for c in children:
+			c.parent_node = self
+
+
+def test_which_clicks_have_to_do_with_a_human_check():
+	from app.guard import _in_widget, _sends_past_widget
+
+	tick, submit, name = _Tree('div', {'role': 'checkbox'}), _Tree('button', {'type': 'submit'}), _Tree('input', {'type': 'text'})
+	frame = _Tree('iframe', {'src': 'https://www.google.com/recaptcha/api2/anchor?k=x'}, _Tree('#document', {}, tick))
+	_Tree('form', {}, name, _Tree('div', {}, frame), submit)
+	assert _in_widget(tick) and not _in_widget(submit) and not _in_widget(name)
+	assert _sends_past_widget(submit) and not _sends_past_widget(name)  # a field may be filled in, the form is not sent
+	other = _Tree('button', {'type': 'submit'})
+	_Tree('form', {}, other)
+	link, loose = _Tree('a', {'href': '/privacy'}), _Tree('div', {'role': 'button'})
+	assert not _sends_past_widget(other) and not _sends_past_widget(link)
+	assert _sends_past_widget(loose)  # nothing says which form it belongs to
+	assert _in_widget(_Tree('iframe', {'src': 'https://challenges.cloudflare.com/turnstile/x'})) and _in_widget(_Tree('div', {'class': 'box h-captcha'}))
+	# A site's own button with an invisible reCAPTCHA bound to it, and a frame from anywhere else, ask nothing.
+	assert not _in_widget(_Tree('button', {'class': 'g-recaptcha btn'})) and not _in_widget(_Tree('iframe', {'src': 'https://www.google.com/maps/embed'}))
+
+
+@pytest.mark.parametrize('own_mode', [False, True])
+def test_a_click_by_position_on_a_human_check_is_refused_in_every_mode(monkeypatch, own_mode):
+	from app import guard
+
+	async def no(*_a, **_k):
+		return False
+
+	class Session:
+		async def get_dom_element_at_coordinates(self, x, y):
+			return _Node('iframe', {'src': 'https://newassets.hcaptcha.com/captcha/v1/x'})
+
+	class Click:
+		def model_dump(self, **_):
+			return {'click': {'coordinate_x': 40, 'coordinate_y': 60}}
+
+	monkeypatch.setattr(guard, 'challenge_present', no)
+	monkeypatch.setattr(guard.GuardedTools, '_check_page', staticmethod(no))
+	monkeypatch.setattr(guard.Tools, 'act', lambda *a, **k: pytest.fail('the click went through'))
+	res = asyncio.run(GuardedTools({}, own_mode=own_mode).act(Click(), Session()))
+	assert ('wait_for_person' if own_mode else 'captcha_failed') in res.error
 
 
 def test_the_guard_records_which_values_were_filled_and_whether_a_button_followed():

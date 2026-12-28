@@ -10,7 +10,7 @@ import type { Db } from './client.ts'
 import type { Cipher } from './crypto.ts'
 import { toAttempt, type AttemptRecord } from './people-search.ts'
 import { account, session, user } from './auth-schema.ts'
-import { authorizationRecords, customers, customerUpdateKeys, customerUpdates, events, formRuns, householdMembers, messages, peopleSearchAttempts, peopleSearchListings, peopleSearchOptOuts, peopleSearchProfiles, peopleSearchResults, peopleSearchScans, profileViewLinks, pushTokens, requests, tasks } from './schema.ts'
+import { authorizationRecords, caseFactLinks, caseFacts, caseIntents, caseSubmissions, customers, customerUpdateKeys, customerUpdates, events, formRuns, householdMembers, messages, peopleSearchAttempts, peopleSearchListings, peopleSearchOptOuts, peopleSearchProfiles, peopleSearchResults, peopleSearchScans, profileViewLinks, pushTokens, requests, tasks } from './schema.ts'
 
 export interface AuthorizationRecord {
   id: string
@@ -122,7 +122,7 @@ export interface AccountStore {
 }
 
 /** Every table keyed by a profile id whose rows mean nothing without the profile. */
-const ORPHAN_TABLES = [requests, messages, formRuns, tasks, events, pushTokens, peopleSearchProfiles, peopleSearchScans, peopleSearchAttempts, peopleSearchResults, peopleSearchListings, peopleSearchOptOuts, authorizationRecords, profileViewLinks, customerUpdates, customerUpdateKeys] as const
+const ORPHAN_TABLES = [requests, messages, formRuns, tasks, events, pushTokens, peopleSearchProfiles, peopleSearchScans, peopleSearchAttempts, peopleSearchResults, peopleSearchListings, peopleSearchOptOuts, authorizationRecords, profileViewLinks, customerUpdates, customerUpdateKeys, caseSubmissions, caseIntents, caseFactLinks, caseFacts] as const
 
 const newId = (prefix: string) => `${prefix}_${randomUUID().replace(/-/g, '')}`
 

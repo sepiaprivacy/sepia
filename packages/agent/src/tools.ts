@@ -174,7 +174,7 @@ const readInbox = tool({
       // On hold: replies already filed wait for their answer, and no confirmation link is opened.
       if (filedOnHold(turn, m)) continue
       if (isPeopleSearchRef(m.ref)) {
-        if (turn.only || !turn.removal) continue
+        if (turn.only || !turn.removal || turn.caseWork) continue
         const listing = await turn.store.getListing?.(turn.userId, listingIdOfRef(m.ref))
         const site = listing ? getSite(listing.siteId) : undefined
         if (!listing || !site || !AWAITING_MAIL.includes(listing.status) || !listing.approved) {
@@ -345,7 +345,7 @@ const openVerificationLink = browserTool({
  * final notice and complaint that `core.transition()` schedules. Otherwise the demand is recorded and the agent moves
  * on. The customer is never asked.
  */
-async function refuseIdDemand(turn: Turn, site: PeopleSearchSite, listingId: string): Promise<string> {
+export async function refuseIdDemand(turn: Turn, site: PeopleSearchSite, listingId: string): Promise<string> {
   const s = turn.store
   await s.setListingStatus!(turn.userId, listingId, 'id_refused', { retryAt: null, needs: null })
   const lawful = law(turn.profile.jurisdiction).short !== 'request'
@@ -381,10 +381,10 @@ async function refuseIdDemand(turn: Turn, site: PeopleSearchSite, listingId: str
 }
 
 /** The first moment of the next month, UTC: when the count of the email plan starts again. */
-const nextMonth = (now: number): number => Date.UTC(new Date(now).getUTCFullYear(), new Date(now).getUTCMonth() + 1, 1)
+export const nextMonth = (now: number): number => Date.UTC(new Date(now).getUTCFullYear(), new Date(now).getUTCMonth() + 1, 1)
 
 /** A people-search confirmation email nothing can be done with: marked handled and written down, never left unread. */
-async function closePeopleSearchMail(turn: Turn, messageId: string, siteName: string | undefined, why: string, listing: AgentListing | null | undefined) {
+export async function closePeopleSearchMail(turn: Turn, messageId: string, siteName: string | undefined, why: string, listing: AgentListing | null | undefined) {
   await turn.store.markHandled(turn.userId, messageId)
   turn.handled.add(messageId)
   await turn.store.addEvent(turn.userId, { actor: 'system', kind: 'ps_mail_closed', ref: null, summary: `Set aside an email from ${siteName ?? 'a people-search site'}: ${why}.`, data: { messageId, listingId: listing?.id ?? null, siteId: listing?.siteId ?? null } })
@@ -411,7 +411,7 @@ export async function closeIdlePeopleSearchMail(turn: Turn): Promise<void> {
  * relatives where the listing showed none. These extra details never leave this process: the browser is only given
  * what the listing itself showed (`identifyFacts`).
  */
-function knownAs(listing: AgentListing, details: SearchHintsInput, now: number): AgentListing {
+export function knownAs(listing: AgentListing, details: SearchHintsInput, now: number): AgentListing {
   const year = details.birthYear ?? (details.birthDate ? Number(details.birthDate.slice(0, 4)) : null)
   return { ...listing, age: listing.age ?? (year ? new Date(now).getUTCFullYear() - year : null), relatives: [...(listing.relatives ?? []), ...(details.relatives ?? [])] }
 }
@@ -423,7 +423,7 @@ function knownAs(listing: AgentListing, details: SearchHintsInput, now: number):
  * never opened: the time it was sent is kept, so that email is still recognised as this listing's (and closed) and is
  * not taken for another listing's. The card then says a request went out and may concern another person's record.
  */
-async function stopOnPick(turn: Turn, site: PeopleSearchSite, listingId: string, pick: Extract<PickCheck, { ok: false }>, submitted: boolean): Promise<ToolRun> {
+export async function stopOnPick(turn: Turn, site: PeopleSearchSite, listingId: string, pick: Extract<PickCheck, { ok: false }>, submitted: boolean): Promise<ToolRun> {
   const s = turn.store
   await s.setListingStatus!(turn.userId, listingId, 'manual', { needs: 'pick', retryAt: null, ...(submitted ? { submittedAt: turn.now, confirmMailAt: null } : {}) })
   const taskId = await s.addTask(turn.userId, { ref: null, ...handoffTask('pick', site, { sent: submitted }) })
@@ -440,7 +440,7 @@ async function stopOnPick(turn: Turn, site: PeopleSearchSite, listingId: string,
 }
 
 /** What a passed check of the form step leaves on the listing, for the check of the page behind the site's link. */
-const checked = (pick: PickCheck | null) => ({ recordKnown: pick?.ok === true && pick.by !== 'nothing_to_choose', pickChecked: pick?.ok === true })
+export const checked = (pick: PickCheck | null) => ({ recordKnown: pick?.ok === true && pick.by !== 'nothing_to_choose', pickChecked: pick?.ok === true })
 
 const peopleSearchOptOut = browserTool({
   name: 'people_search_opt_out',
@@ -544,6 +544,8 @@ const peopleSearchOptOut = browserTool({
       }
       // The form may have been sent: it is never sent a second time straight away.
       if (result.outcome === 'unconfirmed' || result.submitPressed) break
+      // A human check or a refusal is the site's answer: another model is not sent to try it again.
+      if (result.outcome === 'captcha_failed' || result.outcome === 'blocked') break
     }
 
     const lastTry = tries[tries.length - 1]
@@ -692,6 +694,8 @@ const scheduleWake = tool({
 export const ALL_TOOLS: readonly ToolDef[] = [nextSteps, sendLetters, readInbox, recordReply, fillForm, openVerificationLink, peopleSearchOptOut, openPeopleSearchLink, askCustomer, scheduleWake]
 /** The second-opinion pass reads and classifies; it does not send first letters or plan the schedule. */
 export const STRONG_TOOLS: readonly ToolDef[] = [readInbox, recordReply, fillForm, openVerificationLink, askCustomer]
+/** What a turn does not get where the person's case works their people-search listings (`Turn.caseWork`). */
+export const CASE_TOOL_NAMES: readonly string[] = ['people_search_opt_out', 'open_people_search_link']
 /** On hold (no plan) the agent only files what brokers answer. */
 export const HOLD_TOOLS: readonly ToolDef[] = [readInbox, recordReply]
 export const TOOL_NAMES = ALL_TOOLS.map((t) => t.name)

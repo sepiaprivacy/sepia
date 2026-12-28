@@ -1,4 +1,4 @@
-import type { AdminAction, AdminActionRow, AdminLetters, AdminLogKind, AdminPage, AdminPlanKind, AdminSite, AdminSiteState, AdminSpendKind, AdminTries, AdminWorkState, SiteCheckReason, SiteCheckResult } from '@sepia/contracts'
+import type { AdminAction, AdminActionRow, AdminCases, AdminLetters, AdminLogKind, AdminPage, AdminPlanKind, AdminSite, AdminSiteState, AdminSpendKind, AdminTries, AdminWorkState, SiteCheckReason, SiteCheckResult } from '@sepia/contracts'
 
 // What the admin panel calls things. Short words, the same on every page.
 
@@ -71,7 +71,13 @@ export const WORK: Record<AdminWorkState, Said> = {
   leaving: { label: 'Being deleted', tone: 'neutral' },
 }
 export const STORE = { app_store: 'App Store', play_store: 'Google Play', web: 'Web', other: 'Other' } as const
-export const SPEND: Record<AdminSpendKind, string> = { turn: 'Agent', form: 'Web forms', scan: 'Site searches', opt_out: 'Opt-outs', research: 'Research' }
+export const SPEND: Record<AdminSpendKind, string> = { turn: 'Agent', form: 'Web forms', scan: 'Site searches', opt_out: 'Opt-outs', research: 'Research', lead: 'Case lead' }
+export const CASE_MODE: Record<AdminCases['mode'], string> = { off: 'Off for everybody.', shadow: 'In shadow: its choices are written down, nothing is done.', on: 'On for everybody.' }
+export const CASE_JOB: Record<string, string> = {
+  search_site: 'Search a site', web_search: 'Search the web', open_listing: 'Open a listing', ask_person: 'Ask the customer',
+  opt_out: 'Send an opt-out', confirm_link: 'Open a confirmation link', recheck: 'Look again', send_letter: 'Write a letter', hand_over_removal: 'Hand over a removal', hand_over_search: 'Hand over a search',
+}
+export const HAND_OVER: Record<AdminCases['handOvers'][number]['kind'], string> = { removal: 'Finish a removal', search: 'Search a site themselves' }
 export const AI_STOP = {
   month: 'their 30-day limit is reached',
   year: 'their 365-day limit is reached',

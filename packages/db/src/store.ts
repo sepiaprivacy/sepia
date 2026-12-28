@@ -3,8 +3,8 @@
 // plaintext. Wake-ups are delegated to an injected scheduler (pg-boss in the API), so this package has no job queue.
 
 import { randomBytes, randomUUID } from 'node:crypto'
-import { and, asc, desc, eq, inArray, isNotNull, isNull, or, sql } from 'drizzle-orm'
-import type { ActivityItem, AgentTrigger, FillResult, InboundMail, OutboundMail, PeopleSearchMode, Store, Task } from '@sepia/contracts'
+import { and, asc, desc, eq, gte, inArray, isNotNull, isNull, lte, or, sql } from 'drizzle-orm'
+import type { ActivityItem, AgentTrigger, FillProof, FillResult, InboundMail, OutboundMail, PeopleSearchMode, Store, Task } from '@sepia/contracts'
 import { createPeopleSearchStore, type PeopleSearchStore } from './people-search.ts'
 import { limitAfterChange, oneFullStop, sharedLimitUsd, type JurisdictionId, type Profile, type ReplyKind, type Request, type StuckReason } from '@sepia/core'
 import type { Db } from './client.ts'
@@ -22,6 +22,7 @@ import { createHealthStore, type HealthStore } from './health.ts'
 import { createWaitlistStore, type WaitlistStore } from './waitlist.ts'
 import { createUpdatesStore, type UpdatesStore } from './updates.ts'
 import { createOpsStore, type OpsStore } from './ops.ts'
+import { createCaseStore, lockCase, stopForConsent, type CaseStore } from './cases.ts'
 import { createRetentionStore, type RetentionStore } from './retention.ts'
 import { createBackfillStore, type BackfillStore } from './backfill.ts'
 
@@ -52,6 +53,8 @@ export interface StoreOptions {
   peopleSearchMode?: PeopleSearchMode
   /** BROWSER_STEP_COST_USD: dollars per model step, for a browser run that reports no cost of its own. Default 0.01. */
   browserStepUsd?: number
+  /** False with `MODE=self`: the person acts for themselves, so work in their name needs no signature (cases.ts). Default true. */
+  signatureNeeded?: boolean
   /**
    * The profile whose plan for several people pays for this one's AI work now, or null. Written on each spend row, so a household's
    * shared limit can be added up. Without it nobody shares one.
@@ -200,6 +203,8 @@ export interface StoredFormRun {
   submitPressed: boolean
   missing: string[]
   costUsd: number | null
+  /** Null on runs from before it was kept. */
+  proof: FillProof | null
   at: number
 }
 
@@ -214,7 +219,7 @@ export interface StuckRequest {
 }
 
 /** Every method taking `userId` takes a *profile id* (a login's own id, or a dependent's `prf_…` id). */
-export interface AppStore extends Store, HouseholdStore, PeopleSearchStore, BillingStore, AccessCodeStore, MarketingStore, WaitlistStore, OpsStore, RetentionStore, BackfillStore, LettersStore, SpendStore, HealthStore, AccountStore, UpdatesStore {
+export interface AppStore extends Store, HouseholdStore, PeopleSearchStore, BillingStore, AccessCodeStore, MarketingStore, WaitlistStore, OpsStore, RetentionStore, BackfillStore, LettersStore, SpendStore, HealthStore, AccountStore, UpdatesStore, CaseStore {
   readonly db: Db
   // users and customers
   /** Create the user, or give an existing one this email (self mode: the mailbox may be added later). */
@@ -282,6 +287,8 @@ export interface AppStore extends Store, HouseholdStore, PeopleSearchStore, Bill
   updateTask(userId: string, id: string, patch: { title?: string; body?: string }): Promise<void>
   /** When this kind of event was last written for the profile, and how many since `since`. */
   eventStats(userId: string, kind: string, since?: number): Promise<{ count: number; lastAt: number | null }>
+  /** Profiles with an event of this kind between two times. */
+  usersWithEvent(kind: string, from: number, to: number): Promise<string[]>
   listEvents(userId: string, opts?: { ref?: string; limit?: number }): Promise<ActivityItem[]>
   /** The data recorded with one event (decrypted), or null. It is not part of the activity feed. */
   eventData(userId: string, eventId: string): Promise<unknown>
@@ -480,6 +487,7 @@ export function createStore(db: Db, options: StoreOptions): AppStore {
     submitPressed: row.submitPressed,
     missing: row.missing ?? [],
     costUsd: row.costUsd,
+    proof: row.proof ? (JSON.parse(cipher.decrypt(row.proof)) as FillProof) : null,
     at: row.at,
   })
 
@@ -564,6 +572,7 @@ export function createStore(db: Db, options: StoreOptions): AppStore {
   const letters = createLettersStore(db, cipher, now)
   const account = createAccountStore(db, cipher, now)
   const updates = createUpdatesStore(db, cipher, now)
+  const cases = createCaseStore(db, cipher, now, { signatureNeeded: options.signatureNeeded ?? true, gone: () => new ProfileGoneError() })
 
   const store: AppStore = {
     db,
@@ -581,6 +590,7 @@ export function createStore(db: Db, options: StoreOptions): AppStore {
     ...createHealthStore(db, now),
     ...account,
     ...updates,
+    ...cases,
 
     // ───────────── contracts Store ─────────────
 
@@ -743,6 +753,7 @@ export function createStore(db: Db, options: StoreOptions): AppStore {
         promptTokens: result.promptTokens ?? null,
         completionTokens: result.completionTokens ?? null,
         jobKey: run.jobKey ?? null,
+        proof: result.proof ? cipher.encrypt(JSON.stringify(result.proof)) : null,
         at: now(),
       }).onConflictDoNothing({ target: [formRuns.userId, formRuns.jobKey] }).returning({ id: formRuns.id })
       if (inserted[0]) return inserted[0].id
@@ -835,7 +846,15 @@ export function createStore(db: Db, options: StoreOptions): AppStore {
       if ('firstLettersApprovedAt' in patch) set.firstLettersApprovedAt = patch.firstLettersApprovedAt ?? null
       if ('lastAgentRunAt' in patch) set.lastAgentRunAt = patch.lastAgentRunAt ?? null
       if ('nextAgentRunAt' in patch) set.nextAgentRunAt = patch.nextAgentRunAt ?? null
-      if (Object.keys(set).length) await db.update(customers).set(set).where(eq(customers.userId, userId))
+      // Whoever takes back the consent takes back the work too: in one step, so no job of the case outlives it.
+      const stop = patch.status === 'deleting' ? 'deleting' : patch.stoppedByPersonAt ? 'consent_withdrawn' : null
+      const withdrawn = ('authorization' in patch && !patch.authorization) || !!patch.authorizationRevokedAt
+      if (Object.keys(set).length)
+        await db.transaction(async (tx) => {
+          await tx.update(customers).set(set).where(eq(customers.userId, userId))
+          if (stop) await stopForConsent(tx, userId, 'all', stop, now())
+          else if (withdrawn) await stopForConsent(tx, userId, 'acting', 'consent_withdrawn', now())
+        })
       const c = await getCustomer(userId)
       if (!c) throw new Error(`no customer ${userId}`)
       return c
@@ -1137,6 +1156,10 @@ export function createStore(db: Db, options: StoreOptions): AppStore {
       return { count: Number(row?.count ?? 0), lastAt: row?.lastAt == null ? null : Number(row.lastAt) }
     },
 
+    async usersWithEvent(kind, from, to) {
+      return (await db.selectDistinct({ userId: events.userId }).from(events).where(and(eq(events.kind, kind), gte(events.at, from), lte(events.at, to)))).map((r) => r.userId)
+    },
+
     async listEvents(userId, opts = {}) {
       const where = opts.ref ? and(eq(events.userId, userId), eq(events.ref, opts.ref)) : eq(events.userId, userId)
       const rows = await db.select().from(events).where(where).orderBy(desc(events.at)).limit(opts.limit ?? 100)
@@ -1199,7 +1222,9 @@ export function createStore(db: Db, options: StoreOptions): AppStore {
       const at = now()
       return db.transaction(async (tx) => {
         const counts: DeletionCounts = {}
-        const [cust] = await tx.select({ mailbox: customers.mailbox }).from(customers).where(eq(customers.userId, userId))
+        // Locked first: work that is writing to the case ends before its rows go (the order in cases.ts).
+        const [cust] = await tx.select({ mailbox: customers.mailbox }).from(customers).where(eq(customers.userId, userId)).for('update')
+        await lockCase(tx, userId)
         const [login] = opts.login ? await tx.select({ email: user.email }).from(user).where(eq(user.id, userId)) : []
         // The other people in this profile's household, read before the membership row goes (the scrub below).
         const household = (
@@ -1231,6 +1256,7 @@ export function createStore(db: Db, options: StoreOptions): AppStore {
         counts.events = (await tx.delete(events).where(eq(events.userId, userId)).returning({ k: events.id })).length
         counts.pushTokens = (await tx.delete(pushTokens).where(eq(pushTokens.userId, userId)).returning({ k: pushTokens.token })).length
         await tx.delete(heldTurns).where(eq(heldTurns.userId, userId))
+        Object.assign(counts, await cases.deleteCase(tx, userId))
         Object.assign(counts, await peopleSearch.deletePeopleSearch(tx, userId))
         counts.householdMembers = (await tx.delete(householdMembers).where(eq(householdMembers.profileId, userId)).returning({ k: householdMembers.profileId })).length
         // The cached entitlement goes; the subscription itself lives on with the store (Apple, Google, Stripe), where the

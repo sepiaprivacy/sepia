@@ -75,9 +75,14 @@ _LOOK_JS = r"""
     checkForm: some('#challenge-form, #cf-challenge-running, .challenge-form', shown),
     widget: some('iframe[src*="challenges.cloudflare.com"], iframe[src*="/recaptcha/"], iframe[src*="recaptcha.net"], ' +
       'iframe[src*="hcaptcha.com"], .cf-turnstile, .g-recaptcha, .h-captcha', big),
+    fields: some('input:not([type=hidden]):not([type=submit]):not([type=button]), textarea, select',
+      (el) => shown(el) && !el.closest('#challenge-form, .challenge-form, .cf-turnstile, .g-recaptcha, .h-captcha')),
   };
 })()
 """
+
+# As many blocks as _LOOK_JS brings back at most.
+BLOCKS_MAX = 3000
 
 # A human check or a refusal is a page of its own, with little else on it. An ordinary page that has these words
 # somewhere (a contact form's "verify you are human", an article) is neither.
@@ -111,6 +116,8 @@ class PageView:
 	loading: bool = False
 	check_form: bool = False
 	widget: bool = False
+	fields: bool = False
+	"""Something to fill in that is not part of a human check."""
 
 	@property
 	def said(self) -> list[str]:
@@ -433,12 +440,29 @@ async def look(session: Any) -> PageView:
 		loading=bool(raw.get('loading')),
 		check_form=bool(raw.get('checkForm')),
 		widget=bool(raw.get('widget')),
+		fields=bool(raw.get('fields')),
 	)
 
 
 async def human_check_page(session: Any) -> bool:
 	"""The current page is a human check, not a page of the site with a CAPTCHA widget somewhere on it."""
 	return human_check(await look(session)) is not None
+
+
+def in_the_way(view: PageView) -> PageAnswer | None:
+	"""The page is a human check or a refusal and nothing else. A page with a form to fill in is not, also when the words
+	"verify you are human" stand beside a widget in that form."""
+	return None if view.fields else human_check(view) or turned_away(view)
+
+
+async def check_page(session: Any) -> bool:
+	"""The current page is nothing but a human check. False when it cannot be read: the caller looks again at the end."""
+	try:
+		now = in_the_way(await asyncio.wait_for(look(session), timeout=8))
+	except Exception:
+		log.warning('could not look for a human check')  # no traceback: it can carry the CDP address
+		return False
+	return now is not None and now.kind == 'captcha_failed'
 
 
 _LOOKS = 5
@@ -477,4 +501,4 @@ def quote(text: str) -> str | None:
 	return clean(text, 200) or None
 
 
-__all__ = ['PageAnswer', 'PageView', 'Place', 'classify', 'found_line', 'human_check', 'human_check_page', 'look', 'name_sent', 'no_results', 'quote', 'read_answer', 'searched_place', 'turned_away']
+__all__ = ['BLOCKS_MAX', 'PageAnswer', 'PageView', 'Place', 'check_page', 'classify', 'found_line', 'human_check', 'human_check_page', 'in_the_way', 'look', 'name_sent', 'no_results', 'quote', 'read_answer', 'searched_place', 'turned_away']

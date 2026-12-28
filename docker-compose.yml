@@ -131,7 +131,6 @@ services:
       BROWSER_MAX_COST_USD: ${BROWSER_MAX_COST_USD:-}
       BROWSER_MAX_TOKENS: ${BROWSER_MAX_TOKENS:-}
       BROWSER_COORDINATE_CLICKS: ${BROWSER_COORDINATE_CLICKS:-}
-      BROWSER_CAPTCHA_ATTEMPTS: ${BROWSER_CAPTCHA_ATTEMPTS:-}
       BROWSER_USE_LOGGING_LEVEL: ${BROWSER_USE_LOGGING_LEVEL:-warning}
       # Refuse sites on loopback, private or cloud-metadata addresses. Empty: the service decides by MODE (on in
       # self, off in dev, where the test fixtures are local). No default here, so it never depends on how the stack

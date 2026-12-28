@@ -31,6 +31,9 @@ the ledger only.
 ## Caps
 
 `packages/agent/src/budget.ts`, checked before every agent turn, web form, scan, listing research and opt-out.
+The investigator's lead and its checker (`INVESTIGATOR`, ledger kind `lead`) count as searching, inside the scans' share. One round of it has
+two limits of its own, `INVESTIGATOR_LEAD_USD` and `INVESTIGATOR_ROUND_USD`. Between rounds, when only removal is worked on, the first holds
+for a calendar month. The forms and links themselves count as opt-outs, as they do without it.
 
 The numbers are the defaults for somebody who runs Sepia with their own AI key. Whoever runs it as a service sets their own.
 

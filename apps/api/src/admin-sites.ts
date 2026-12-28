@@ -105,7 +105,7 @@ function toSite(key: string, tries: readonly PageTries[], check: AdminSiteCheck 
   return { key, kind: 'broker_form', name: b.name, domain: b.domains[0] ?? null, ...settled(healthOf(page('form'))), optOut: null, check, note: null }
 }
 
-export async function adminSites(admin: AdminStore, checks: Checks, filter: { state?: AdminSiteState | undefined; kind?: AdminSite['kind'] | undefined; q?: string | undefined }, now: number): Promise<AdminSites> {
+export async function adminSites(admin: AdminStore, checks: Checks, filter: { state?: AdminSiteState | undefined; kind?: AdminSite['kind'] | undefined; q?: string | undefined }, now: number, unknown: AdminSites['unknown'] = []): Promise<AdminSites> {
   const [tries, seen] = await Promise.all([admin.pageTries(now), checks?.latest()])
   const bySite = groupBy(tries, (t) => t.site)
   const keys = new Set([
@@ -121,7 +121,7 @@ export async function adminSites(admin: AdminStore, checks: Checks, filter: { st
     .filter((s) => (!filter.state || s.state === filter.state) && (!filter.kind || s.kind === filter.kind) && (!q || s.name.toLowerCase().includes(q) || !!s.domain?.includes(q) || s.key.includes(q)))
     // What does not work first, and there the busiest first.
     .sort((a, b) => order(a) - order(b) || b.days30.tries - a.days30.tries || a.name.localeCompare(b.name))
-  return { counts, checksOn: !!checks, sites }
+  return { counts, checksOn: !!checks, sites, unknown }
 }
 
 const known = <T>(v: T | 'unknown'): T | null => (v === 'unknown' ? null : (v as T))

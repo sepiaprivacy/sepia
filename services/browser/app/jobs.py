@@ -1,23 +1,29 @@
-"""Concurrency limit with a bounded queue in front of `run_fill` and `run_search`: both kinds of job share one queue,
-so a burst of scans can never run more Chromiums than BROWSER_CONCURRENCY.
+"""Concurrency limit with a bounded line in front of `run_fill`, `run_search` and `read_page`: all jobs share the same
+browsers, so a burst of scans can never run more Chromiums than BROWSER_CONCURRENCY.
+
+Removal (`/fill`) comes first. Everything that only looks (searches, single pages, site checks) leaves one browser free
+for it, so an opt-out starts while a first scan is running. With one browser in all there is none to set aside: then the
+next free one goes to a waiting form before any waiting search.
 
 A form job with a `jobKey` runs once per key. It runs in its own task, so a caller that hangs up does not stop it and
 does not lose it: a second `POST /fill` with the same key joins the running job, and `GET /fill/{jobKey}` returns the
 stored result. A job that cannot get a browser within BROWSER_QUEUE_WAIT_SECONDS is turned away unstarted (503), so
-time in the queue never eats the caller's patience for a job that is in fact running."""
+time in the queue never eats the caller's patience for a job that is in fact running. A form can ask for less
+(`startWithinSeconds`): whether it may go out was asked right before, and that answer must not grow old in the queue."""
 
 from __future__ import annotations
 
 import asyncio
 import logging
 import time
+from collections import deque
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Literal, TypeVar
 from urllib.parse import urlparse
 
 from .config import DEFAULT_PERSON_WAIT_SECONDS
-from .models import CheckRequest, CheckResult, FillRequest, FillResult, SearchRequest, SearchResult
+from .models import CheckRequest, CheckResult, FillRequest, FillResult, PageRequest, PageResult, SearchRequest, SearchResult, WebSearchRequest, WebSearchResult
 from .waits import start_person_wait
 
 log = logging.getLogger('sepia.browser.jobs')
@@ -46,7 +52,8 @@ class _Keyed:
 
 
 class JobQueue:
-	"""At most `concurrency` jobs run at once; up to `queue_max` more wait in FIFO order; beyond that, QueueFull."""
+	"""At most `concurrency` jobs run at once, at most `look_max` of them jobs that only look. Up to `queue_max` more of
+	each kind wait in FIFO order; beyond that, QueueFull."""
 
 	def __init__(
 		self,
@@ -63,12 +70,57 @@ class JobQueue:
 		# None: wait for a browser as long as it takes (tests). The service passes BROWSER_QUEUE_WAIT_SECONDS.
 		self._queue_wait_seconds = queue_wait_seconds
 		self._keyed: dict[str, _Keyed] = {}
-		self._sem = asyncio.Semaphore(concurrency)
+		self._forms: deque[asyncio.Future[None]] = deque()
+		self._looks: deque[asyncio.Future[None]] = deque()
 		self.concurrency = concurrency
+		self.look_max = max(1, concurrency - 1)
 		self.queue_max = queue_max
 		self.running = 0
-		self.waiting = 0
+		self.looking = 0
 		self.completed = 0
+
+	@property
+	def waiting(self) -> int:
+		return len(self._forms) + len(self._looks)
+
+	def _hand_out(self) -> None:
+		"""Give free browsers to those who wait: forms first, and never the last browser to a job that only looks."""
+		while self._forms and self.running < self.concurrency:
+			self.running += 1
+			self._forms.popleft().set_result(None)
+		while self._looks and self.running < self.concurrency and self.looking < self.look_max:
+			self.running += 1
+			self.looking += 1
+			self._looks.popleft().set_result(None)
+
+	def _give_back(self, look: bool) -> None:
+		self.running -= 1
+		if look:
+			self.looking -= 1
+		self._hand_out()
+
+	async def _take_browser(self, look: bool, within: float | None = None) -> None:
+		"""Wait for a browser. QueueFull when the line is full or none came free in time: nothing was started."""
+		line = self._looks if look else self._forms
+		free = self.running < self.concurrency and not (look and self.looking >= self.look_max)
+		if not free and len(line) >= self.queue_max:
+			raise QueueFull()
+		turn: asyncio.Future[None] = asyncio.get_running_loop().create_future()
+		line.append(turn)
+		self._hand_out()
+		try:
+			waits = [s for s in (self._queue_wait_seconds, within) if s is not None]
+			await asyncio.wait({turn}, timeout=min(waits) if waits else None)
+		except asyncio.CancelledError:
+			# The caller hung up while waiting. A browser handed over at that very moment goes to the next one.
+			if turn.done():
+				self._give_back(look)
+			else:
+				line.remove(turn)
+			raise
+		if not turn.done():
+			line.remove(turn)
+			raise QueueFull()
 
 	async def submit(self, req: FillRequest) -> FillResult:
 		"""Run a form job, once per `jobKey`: a repeat of a key joins the job or gets its stored result."""
@@ -118,7 +170,7 @@ class JobQueue:
 			)
 
 		# Form addresses can carry one-time tokens (confirmation links): log the host only.
-		return await self._run(lambda: self._runner(req), req.timeoutSeconds, urlparse(req.url).hostname or '?', abandoned)
+		return await self._run(lambda: self._runner(req), req.timeoutSeconds, urlparse(req.url).hostname or '?', abandoned, look=False, within=req.startWithinSeconds)
 
 	async def submit_search(self, req: SearchRequest) -> SearchResult:
 		if self._search_runner is None:
@@ -132,6 +184,19 @@ class JobQueue:
 		# Search URLs carry the person's name: log the host only.
 		return await self._run(lambda: runner(req), req.timeoutSeconds, urlparse(req.url).hostname or '?', abandoned)
 
+	async def submit_page(self, req: PageRequest, runner: Callable[[PageRequest], Awaitable[PageResult]]) -> PageResult:
+		def abandoned(seconds: float, _pressed: bool) -> PageResult:
+			return PageResult(outcome='failed', why='cut_off', reason='browser_error', seconds=seconds)
+
+		# Listing addresses carry the person's name: log the host only.
+		return await self._run(lambda: runner(req), req.timeoutSeconds, urlparse(req.url).hostname or '?', abandoned)
+
+	async def submit_web_search(self, req: WebSearchRequest, runner: Callable[[WebSearchRequest], Awaitable[WebSearchResult]]) -> WebSearchResult:
+		def abandoned(seconds: float, _pressed: bool) -> WebSearchResult:
+			return WebSearchResult(outcome='failed', why='cut_off', engine=req.engine, reason='browser_error', seconds=seconds)
+
+		return await self._run(lambda: runner(req), req.timeoutSeconds, req.engine, abandoned)
+
 	async def submit_check(self, req: CheckRequest, runner: Callable[[CheckRequest], Awaitable[CheckResult]]) -> CheckResult:
 		"""Our own look at a site gives way to every job done for a customer: it never waits in the queue, where it would take the
 		next free browser ahead of them. Turned away, it stays due and is asked for again later."""
@@ -143,21 +208,8 @@ class JobQueue:
 
 		return await self._run(lambda: runner(req), req.timeoutSeconds, urlparse(req.url).hostname or '?', abandoned)
 
-	async def _run(self, job: Callable[[], Awaitable[T]], timeout: int, label: str, abandoned: Callable[[float, bool], T]) -> T:
-		if self.running >= self.concurrency and self.waiting >= self.queue_max:
-			raise QueueFull()
-		self.waiting += 1
-		try:
-			if self._queue_wait_seconds is None:
-				await self._sem.acquire()
-			else:
-				await asyncio.wait_for(self._sem.acquire(), timeout=self._queue_wait_seconds)
-		except TimeoutError:
-			# No browser came free in time. Nothing was started, so the caller may safely try again later.
-			raise QueueFull() from None
-		finally:
-			self.waiting -= 1
-		self.running += 1
+	async def _run(self, job: Callable[[], Awaitable[T]], timeout: int, label: str, abandoned: Callable[[float, bool], T], look: bool = True, within: float | None = None) -> T:
+		await self._take_browser(look, within)
 		started = time.monotonic()
 		# Time a person spends passing a human check (`own` mode) does not count against the hard cap, and neither does
 		# it count twice: each wait is recorded once, capped at BROWSER_PERSON_WAIT_SECONDS.
@@ -190,6 +242,5 @@ class JobQueue:
 					await task
 				except (asyncio.CancelledError, Exception):
 					pass
-			self.running -= 1
 			self.completed += 1
-			self._sem.release()
+			self._give_back(look)

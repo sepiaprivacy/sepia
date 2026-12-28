@@ -18,7 +18,9 @@ import { runRetention } from './retention.ts'
 import { tidyReview } from './review.ts'
 import { isReviewProfile } from './review-ids.ts'
 import { awaitsApproval, runScan, scheduleScans } from './people-search.ts'
-import { QUEUES, type ScanJobData, type TurnJob } from './jobs.ts'
+import { caseTick, endOpenRounds, runLeadJob, workCase } from './case-work.ts'
+import { investigatorPossible } from './investigator.ts'
+import { QUEUES, type LeadJobData, type ScanJobData, type TurnJob } from './jobs.ts'
 import type { Deps } from './wiring.ts'
 
 /** How long a turn that found another one running for the same customer waits before it is tried again. */
@@ -218,6 +220,7 @@ export async function startRuntime(deps: Deps, opts: { schedules?: boolean } = {
   await deps.jobs.start()
   // Before anybody can be signed in to it: switched off, or a new key, and the reviewers' demo account goes.
   await tidyReview(deps).catch((err) => deps.log.error('the demo account could not be tidied up', { err }))
+  if (!investigatorPossible(deps.env)) await endOpenRounds(deps).catch((err) => deps.log.error('open rounds could not be ended', { err }))
   await deps.jobs.startWorkers(
     {
       runTurn: (job) => runAgentTurn(deps, job),
@@ -262,6 +265,9 @@ export async function startRuntime(deps: Deps, opts: { schedules?: boolean } = {
       sweepOrphans: async () => {
         await sweepOrphans(deps)
       },
+      ...(investigatorPossible(deps.env)
+        ? { runLead: (job: LeadJobData) => runLeadJob(deps, job), caseWork: () => workCase(deps), caseTick: () => caseTick(deps), caseWorkers: deps.env.investigator.workers }
+        : {}),
       ...(deps.siteChecks
         ? {
             siteCheck: async () => {

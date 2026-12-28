@@ -9,6 +9,25 @@ How to update: [docs/self-host.md](docs/self-host.md#updating).
 
 ### Added
 
+- **The investigator** (`INVESTIGATOR=off|shadow|on`, off by default): a model leads a person's search step by step, from what was found so
+  far, and says why for every step. It sees ids and gaps, never the person's details. Code checks every step and decides who a listing is.
+  A second model run checks saved pages without seeing the first one's opinion. When the model is down or its money is used up, the
+  search goes on in a fixed order. `INVESTIGATOR_ALLOW` turns it on for single accounts, `INVESTIGATOR_MODEL` picks the model.
+- **Removal by the investigator.** Where it is on, it also gets listings taken down: it sends the site's form, opens the link the site mails,
+  looks again after some days, writes to the company, or gives you a card with everything ready when a site lets only your own browser in.
+  Nothing is sent twice while it is unclear whether the first try arrived. "No longer found" is said only after new searches of the
+  site, by the name and place the listing was found under and by those of today. On such a card you can paste the address of a listing you found yourself. With it off, opt-outs run as before.
+- **The case in the app.** Where the investigator is on, the people-search page shows what your agent is doing now and why, every step it took and
+  what came of it, what is planned, one question at a time with what the listing shows beside what you told us, how far each removal has come
+  ("its page no longer shows you" and "no longer found on the site" are two steps), what a search engine showed, and a yes or no to
+  search engines that you can change. `GET /api/people-search` has it as `case`. With it off the page is as before.
+- **A question about a relative with the same first and last name**, at sign-up and under Details. Their birth year, if you know it, rules out the
+  listings that are theirs. They are never searched for. It works with the investigator off too.
+- **Web search in our own browser** (`WEB_SEARCH=on`, off by default), as one of the investigator's tools, to find listings on sites that do
+  not let us in. Each person is asked first. Read "The investigator and web search" in [docs/deploy.md](docs/deploy.md) before you turn it on.
+  The browser service gets a new route, `POST /web-search`: update it together with the API. The database gets one table and three columns.
+- **A trial of the investigator** (`pnpm trial`): invented people on invented sites through the real API, database, queues and browser service, with a count of
+  wrong answers and forbidden actions. [docs/investigator.md](docs/investigator.md) says how to run it and read it.
 - **An admin panel** at `/admin` in the web app, for a service you host for others: which people-search sites and broker web forms work, customers by number with
   their progress and AI cost, an estimate of the money, what went wrong, and the hold on letters. It is off until you name who may use it in
   `ADMIN_EMAILS`, and it does not exist when you run Sepia for yourself. An address is shown only after a typed reason, and every
@@ -176,6 +195,9 @@ How to update: [docs/self-host.md](docs/self-host.md#updating).
 
 ### Fixed
 
+- **A model that searches a site sees where its links lead.** It never did, so on sites plain code cannot read it had to guess the address of a listing.
+  What it reports is now checked against the page: an address or a detail the page does not print is dropped, and a listing it left out is added.
+- **A web form is never sent twice in one go.** When a form came back unchanged, a browser model could press "send" again.
 - **An update shows at once.** Browsers could keep an old copy of the web app after an update, until a forced reload.
 - **An adult who accepted an invitation can finish setup.** Setup told them that removal needs a plan and asked for a code, although the
   household's plan covered them. It now says that removal is on for them.

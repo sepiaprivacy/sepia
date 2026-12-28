@@ -5,6 +5,7 @@ import { useTheme } from '../theme/ThemeProvider'
 import { night } from '../theme/tokens'
 import { A, Head } from './parts'
 import { AdminLog } from './pages/AdminLog'
+import { Cases } from './pages/Cases'
 import { Customer } from './pages/Customer'
 import { Customers } from './pages/Customers'
 import { Logs } from './pages/Logs'
@@ -18,6 +19,7 @@ import { clock } from './words'
 const PAGES = [
   ['', 'Overview'],
   ['sites', 'Sites'],
+  ['cases', 'Investigator'],
   ['customers', 'Customers'],
   ['money', 'Money'],
   ['logs', 'Logs'],
@@ -32,6 +34,7 @@ function pageFor([first = '', second, ...more]: string[]): ReactNode {
     } else {
       if (first === '') return <Overview />
       if (first === 'sites') return <Sites />
+      if (first === 'cases') return <Cases />
       if (first === 'customers') return <Customers />
       if (first === 'money') return <Money />
       if (first === 'logs') return <Logs />

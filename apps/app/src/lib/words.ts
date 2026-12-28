@@ -213,7 +213,7 @@ export function peopleSearchLine(d: PeopleSearchReport, name: string | null, now
 /** On the Progress page of somebody nothing was sent for yet: what the finished search found, and what to do about it. null: none has finished. */
 export function searchedLine(d: Pick<PeopleSearchReport, 'scan' | 'totals' | 'sites'>, name: string | null): string | null {
   if (d.scan?.status !== 'done') return null
-  const read = d.totals.found + d.totals.possible + d.totals.notFound
+  const read = d.totals.found + d.totals.possible + d.totals.notFound + d.sites.filter((s) => s.unanswered?.length).length
   if (!read) return 'No site could be searched this time. The report says what each one did.'
   const pages = d.sites.flatMap((s) => s.listings).filter((l) => l.status === 'found').length
   const start = `${read} site${read === 1 ? '' : 's'} searched.`
@@ -237,7 +237,7 @@ export function householdLine(members: readonly Pick<HouseholdMember, 'status' |
 }
 
 /** Are any optional details on file? Clearing the form is then a change to save, not a step to skip. */
-export const hasDetails = (h: SearchHintsInput | undefined): boolean => !!h && Object.values(h).some((v) => (Array.isArray(v) ? v.length > 0 : v != null))
+export const hasDetails = (h: SearchHintsInput | undefined): boolean => !!h && Object.entries(h).some(([k, v]) => k !== 'webSearch' && (Array.isArray(v) ? v.length > 0 : v != null))
 
 /** Phone numbers that are too short to be one, so they are pointed out instead of dropped without a word. */
 export const shortPhones = (typed: string): string[] => typed.split(',').map((p) => p.trim()).filter((p) => p && p.replace(/\D/g, '').length < 7)

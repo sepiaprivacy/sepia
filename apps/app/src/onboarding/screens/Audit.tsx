@@ -49,6 +49,9 @@ export function AuditScreen({ ctl, onAuditOnly, scanError }: { ctl: OnboardingCo
         ? [`${who.dep ? who.first : 'You'} may be listed`, `on ${hits} people-search ${hits === 1 ? 'site' : 'sites'}.`]
         : ['No clear listing', 'on the sites we could read.']
   const words = { mine: ctl.data.legalName }
+  // Where the investigator works, one step at a time and why; and a site says that it is searched only while it is.
+  const now = running ? (d.case?.now.find((s) => s.state === 'now') ?? null) : null
+  const busy = d?.case ? new Set(d.case.now.flatMap((s) => (s.state === 'now' && s.siteId ? [s.siteId] : []))) : null
 
   return (
     <Step
@@ -87,6 +90,17 @@ export function AuditScreen({ ctl, onAuditOnly, scanError }: { ctl: OnboardingCo
 
       {counts ? <Facts items={counts.map(({ label, value }) => ({ k: label, v: `${value} ${value === 1 ? 'site' : 'sites'}` }))} /> : null}
 
+      {now ? (
+        <View style={{ gap: 2 }}>
+          <Text variant="bodyStrong">{now.what}</Text>
+          {now.why ? (
+            <Text variant="callout" tone="muted">
+              {now.why}
+            </Text>
+          ) : null}
+        </View>
+      ) : null}
+
       <View accessibilityLiveRegion="polite" aria-live="polite" style={searched.length ? { borderBottomWidth: 1, borderBottomColor: c.line } : undefined}>
         {!d?.scan ? (
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: space.md, paddingVertical: space.md }} role="progressbar" accessibilityLabel="Starting the search">
@@ -95,7 +109,7 @@ export function AuditScreen({ ctl, onAuditOnly, scanError }: { ctl: OnboardingCo
           </View>
         ) : null}
         {searched.map((s) => {
-          const st = siteResult(s, who.dep ? who.first : null, running)
+          const st = busy && running && s.status === 'pending' && !busy.has(s.siteId) ? { label: 'Waits its turn', tone: 'neutral' as const } : siteResult(s, who.dep ? who.first : null, running)
           const people = s.listings.slice(0, 2).map((l) => [l.name, l.age, l.locations[0]].filter(Boolean).join(', '))
           const since = sinceThen(s)
           return (

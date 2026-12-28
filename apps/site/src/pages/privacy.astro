@@ -2,7 +2,7 @@
 import Legal from '../layouts/Legal.astro'
 import { MODEL_PROVIDERS, packetSoon, PROCESSORS_BOUND } from '@sepia/brand'
 import { legal, operator } from '../lib/legal'
-import { FOR_SALE, NO_SALES, WAITLIST } from '../lib/site'
+import { FOR_SALE, NO_SALES, WAITLIST, WEB_SEARCH_ENGINES } from '../lib/site'
 const mail = `mailto:${legal.email}`
 const who = legal.entity || 'The company that operates Sepia Privacy'
 ---
@@ -23,7 +23,7 @@ const who = legal.entity || 'The company that operates Sepia Privacy'
   <ul>
     <li><strong>Account details:</strong> your email address. If you sign in with Google, the name, email address and profile picture link Google gives us.</li>
     <li><strong>Your profile:</strong> your legal name, where you live (country, state and city), and the email addresses confirmed for letters on your profile.</li>
-    <li><strong>Optional matching details:</strong> phone numbers, other names, past cities, relatives’ names, and your birth year or date of birth. You choose whether to add these. If you give us a relative’s name, we use it only to recognize your listings.</li>
+    <li><strong>Optional matching details:</strong> phone numbers, other names, past cities, relatives’ names, whether a relative has the same name as you (and their birth year, if you know it), and your birth year or date of birth. You choose whether to add these. What you tell us about a relative is used only to recognize your listings{WEB_SEARCH_ENGINES.length > 0 && ' and, unless you say no to search engines, their name to narrow a search for you'}. We never search for a relative.</li>
     <li><strong>Your authorization:</strong> the name you signed with, the exact text you signed, the time, the version, and the IP address and browser used. If you act for someone else, the statement you agreed to.</li>
     <li><strong>Requests and correspondence:</strong> the letters we send for you, messages received at your Sepia mailbox, forms we fill, and the status of every request.</li>
     <li><strong>Search results:</strong> people-search listings that may be about you, with screenshots. These can show your age, addresses, phone numbers and relatives, and may include other people with a similar name. For each search we also keep a record: the name and place searched, when, the web address reached and what the page said. We keep the same each time we open a listing’s page to see whether it is gone.</li>
@@ -52,6 +52,7 @@ const who = legal.entity || 'The company that operates Sepia Privacy'
 
   <h2>5. Who receives your information</h2>
   <p><strong>Data brokers, people-search sites and their request-form vendors.</strong> Every letter lists your name, your city, state or country, the email addresses confirmed for letters on your profile, and your Sepia mailbox. Letters go to every broker on our list that takes email, whether or not it holds anything about you. Broker web forms can be given the same details. Searches and people-search opt-out forms use your name, location and Sepia mailbox. If you list other names or cities you lived in before, people-search sites are also searched for those. A birth year, age or date of birth goes only to a site whose search or opt-out calls for it. Phone numbers and relatives’ names are not sent to brokers or sites; we use them on our side to recognize your listings. The app shows what each detail is used for and who receives it. These companies act under their own policies, and we cannot control what they do with a request once they have it.</p>
+  {WEB_SEARCH_ENGINES.length > 0 && <p><strong>Search engines:</strong> {new Intl.ListFormat('en-US').format(WEB_SEARCH_ENGINES)}. Some people-search sites do not let our browser in, so we also look for their pages about you on a search engine. The words we search for are your name and, where it helps, the cities you gave us, your age and the names of relatives you gave us. Never a phone number or an email address. The engine is not told that the search is for you, and it handles it under its own policy. We ask you before the first search. You can say no, then or later in the app under People search, and we do everything else as before. If you do not answer by the time that question names, we go ahead.</p>}
   <p><strong>Providers that run the service for us,</strong> what each one receives, and why:</p>
   <ul>
     <li><strong>OpenRouter, and the AI model providers it routes to:</strong> what section 4 lists, so the agent can read replies, search sites and fill forms. Every request asks OpenRouter to use only providers that do not collect it for training and that keep no copy of it. When none qualifies, nothing is sent. {MODEL_PROVIDERS.length ? `The model providers are ${new Intl.ListFormat('en-US').format(MODEL_PROVIDERS)}.` : 'We name no fixed list of model providers yet.'}{!PROCESSORS_BOUND && ' They handle it under their own terms, and we cannot promise how long a provider keeps a request.'}</li>

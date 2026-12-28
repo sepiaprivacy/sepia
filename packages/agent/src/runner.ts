@@ -27,7 +27,7 @@ import { settleForms } from './forms.ts'
 import { createPiHarness, providerPreferences, type AgentHarness, type HarnessResult, type HarnessRun, type HarnessTool } from './harness.ts'
 import { isPeopleSearchRef } from './people-search.ts'
 import { strongSystemPrompt, systemPrompt } from './skill.ts'
-import { ALL_TOOLS, closeIdlePeopleSearchMail, HOLD_TOOLS, STRONG_TOOLS, type ToolDef, type ToolRun } from './tools.ts'
+import { ALL_TOOLS, CASE_TOOL_NAMES, closeIdlePeopleSearchMail, HOLD_TOOLS, STRONG_TOOLS, type ToolDef, type ToolRun } from './tools.ts'
 import { applyReply, brokerText, computeDue, dayStart, describeDue, effectContext, filedOnHold, fileReply, hasWork, ledger, sentToday, stopped, type AgentStore, type Turn } from './turn.ts'
 
 /** What the customer's plan allows right now, as the API's billing check sees it. */
@@ -70,6 +70,8 @@ export interface AgentRunnerDeps {
   held?: () => Promise<boolean>
   /** Do letters alone wait right now (the month's email plan is nearly used up)? Replies, forms and opt-outs go on. Absent: never. */
   lettersWait?: () => Promise<boolean>
+  /** Does the person's case work their people-search listings (apps/api case-work.ts)? Then a turn leaves them alone. Absent: no. */
+  caseWork?: (userId: string) => Promise<boolean>
   /**
    * May the agent still act for this person right now? Asked again before every sending tool, so pausing, withdrawing
    * the authorization or deleting the account takes effect inside a running turn, not only before the next one.
@@ -410,6 +412,7 @@ export function createAgentRunner(deps: AgentRunnerDeps): AgentRunner {
         asked: 0,
         removal,
         lettersWait: (await deps.lettersWait?.()) ?? false,
+        caseWork: (await deps.caseWork?.(userId)) ?? false,
         logError: (msg, err) => (deps.log ?? { error: (m: string, f?: Record<string, unknown>) => console.error(m, f) }).error(msg, { err }),
         overBudget: async () => (await budget()).stop !== null,
         ...(deps.active ? { stillAllowed: () => deps.active!(userId) } : {}),
@@ -486,7 +489,7 @@ export function createAgentRunner(deps: AgentRunnerDeps): AgentRunner {
             Math.min(config.maxSteps, 4 + 2 * due.inbox),
           )
       } else if (hasWork(due) || userNote || answered) {
-        await read(`${describeTrigger(trigger, answered)}\n\nWhat is due now (the same as next_steps):\n${describeDue(turn, due)}`, ALL_TOOLS, config.maxSteps)
+        await read(`${describeTrigger(trigger, answered)}\n\nWhat is due now (the same as next_steps):\n${describeDue(turn, due)}`, turn.caseWork ? ALL_TOOLS.filter((t) => !CASE_TOOL_NAMES.includes(t.name)) : ALL_TOOLS, config.maxSteps)
       }
 
       // Second reading: replies called unclear, replies that would close a request, and any reply the first reading

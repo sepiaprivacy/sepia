@@ -22,10 +22,11 @@
 // is gone when its rows and files are gone, and from backups when they expire (BACKUP_RETENTION_DAYS, 30).
 // Logs carry counts only: no ids, names or addresses.
 
-import { DeleteAccountInput, EXPORTS_PER_HOUR, type AccountDeleted } from '@sepia/contracts'
+import { DeleteAccountInput, EXPORTS_PER_HOUR, type AccountDeleted, type FillProof } from '@sepia/contracts'
 import { law, type JurisdictionId } from '@sepia/core'
 import { isHidden, type DeletionCounts, type StoredMessage } from '@sepia/db'
 import type { Context, Hono } from 'hono'
+import { plainWhy } from './case-now.ts'
 import { subscriptionNotice } from './billing.ts'
 import type { Vars } from './tenancy.ts'
 import { billingStatus } from './billing.ts'
@@ -102,6 +103,10 @@ const iso = (ms: number | null | undefined) => (ms == null ? null : new Date(ms)
 const json = (v: unknown) => JSON.stringify(v, null, 2) + '\n'
 const slug = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40) || 'x'
 
+/** Where a form or confirmation link began and ended, and when its button was pressed. */
+const proofRow = (p: FillProof | null) =>
+  p && { startAddress: p.startUrl, endAddress: p.finalUrl, pageTitle: p.pageTitle, startedAt: iso(p.startedAt), finishedAt: iso(p.finishedAt), buttonPressedAt: iso(p.pressedAt), whatThePageSaid: p.answer, humanCheck: p.humanCheck, httpStatus: p.httpStatus, browser: p.browser }
+
 /** RFC 2047 for a header value that is not plain ASCII. */
 const header = (v: string) => (/^[\x20-\x7e]*$/.test(v) ? v : `=?UTF-8?B?${Buffer.from(v, 'utf8').toString('base64')}?=`)
 const angle = (id: string) => (id.startsWith('<') ? id : `<${id}>`)
@@ -161,9 +166,14 @@ people-search.json  People-search sites: every listing found that may be you (si
                     search: the name and place looked for, when it began and ended, the web address it started and
                     ended on, the title of the page, the sentence that decided the outcome, the browser used, and the
                     sha256 of the screenshot, so you can check that a picture is the one that was taken.
-                    "listingChecks" is the same for every time a listing's own page was opened to see whether it is gone.
+                    "listingChecks" is the same for every time a listing's own page was opened, to compare it with you
+                    or to see whether it is gone.
 people-search/      The screenshots: each listing as found (listings/), each site's results page (results/) and
                     each opt-out attempt (opt-outs/). people-search.json names the file for each.
+case.json           The case behind that search, if there is one: "facts" is what Sepia works with about you and
+                    where each fact came from (you, or a listing, with the words on its page while they are kept),
+                    "work" is every step chosen, by whom, why, and what it gave, and "sentInYourName" is every time
+                    something was, or may have been, sent for you.
 activity.json       The full activity feed: everything the agent, the system, brokers and you did (${p.counts.events ?? 0}),
                     with the detail stored for each entry.
 household.json      Your household membership, if any: household name, plan, your role. Other members' data is
@@ -202,6 +212,10 @@ export const EXPORT_COVERAGE: Record<string, string> = {
   push_tokens: 'account.json (notificationDevices)',
   household_members: 'household.json',
   complaints: 'complaints/',
+  case_facts: 'case.json (facts)',
+  case_fact_links: 'case.json (facts: shownOn, usedToJudge)',
+  case_intents: 'case.json (work)',
+  case_submissions: 'case.json (sentInYourName)',
   dependent_attestations: 'authorization.json (guardianStatement)',
   people_search_profiles: 'people-search.json (hints)',
   people_search_scans: 'people-search.json (scans)',
@@ -398,7 +412,7 @@ export async function* exportEntries(deps: Deps, profileId: string, dependent: b
   for (const f of formRuns) {
     const png = f.screenshotKey ? await store.readFile(f.screenshotKey) : null
     if (png) yield entry(`form-runs/${f.id}.png`, png, new Date(f.at))
-    runs.push({ id: f.id, ref: f.ref, broker: brokerOfRef.get(f.ref) ?? null, at: iso(f.at), outcome: f.outcome, finalUrl: f.finalUrl, notes: f.notes, model: f.model, steps: f.steps, seconds: f.seconds, screenshot: png ? `form-runs/${f.id}.png` : null })
+    runs.push({ id: f.id, ref: f.ref, broker: brokerOfRef.get(f.ref) ?? null, at: iso(f.at), outcome: f.outcome, finalUrl: f.finalUrl, notes: f.notes, model: f.model, steps: f.steps, seconds: f.seconds, proof: proofRow(f.proof), screenshot: png ? `form-runs/${f.id}.png` : null })
   }
   yield entry('form-runs/index.json', json(runs))
 
@@ -439,6 +453,7 @@ export async function* exportEntries(deps: Deps, profileId: string, dependent: b
         reasons: l.reasons,
         status: l.status,
         youSaidItIsYou: l.approved,
+        comparedWithYou: (l.facts ?? []).map((f) => ({ what: f.kind, effect: f.effect, yours: f.ours, shown: f.shown })),
         // Not shown in the app: the details above say it is somebody else. Deleted by the next scan.
         ruledOutByYourDetails: isHidden(l),
         needs: l.needs,
@@ -446,7 +461,7 @@ export async function* exportEntries(deps: Deps, profileId: string, dependent: b
         lastSeen: iso(l.lastSeenAt),
         screenshot: listingShot.get(l.id) ?? null,
       })),
-      optOuts: optOuts.map((o) => ({ listing: listings.find((l) => l.id === o.listingId)?.listingUrl ?? null, kind: o.kind, outcome: o.outcome, dryRun: o.dryRun, notes: o.notes, finalUrl: o.finalUrl, at: iso(o.at), screenshot: optOutShot.get(o.id) ?? null })),
+      optOuts: optOuts.map((o) => ({ listing: listings.find((l) => l.id === o.listingId)?.listingUrl ?? null, kind: o.kind, outcome: o.outcome, dryRun: o.dryRun, notes: o.notes, finalUrl: o.finalUrl, at: iso(o.at), proof: proofRow(o.proof), screenshot: optOutShot.get(o.id) ?? null })),
       scans: scanHistory.scans.map((x) => ({ startedAt: iso(x.startedAt), finishedAt: iso(x.finishedAt), kind: x.trigger, mode: x.mode, status: x.status, sitesSearched: x.sitesSearched, sitesTotal: x.sitesTotal })),
       siteResults: scanHistory.results.map((r) => ({ site: siteName.get(r.siteId) ?? r.siteId, at: iso(r.at), outcome: r.outcome, listingsRead: r.candidates, notes: r.notes, pageOpened: r.finalUrl, screenshot: resultShot.get(r.id) ?? null })),
       listingChecks: scanHistory.attempts
@@ -460,6 +475,8 @@ export async function* exportEntries(deps: Deps, profileId: string, dependent: b
           verdict: a.outcome,
           whatThePageSaid: a.answer,
           notes: a.notes,
+          pageText: a.pageLines?.map((x) => x.text) ?? null,
+          pageTextSha256: a.pageHash ?? null,
           screenshot: searchShot.get(a.id) ?? null,
           screenshotSha256: a.screenshotSha256,
         })),
@@ -484,6 +501,48 @@ export async function* exportEntries(deps: Deps, profileId: string, dependent: b
         screenshot: searchShot.get(a.id) ?? null,
         screenshotSha256: a.screenshotSha256,
       })),
+    }),
+  )
+  const [facts, work, submissions] = await Promise.all([store.listFacts(profileId), store.listIntents(profileId), store.listSubmissions(profileId)])
+  const factText = new Map(facts.map((f) => [f.id, f.region ? `${f.text}, ${f.region}` : f.text]))
+  const listingUrl = new Map(listings.map((l) => [l.id, l.listingUrl]))
+  const site = (id: string | null) => (id ? (siteName.get(id) ?? id) : null)
+  yield entry(
+    'case.json',
+    json({
+      facts: facts.map((f) => ({
+        what: f.kind,
+        role: f.role,
+        // Empty on a rejected fact: you said it is not yours, so Sepia keeps only a keyed hash to know it again.
+        value: factText.get(f.id) ?? null,
+        standing: f.standing,
+        since: iso(f.createdAt),
+        shownOn: f.sources.map((s) => ({ site: site(s.siteId), listing: listingUrl.get(s.listingId) ?? null, wordsOnThePage: s.quote, readAt: iso(s.at) })),
+        usedToJudge: f.usedBy.map((id) => listingUrl.get(id) ?? null),
+      })),
+      work: work.map((w) => ({
+        id: w.id,
+        partOf: w.parentId,
+        what: w.kind,
+        goal: w.goal,
+        onlyTriedOnPaper: w.shadow,
+        site: site(w.siteId),
+        listing: w.listingId ? (listingUrl.get(w.listingId) ?? null) : null,
+        searchedName: w.nameId ? (factText.get(w.nameId) ?? null) : null,
+        searchedPlace: w.cityId ? (factText.get(w.cityId) ?? null) : null,
+        chosenBy: w.chosenBy,
+        reason: w.reason,
+        // As it was written, with the ids in it written out.
+        inItsOwnWords: (w.why?.includes('{') ? plainWhy(w.why, { facts: new Map(facts.map((f) => [f.id, f])), siteOfListing: (id) => listings.find((l) => l.id === id)?.siteId ?? null }, null) : null) ?? w.why,
+        status: w.status,
+        outcome: w.outcome,
+        detail: w.detail,
+        evidence: w.evidence,
+        tries: w.attempts,
+        createdAt: iso(w.createdAt),
+        finishedAt: iso(w.finishedAt),
+      })),
+      sentInYourName: submissions.map((s) => ({ what: s.kind, site: site(s.siteId), listing: s.listingId ? (listingUrl.get(s.listingId) ?? null) : null, state: s.state, begunAt: iso(s.begunAt), settledAt: iso(s.settledAt), work: s.intentId, evidence: s.evidence })),
     }),
   )
   yield entry('activity.json', json(events.map((e) => ({ at: iso(e.at), actor: e.actor, kind: e.kind, ref: e.ref, summary: e.summary, ...(e.data != null ? { detail: e.data } : {}) }))))

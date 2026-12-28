@@ -4,11 +4,12 @@
 
 import { createHash, randomUUID } from 'node:crypto'
 import { and, asc, desc, eq, gte, inArray, isNotNull, isNull, lt, ne, notInArray, or, sql } from 'drizzle-orm'
-import type { FillResult, ListingNeeds, ListingStatus, MatchVerdict, PeopleSearchMode, ScanTrigger, SearchHintsInput, SearchProof, SearchWhy } from '@sepia/contracts'
-import { nameParts } from '@sepia/core'
+import type { FillProof, FillResult, ListingNeeds, ListingStatus, MatchVerdict, PageLine, PeopleSearchMode, RoundState, ScanTrigger, SearchHintsInput, SearchProof, SearchWhy } from '@sepia/contracts'
+import { nameParts, type MissingFact, type UsedFact } from '@sepia/core'
+import { forgetListingsInCase, stopWebSearches, type StopWhy } from './cases.ts'
 import type { Db } from './client.ts'
 import type { Cipher } from './crypto.ts'
-import { brokerStats, dependentAttestations, peopleSearchAttempts, peopleSearchListings, peopleSearchNames, peopleSearchOptOuts, peopleSearchProfiles, peopleSearchResults, peopleSearchScans, tasks } from './schema.ts'
+import { brokerStats, dependentAttestations, peopleSearchAttempts, peopleSearchListings, peopleSearchNames, peopleSearchOptOuts, peopleSearchProfiles, peopleSearchResults, peopleSearchScans, tasks, unknownSites } from './schema.ts'
 
 /** Extra fields a status change may carry. */
 export interface ListingStatusExtra {
@@ -35,6 +36,8 @@ export interface ScanRecord {
   costUsd: number
   startedAt: number
   finishedAt: number | null
+  /** Set while (and after) the investigator worked on it. */
+  round: RoundState | null
 }
 
 /** One search run on a site in a scan: what was looked for, and how it went. */
@@ -70,8 +73,14 @@ export interface AttemptProof extends Omit<SearchProof, 'browser'> {
 export interface NewAttempt {
   scanId: string
   siteId: string
-  /** Not a search but a look at this listing's own page. */
+  /**
+   * Not a search but a look at this listing's own page. After an opt-out the outcome is `gone`, `listed` or `unreadable`. `read`:
+   * the page was opened to compare it with the person, and a page that could not be read keeps the browser's own word. `shown`: a
+   * search engine showed it (the site's own page was not read).
+   */
   listingId?: string
+  /** What the page printed, for whoever checks the finding, and the sha256 of it. The text goes with what the page said (retention). */
+  page?: { lines: PageLine[]; textHash: string | null }
   /** What was looked for, in words: "Mary Jones in Columbus, OH". */
   label: string
   outcome: string
@@ -92,16 +101,21 @@ export interface AttemptRecord extends AttemptProof, Pick<NewAttempt, 'scanId' |
   screenshotKey: string | null
   /** Of the PNG as it was taken. It stays when the screenshot is deleted, so a copy the person saved can still be checked. */
   screenshotSha256: string | null
+  /** The page as it was read, when it was kept. */
+  pageLines?: PageLine[]
+  pageHash?: string | null
   at: number
 }
 
 /** The encrypted JSON of an attempt. What the page printed has its own column: it can go sooner than the rest. */
-type AttemptDetails = Omit<AttemptProof, 'answer' | 'pageTitle'> & Pick<AttemptRecord, 'label' | 'notes' | 'why' | 'screenshotSha256'>
+type AttemptDetails = Omit<AttemptProof, 'answer' | 'pageTitle'> & Pick<AttemptRecord, 'label' | 'notes' | 'why' | 'screenshotSha256' | 'pageHash'>
 /** `finalUrl` only when the search ended on one person's own page: `details` then has the site's address alone. */
-type AttemptPage = Pick<AttemptProof, 'answer' | 'pageTitle'> & { finalUrl?: string }
+type AttemptPage = Pick<AttemptProof, 'answer' | 'pageTitle'> & { finalUrl?: string; pageLines?: PageLine[] }
 
 /** Outcomes of a page that named people: what it printed can be about somebody else. */
-export const NAMES_PEOPLE = ['found', 'listed']
+export const NAMES_PEOPLE = ['found', 'listed', 'read', 'shown']
+/** What a look at a listing's page after an opt-out can say. */
+const PAGE_CHECKS = ['gone', 'listed', 'unreadable']
 
 /** An attempt as it is read back. Used by the report and by the export (account.ts). */
 export function toAttempt(row: typeof peopleSearchAttempts.$inferSelect, cipher: Pick<Cipher, 'decrypt'>): AttemptRecord {
@@ -131,6 +145,20 @@ export interface ListingDetails {
    * be read back; they only let another listing that shows the same phone or relative be recognised (`personKeys`).
    */
   notMine?: PersonKeys
+  /** What the verdict rests on and what it lacks (`core.matchListing`). Absent where it was judged before these were kept. */
+  facts?: UsedFact[]
+  missing?: MissingFact[]
+  /** Only a search engine showed it so far (its name): the site's own page has not been read. */
+  engine?: string
+  /** Other names its own page gives the same person ("also known as"). Followed only once the listing is theirs. */
+  otherNames?: string[]
+  /** The searches of its site that showed it, as name and place. A search that is to show it gone asks the same. */
+  foundAs?: FoundAs[]
+}
+/** `place`: "Boise, ID", or null where the site was asked for the name alone. */
+export interface FoundAs {
+  name: string
+  place: string | null
 }
 
 /** Keyed digests of phone numbers and of relatives' names (first and last name). */
@@ -183,6 +211,8 @@ export interface OptOutRecord {
   notes: string
   finalUrl: string | null
   screenshotKey: string | null
+  /** Null on runs from before it was kept. */
+  proof: FillProof | null
   at: number
 }
 
@@ -231,7 +261,7 @@ export interface PeopleSearchStore {
   /** Operator only (scripts/people-search-mode.ts): never exposed through the API. */
   setModeOverride(userId: string, mode: PeopleSearchMode | null): Promise<void>
   createScan(userId: string, s: { trigger: ScanRecord['trigger']; mode: PeopleSearchMode; sitesTotal: number }): Promise<string>
-  updateScan(userId: string, id: string, patch: Partial<Pick<ScanRecord, 'status' | 'sitesSearched' | 'startedAt' | 'finishedAt' | 'costUsd'>>): Promise<void>
+  updateScan(userId: string, id: string, patch: Partial<Pick<ScanRecord, 'status' | 'sitesSearched' | 'startedAt' | 'finishedAt' | 'costUsd' | 'round'>>): Promise<void>
   latestScan(userId: string): Promise<ScanRecord | null>
   getScan(userId: string, id: string): Promise<ScanRecord | null>
   /** Start of the newest scan that searched every site (manual or scheduled, not a retry). */
@@ -246,7 +276,20 @@ export interface PeopleSearchStore {
   latestAttempts(userId: string): Promise<AttemptRecord[]>
   /** The newest look at each listing's own page. */
   latestPageChecks(userId: string): Promise<AttemptRecord[]>
+  /** Per listing, what a search engine showed about it last (outcome `shown`). */
+  latestShown(userId: string): Promise<AttemptRecord[]>
   getAttempt(userId: string, id: string): Promise<AttemptRecord | null>
+  /** Every look at a listing's own page or at an engine's result for it, oldest first. Nothing is decrypted. */
+  pageLooks(userId: string): Promise<{ id: string; listingId: string; outcome: string; at: number }[]>
+  /** Rounds that are under way, over all customers. */
+  runningRounds(): Promise<{ userId: string; scanId: string; round: RoundState }[]>
+  /** What the search engines answered since a time, over all customers: engine, outcome and time. */
+  webSearches(since: number, scanId?: string): Promise<{ engine: string; outcome: string; at: number }[]>
+  /** The end of a round: result pages of search engines name strangers, so their text and pictures go. That they were asked stays. */
+  forgetWebPages(userId: string, scanId: string): Promise<number>
+  /** Domains that look like people-search sites we do not know. Nothing about who was searched for. */
+  noteUnknownSites(domains: readonly string[]): Promise<void>
+  unknownSites(): Promise<{ domain: string; seen: number; firstSeenAt: number; lastSeenAt: number }[]>
   /**
    * What a scan came to on one site. `attemptId`: the search that decided it, whose screenshot is then the result's.
    * A site keeps the screenshots of one scan: a result that has one deletes those of earlier scans.
@@ -254,6 +297,13 @@ export interface PeopleSearchStore {
   addSiteResult(userId: string, scanId: string, siteId: string, r: { outcome: string; candidates: number; notes: string; finalUrl: string | null; screenshot: string | null; attemptId?: string; steps?: number; costUsd?: number | null; reason?: string; queries?: SiteQuery[] }): Promise<string>
   /** The newest result per site. */
   latestSiteResults(userId: string): Promise<SiteResultRecord[]>
+  /** Which searches of the round a result covers and which it does not, once the round is over. */
+  setSiteQueries(userId: string, resultId: string, queries: SiteQuery[]): Promise<void>
+  /**
+   * How each site met our browser since a time, over all customers: scans it answered, and scans it met with a refusal or a human
+   * check. Our own outages, and sites that were put off or could not be read, say nothing about that and are not counted.
+   */
+  siteAnswers(since: number): Promise<{ siteId: string; answered: number; turnedAway: number; lastAt: number }[]>
   /**
    * When each site was last really searched for this profile, since a time (0: ever). Results with one of `notSearched`
    * outcomes do not count, and neither do searches an outage of ours stopped (`OUTAGES`).
@@ -375,8 +425,13 @@ export function createPeopleSearchStore(
       reasons: d.reasons,
       ...(d.score !== undefined ? { score: d.score } : {}),
       ...(d.commonName ? { commonName: true } : {}),
+      ...(d.otherNames?.length ? { otherNames: d.otherNames } : {}),
+      ...(d.foundAs?.length ? { foundAs: d.foundAs } : {}),
       ...(d.ruledOut ? { ruledOut: true } : {}),
       ...(d.notMine ? { notMine: d.notMine } : {}),
+      ...(d.facts ? { facts: d.facts } : {}),
+      ...(d.missing ? { missing: d.missing } : {}),
+      ...(d.engine ? { engine: d.engine } : {}),
       verdict: row.verdict,
       status: row.status as ListingStatus,
       approved: row.approvedAt != null,
@@ -407,6 +462,7 @@ export function createPeopleSearchStore(
     costUsd: row.costMicros / 1_000_000,
     startedAt: row.startedAt,
     finishedAt: row.finishedAt,
+    round: row.round,
   })
 
   /**
@@ -462,8 +518,9 @@ export function createPeopleSearchStore(
     await scrubListingQuestion(userId, taskId)
   }
   /** What goes with a deleted "possibly you" listing: its screenshots and its question. */
-  async function cleanUp(gone: readonly { id: string; userId: string; taskId: string | null }[]) {
+  async function cleanUp(gone: readonly { id: string; userId: string; taskId: string | null }[], why: StopWhy) {
     for (const g of gone) {
+      await forgetListingsInCase(db, g.userId, [g.id], why, now())
       if (/^[A-Za-z0-9_-]+$/.test(g.userId)) await files.deletePrefix?.(`screenshots/${g.userId}/ps/${g.id}/`)
       if (g.taskId) await closeQuestion(g.userId, g.taskId)
     }
@@ -500,10 +557,14 @@ export function createPeopleSearchStore(
     },
     async saveSearchHints(userId, hints) {
       const value = encJson(hints)
-      await db
-        .insert(peopleSearchProfiles)
-        .values({ userId, hints: value, updatedAt: now() })
-        .onConflictDoUpdate({ target: peopleSearchProfiles.userId, set: { hints: value, updatedAt: now() } })
+      await db.transaction(async (tx) => {
+        await tx
+          .insert(peopleSearchProfiles)
+          .values({ userId, hints: value, updatedAt: now() })
+          .onConflictDoUpdate({ target: peopleSearchProfiles.userId, set: { hints: value, updatedAt: now() } })
+        // Their no to search engines holds from this moment, also for a query that waits or runs.
+        if (hints.webSearch === false) await stopWebSearches(tx, userId, now())
+      })
     },
 
     async listListings(userId, statuses) {
@@ -557,7 +618,7 @@ export function createPeopleSearchStore(
     async reopenListing(userId, lid, reasons) {
       const [row] = await db.select({ details: peopleSearchListings.details }).from(peopleSearchListings).where(and(eq(peopleSearchListings.userId, userId), eq(peopleSearchListings.id, lid)))
       if (!row) return
-      const details = encJson({ ...decJson<ListingDetails>(row.details), reasons })
+      const details = encJson({ ...decJson<ListingDetails>(row.details), reasons, facts: undefined, missing: undefined })
       await db
         .update(peopleSearchListings)
         .set({ status: 'found', verdict: 'possible', approvedAt: null, taskId: null, attempts: 0, retryAt: null, needs: null, recordKnown: false, pickChecked: false, details, updatedAt: now() })
@@ -660,14 +721,14 @@ export function createPeopleSearchStore(
       // A look at a listing's own page is kept in the listing's folder, and goes with it.
       const screenshotKey = await shot(userId, a.listingId && SAFE_ID.test(a.listingId) ? `${a.listingId}/checks/${aid}` : safe ? `results/${a.siteId}/${a.scanId}/${aid}` : aid, a.screenshot)
       const { answer, pageTitle, ...proof } = a.proof
-      const page: AttemptPage = { answer, pageTitle }
+      const page: AttemptPage = { answer, pageTitle, ...(a.page?.lines.length ? { pageLines: a.page.lines } : {}) }
       if (proof.finalUrl && a.listed?.some((url) => normalizeListingUrl(url) === normalizeListingUrl(proof.finalUrl!))) {
         page.finalUrl = proof.finalUrl
         proof.finalUrl = `${new URL(proof.finalUrl).origin}/`
       }
       const screenshotSha256 = a.screenshot ? createHash('sha256').update(Buffer.from(a.screenshot, 'base64')).digest('hex') : null
-      const details: AttemptDetails = { ...proof, label: a.label, notes: a.notes, ...(a.why ? { why: a.why } : {}), screenshotSha256 }
-      await db.insert(peopleSearchAttempts).values({ id: aid, userId, scanId: a.scanId, siteId: a.siteId, listingId: a.listingId ?? null, outcome: a.outcome, reason: a.reason || null, details: encJson(details), page: answer === null && pageTitle === null && !page.finalUrl ? null : encJson(page), screenshotKey, at: now() })
+      const details: AttemptDetails = { ...proof, label: a.label, notes: a.notes, ...(a.why ? { why: a.why } : {}), screenshotSha256, ...(a.page ? { pageHash: a.page.textHash } : {}) }
+      await db.insert(peopleSearchAttempts).values({ id: aid, userId, scanId: a.scanId, siteId: a.siteId, listingId: a.listingId ?? null, outcome: a.outcome, reason: a.reason || null, details: encJson(details), page: answer === null && pageTitle === null && !page.finalUrl && !page.pageLines ? null : encJson(page), screenshotKey, at: now() })
       return aid
     },
     async latestAttempts(userId) {
@@ -683,13 +744,47 @@ export function createPeopleSearchStore(
     },
     async latestPageChecks(userId) {
       const t = peopleSearchAttempts
-      const rows = await db.selectDistinctOn([t.listingId]).from(t).where(and(eq(t.userId, userId), isNotNull(t.listingId))).orderBy(t.listingId, desc(t.seq))
+      const rows = await db.selectDistinctOn([t.listingId]).from(t).where(and(eq(t.userId, userId), isNotNull(t.listingId), inArray(t.outcome, PAGE_CHECKS))).orderBy(t.listingId, desc(t.seq))
+      return rows.map((x) => toAttempt(x, cipher))
+    },
+    async latestShown(userId) {
+      const t = peopleSearchAttempts
+      const rows = await db.selectDistinctOn([t.listingId]).from(t).where(and(eq(t.userId, userId), isNotNull(t.listingId), eq(t.outcome, 'shown'))).orderBy(t.listingId, desc(t.seq))
       return rows.map((x) => toAttempt(x, cipher))
     },
     async getAttempt(userId, aid) {
       const [row] = await db.select().from(peopleSearchAttempts).where(and(eq(peopleSearchAttempts.userId, userId), eq(peopleSearchAttempts.id, aid)))
       return row ? toAttempt(row, cipher) : null
     },
+    async pageLooks(userId) {
+      const t = peopleSearchAttempts
+      const rows = await db.select({ id: t.id, listingId: t.listingId, outcome: t.outcome, at: t.at }).from(t).where(and(eq(t.userId, userId), isNotNull(t.listingId))).orderBy(asc(t.seq))
+      return rows.map((r) => ({ ...r, listingId: r.listingId! }))
+    },
+    async runningRounds() {
+      const t = peopleSearchScans
+      const rows = await db.select({ userId: t.userId, scanId: t.id, round: t.round }).from(t).where(and(eq(t.status, 'running'), isNotNull(t.round))).orderBy(asc(t.startedAt))
+      return rows.map((r) => ({ ...r, round: r.round! }))
+    },
+    async webSearches(since, scanId) {
+      const t = peopleSearchAttempts
+      const rows = await db.select({ siteId: t.siteId, outcome: t.outcome, at: t.at }).from(t).where(and(sql`${t.siteId} like 'web-%'`, isNull(t.listingId), gte(t.at, since), scanId ? eq(t.scanId, scanId) : undefined)).orderBy(asc(t.seq))
+      return rows.map((r) => ({ engine: r.siteId.slice(4), outcome: r.outcome, at: r.at }))
+    },
+    async forgetWebPages(userId, scanId) {
+      const t = peopleSearchAttempts
+      const mine = and(eq(t.userId, userId), eq(t.scanId, scanId), sql`${t.siteId} like 'web-%'`, isNull(t.listingId), or(isNotNull(t.page), isNotNull(t.screenshotKey)))
+      const rows = await db.select({ key: t.screenshotKey }).from(t).where(mine)
+      for (const r of rows) if (r.key) await files.delete?.(r.key)
+      await db.update(t).set({ page: null, screenshotKey: null }).where(mine)
+      return rows.length
+    },
+    async noteUnknownSites(domains) {
+      const t = now()
+      for (const domain of new Set(domains)) await db.insert(unknownSites).values({ domain, firstSeenAt: t, lastSeenAt: t }).onConflictDoUpdate({ target: unknownSites.domain, set: { seen: sql`${unknownSites.seen} + 1`, lastSeenAt: t } })
+    },
+    unknownSites: () => db.select().from(unknownSites).orderBy(desc(unknownSites.seen), desc(unknownSites.lastSeenAt)).limit(200),
+
     async addSiteResult(userId, scanId, siteId, r) {
       await alive(userId)
       const rid = id('psr')
@@ -710,6 +805,20 @@ export function createPeopleSearchStore(
         .where(eq(peopleSearchResults.userId, userId))
         .orderBy(peopleSearchResults.siteId, desc(peopleSearchResults.at))
       return rows.map((r) => ({ id: r.id, scanId: r.scanId, siteId: r.siteId, outcome: r.outcome, candidates: r.candidates, notes: cipher.decrypt(r.notes), finalUrl: dec(r.finalUrl), reason: r.reason, queries: r.queries ? decJson<SiteQuery[]>(r.queries) : [], screenshotKey: r.screenshotKey, at: r.at }))
+    },
+    async setSiteQueries(userId, resultId, queries) {
+      await db.update(peopleSearchResults).set({ queries: encJson(queries) }).where(and(eq(peopleSearchResults.userId, userId), eq(peopleSearchResults.id, resultId)))
+    },
+    async siteAnswers(since) {
+      const r = peopleSearchResults
+      const last = db
+        .selectDistinctOn([r.scanId, r.siteId], { siteId: r.siteId, outcome: r.outcome, at: r.at })
+        .from(r)
+        .where(and(gte(r.at, since), inArray(r.outcome, ['found', 'none', 'captcha_failed', 'blocked']), or(isNull(r.reason), notInArray(r.reason, [...OUTAGES]))))
+        .orderBy(r.scanId, r.siteId, desc(r.at))
+        .as('last')
+      const rows = await db.select({ siteId: last.siteId, answered: sql<number>`(count(*) filter (where ${last.outcome} in ('found', 'none')))::int`, turnedAway: sql<number>`(count(*) filter (where ${last.outcome} in ('captcha_failed', 'blocked')))::int`, lastAt: sql<string>`max(${last.at})` }).from(last).groupBy(last.siteId)
+      return rows.map((x) => ({ ...x, lastAt: Number(x.lastAt) }))
     },
     async lastSearchedAt(userId, notSearched, since = 0) {
       const rows = await db
@@ -737,6 +846,7 @@ export function createPeopleSearchStore(
         screenshotKey,
         steps: run.result.steps,
         costUsd: run.result.costUsd ?? null,
+        proof: run.result.proof ? encJson(run.result.proof) : null,
         at: now(),
       })
       return rid
@@ -744,7 +854,7 @@ export function createPeopleSearchStore(
     async listOptOutRuns(userId, listingId) {
       const where = listingId ? and(eq(peopleSearchOptOuts.userId, userId), eq(peopleSearchOptOuts.listingId, listingId)) : eq(peopleSearchOptOuts.userId, userId)
       const rows = await db.select().from(peopleSearchOptOuts).where(where).orderBy(peopleSearchOptOuts.at)
-      return rows.map((r) => ({ id: r.id, listingId: r.listingId, kind: r.kind, outcome: r.outcome as FillResult['outcome'], dryRun: r.dryRun, model: r.model, notes: cipher.decrypt(r.notes), finalUrl: dec(r.finalUrl), screenshotKey: r.screenshotKey, at: r.at }))
+      return rows.map((r) => ({ id: r.id, listingId: r.listingId, kind: r.kind, outcome: r.outcome as FillResult['outcome'], dryRun: r.dryRun, model: r.model, notes: cipher.decrypt(r.notes), finalUrl: dec(r.finalUrl), screenshotKey: r.screenshotKey, proof: r.proof ? decJson<FillProof>(r.proof) : null, at: r.at }))
     },
 
     async profilesWithScans() {
@@ -768,6 +878,7 @@ export function createPeopleSearchStore(
         .where(and(eq(peopleSearchListings.userId, userId), eq(peopleSearchListings.id, lid)))
       if (l.taskId) await scrubListingQuestion(userId, l.taskId)
       await forgetInSearches(userId, l)
+      await forgetListingsInCase(db, userId, [lid], 'not_theirs', now())
       if (/^[A-Za-z0-9_-]+$/.test(userId) && /^[A-Za-z0-9_-]+$/.test(lid)) await files.deletePrefix?.(`screenshots/${userId}/ps/${lid}/`)
     },
     async expireUnanswered(before) {
@@ -775,10 +886,10 @@ export function createPeopleSearchStore(
         .delete(peopleSearchListings)
         .where(and(eq(peopleSearchListings.status, 'found'), eq(peopleSearchListings.verdict, 'possible'), isNull(peopleSearchListings.approvedAt), lt(peopleSearchListings.lastSeenAt, before)))
         .returning(goneFields)
-      return cleanUp(gone)
+      return cleanUp(gone, 'listing_gone')
     },
     async judgeListing(userId, lid, j) {
-      await rejudge(userId, lid, j.verdict, { reasons: j.reasons, score: j.score, ruledOut: undefined })
+      await rejudge(userId, lid, j.verdict, { reasons: j.reasons, score: j.score, ruledOut: undefined, facts: undefined, missing: undefined })
     },
     async ruleOut(userId, ids) {
       let n = 0
@@ -797,7 +908,7 @@ export function createPeopleSearchStore(
         .delete(peopleSearchListings)
         .where(and(eq(peopleSearchListings.userId, userId), inArray(peopleSearchListings.id, [...ids]), eq(peopleSearchListings.status, 'found'), isNull(peopleSearchListings.approvedAt)))
         .returning(goneFields)
-      return cleanUp(gone)
+      return cleanUp(gone, 'not_theirs')
     },
     async scanSpend(userId, since) {
       const [row] = await db

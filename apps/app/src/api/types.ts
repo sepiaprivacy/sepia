@@ -106,6 +106,8 @@ export interface Api {
   peopleSearch(): Promise<PeopleSearchReport>
   startScan(): Promise<PeopleSearchReport>
   confirmListing(id: string, isMe: boolean): Promise<PeopleSearchReport>
+  /** The address of a listing the person found on their own device, for the card with `handover.paste`. 400 says why it cannot be one. */
+  pasteListing(taskId: string, url: string): Promise<Task>
   /** The details saved so far (birth year or date, past cities, relatives, other names, phones). */
   searchHints(): Promise<SearchHintsInput>
   /** Merged on the server: omitted fields keep their value, null clears. */

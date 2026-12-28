@@ -15,7 +15,7 @@ from app.config import Settings, provider_preferences
 
 def _settings(**over) -> Settings:
 	base = dict(openrouter_api_key='test-key', model='some-lab/a-model', headless=True, concurrency=1, queue_max=1, max_steps=5,
-		executable_path=None, coordinate_clicks=False, captcha_attempts=1)
+		executable_path=None, coordinate_clicks=False)
 	base.update(over)
 	return Settings(**base)
 

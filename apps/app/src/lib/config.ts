@@ -39,6 +39,8 @@ export const config = {
         : ('beta' as const),
   /** Mock only: letters are held for everyone, as when sign-ups open before letters start (`?held=1`). */
   mockHeld: process.env.EXPO_PUBLIC_MOCK_HELD === '1' || (typeof globalThis.location?.search === 'string' && globalThis.location.search.includes('held=1')),
+  /** Mock only: the investigator is on for the example account (EXPO_PUBLIC_MOCK_CASE=1, web: `?case=1`). */
+  mockCase: process.env.EXPO_PUBLIC_MOCK_CASE === '1' || (typeof globalThis.location?.search === 'string' && globalThis.location.search.includes('case=1')),
   /**
    * Trying purchases on a simulator without a store account (apps/app/storekit/README.md): a stand-in for RevenueCat on
    * this computer. Only an address on this computer is taken, and app.config.js refuses a build for people that has one.

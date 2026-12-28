@@ -65,12 +65,13 @@ export function cleanPageText(text: string, limit = 600): string {
 /**
  * One browser job, and its cost into the spend ledger: every browser run a turn makes goes through here. A client
  * that fails is our outage, not the broker's failure. The one thing it throws is the operator's hold: that is not a
- * run at all, so nothing is recorded, nothing counts towards a retry or a back-off, and the turn stops.
+ * run at all, so nothing is recorded, nothing counts towards a retry or a back-off, and the turn stops. `ready` is asked after the
+ * wait for the site, right before the browser starts; without one, whether the person still lets us act.
  */
-export async function fillOnce(turn: Turn, req: Omit<FillRequest, 'timeoutSeconds'> & { timeoutSeconds?: number }, meter: { kind: SpendEntry['kind']; ref: string; target: string }): Promise<FillResult> {
+export async function fillOnce(turn: Turn, req: Omit<FillRequest, 'timeoutSeconds'> & { timeoutSeconds?: number }, meter: { kind: SpendEntry['kind']; ref: string; target: string }, ready: (() => Promise<boolean>) | undefined = turn.stillAllowed): Promise<FillResult> {
   let result: FillResult
   try {
-    result = await turn.browser.fill({ timeoutSeconds: FORM_TIMEOUT_S, ...req })
+    result = await turn.browser.fill({ timeoutSeconds: FORM_TIMEOUT_S, ...req }, ready ? { ready } : {})
   } catch (err) {
     if (isHeld(err)) throw err
     result = { outcome: 'unavailable', finalUrl: null, screenshot: null, notes: err instanceof Error ? err.message : String(err), steps: 0, model: '', seconds: 0, reason: 'client_error', costUsd: null }
@@ -101,7 +102,7 @@ const NOT_A_STEP = /unsubscribe|preferences|\.(?:png|jpe?g|gif|svg|css|js)(?:[?#
 const UNDOES = /cancel|deny|decline|reject|withdraw|revoke|not[-_]?me|did[-_]?not|didnt|report|abuse/i
 
 /** The path and query of a link: where its purpose is written. The host is the broker's and says nothing. */
-function pathOf(url: string): string {
+export function pathOf(url: string): string {
   try {
     const u = new URL(url)
     return u.pathname + u.search
@@ -125,6 +126,10 @@ export function pickLinks(mail: Pick<InboundMail, 'text'> & { html?: string }, b
   const likely = rest.filter((u) => (kind === 'wants_form' ? FORM_LINK : CONFIRM_LINK).test(pathOf(u)))
   return [...first, ...likely].slice(0, MAX_LINKS)
 }
+
+/** Links in a confirmation mail that may be opened at all: on the sender's own domains, none that undoes the request, no pictures. */
+export const openableLinks = (mail: Pick<InboundMail, 'text'> & { html?: string }, broker: Broker): string[] =>
+  linksIn(mail).filter((u) => u.length <= 2000 && linkAllowed(u, broker) && !UNDOES.test(pathOf(u)) && !NOT_A_STEP.test(u))
 
 /**
  * Where a broker's form may be: the address the broker itself gave first, then the registry's privacy page, then its

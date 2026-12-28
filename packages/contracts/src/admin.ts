@@ -14,6 +14,7 @@ export const ADMIN_ROUTES = {
   site: 'GET /api/admin/sites/:key', // -> AdminSiteDetail. Encode the key: it has a colon in it.
   siteScreenshot: 'GET /api/admin/sites/:key/check.png', // -> the latest check's picture of the site's own public page
   siteCheck: 'POST /api/admin/sites/:key/check', // -> 202 AdminSiteCheckStarted; 404 for a broker (only people-search sites are checked); 409 `site_checks_off`, `site_check_busy` (another check runs) or `browsers_busy` (the site was not visited)
+  cases: 'GET /api/admin/cases', // -> AdminCases: the investigator over all customers, counts and money only
   customers: 'GET /api/admin/customers?plan=&work=&sort=&number=&page=', // -> AdminCustomers
   customer: 'GET /api/admin/customers/:number', // -> AdminCustomerDetail. Written to the admin log.
   customerEmail: 'POST /api/admin/customers/:number/email', // AdminReasonInput -> AdminCustomerEmail. Written to the admin log.
@@ -151,6 +152,8 @@ export interface AdminSites {
   /** SITE_CHECKS is on: sites are checked, and "check now" works for people-search sites. */
   checksOn: boolean
   sites: AdminSite[]
+  /** Domains from web searches that look like people-search sites and are not in our catalog. The domain only: nobody's data. */
+  unknown: { domain: string; seen: number; firstSeenAt: number; lastSeenAt: number }[]
 }
 
 /** `audit`: a free audit that did not work. It reads by plain code only, so it says nothing about the site and is in no rate. */
@@ -183,6 +186,27 @@ export interface AdminSiteDetail extends AdminSite {
 
 export interface AdminSiteCheckStarted {
   started: true
+}
+
+// ───────────── the investigator ─────────────
+
+/** Its work over all customers in the last `days` days (docs/admin.md). Counts and dollars: no person and no case is named. */
+export interface AdminCases {
+  mode: 'off' | 'shadow' | 'on'
+  /** Addresses and domains it is on for whatever the switch says. */
+  allowed: number
+  webSearch: boolean
+  days: number
+  /** What was handed out, by what it was for. `worked`: it ended with evidence. */
+  jobs: { kind: string; n: number; worked: number; waiting: number; usd: number; outcomes: { outcome: string; worked: boolean; n: number }[] }[]
+  /** What code did not allow, by the rule it met. Asked for again, it counts again. */
+  refused: { why: string; n: number }[]
+  /** Cards with a step only the person can take that nobody answered yet. */
+  handOvers: { kind: 'removal' | 'search'; waiting: number; oldestAt: number | null }[]
+  /** Forms and links that may have been sent, with nothing yet that shows it. Nothing more is sent for those listings. */
+  unsettled: { n: number; oldestAt: number | null }
+  /** Model money of the people it worked for: searching, choosing, checking and opt-outs. */
+  cost: { cases: number; usd: number; leadUsd: number; perCaseUsd: number | null }
 }
 
 // ───────────── customers ─────────────
@@ -303,7 +327,8 @@ export type AdminLettersInput = z.infer<typeof AdminLettersInput>
 
 // ───────────── money ─────────────
 
-export type AdminSpendKind = 'turn' | 'form' | 'scan' | 'research' | 'opt_out'
+/** `lead`: the model that chooses the next step of a case, and the one that checks a page for it. */
+export type AdminSpendKind = 'turn' | 'form' | 'scan' | 'research' | 'opt_out' | 'lead'
 
 /** Everything here is an estimate: list prices, before tax and refunds, and only the costs that are named. */
 export interface AdminMoney {

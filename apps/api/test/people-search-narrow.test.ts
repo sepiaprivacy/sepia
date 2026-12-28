@@ -83,17 +83,18 @@ describe.skipIf(!DATABASE_URL)('many possible listings', { timeout: 30_000 }, ()
 
   it('saving details keeps a listing that only a sure match ties to the person, and does not call it ruled out', async () => {
     // A is sure. B is in a city nobody mentioned, and shows A's phone: without that link it is one of many strangers.
-    const a = cand('a', { age: 65, relatives: ['Mary Smith'], phones: ['(312) 555-0142'] })
+    // With a name this common, two different details of his make it sure: an earlier city and a relative.
+    const a = cand('a', { age: 65, locations: ['Chicago, IL', 'Evanston, IL'], relatives: ['Jordan Brock'], phones: ['(312) 555-0142'] })
     const b = cand('b', { locations: ['Dallas, TX'], phones: ['312-555-0142'] })
     await start(only411(() => [a, b]))
-    const hints = { birthYear: year(65), relatives: ['Mary Smith'] }
+    const hints = { birthYear: year(65), relatives: ['Jordan Brock'], pastCities: [{ city: 'Evanston', region: 'IL' }] }
     await save(hints)
     const verdicts = async () => (await report()).sites.find((s) => s.siteId === '411')!.listings.map((l) => [l.listingUrl.split('/').at(-1), l.verdict])
     await scan()
     expect(await verdicts()).toEqual([['a', 'match'], ['b', 'possible']])
 
     expect(await save(hints)).toBe(0) // the same details again
-    expect(await save({ pastCities: [{ city: 'Evanston', region: 'IL' }] })).toBe(0) // and one that says nothing about B
+    expect(await save({ pastCities: [{ city: 'Evanston', region: 'IL' }, { city: 'Joliet', region: 'IL' }] })).toBe(0) // and one that says nothing about B
     expect(await verdicts()).toEqual([['a', 'match'], ['b', 'possible']])
     expect(await cards()).toHaveLength(2)
     expect(await eventsOf(h, 'local', 'ps_ruled_out')).toEqual([])
@@ -149,10 +150,11 @@ describe.skipIf(!DATABASE_URL)('many possible listings', { timeout: 30_000 }, ()
   })
 
   it('one that no scan finds again is deleted after the time a guess is kept, a likely one too', async () => {
-    await start(only411(() => [cand('a', { age: 65, relatives: ['Mary Smith'] })]))
-    await save({ birthYear: year(65), relatives: ['Mary Smith'] })
+    await start(only411(() => [cand('a', { age: 65, locations: ['Chicago, IL', 'Evanston, IL'], relatives: ['Jordan Brock'] })]))
+    await save({ birthYear: year(65), relatives: ['Jordan Brock'], pastCities: [{ city: 'Evanston', region: 'IL' }] })
     expect((await scan()).sites.find((s) => s.siteId === '411')!.listings[0]!.verdict).toBe('match')
-    expect(await save({ birthYear: 1916 })).toBe(1)
+    // Another year, and nothing else that fits any more.
+    expect(await save({ birthYear: 1916, relatives: null, pastCities: null })).toBe(1)
     expect(await h.deps.store.expireUnanswered(Date.now() + 1000)).toBe(1)
   })
 

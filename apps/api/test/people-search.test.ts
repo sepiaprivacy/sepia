@@ -14,23 +14,23 @@ import { DATABASE_URL, eventsOf, setup, signed, type Harness } from './helpers.t
 const PNG = Buffer.from('89504e470d0a1a0a0000000d4948445200000001000000010806000000', 'hex').toString('base64')
 const SITE = 'searchpeoplefree'
 const LISTING = (slug: string) => `https://www.searchpeoplefree.com/find/${slug}`
-const cand = (slug: string, over: Partial<SearchCandidate>): SearchCandidate => ({ listingUrl: LISTING(slug), name: 'Jordan Testperson', age: null, locations: [], relatives: [], phones: [], screenshot: PNG, ...over })
+const cand = (slug: string, over: Partial<SearchCandidate>): SearchCandidate => ({ listingUrl: LISTING(slug), name: 'Jordan Brock', age: null, locations: [], relatives: [], phones: [], screenshot: PNG, ...over })
 
 describe.skipIf(!DATABASE_URL)('people-search', () => {
   let h: Harness
   const browser = createFakeBrowser(undefined, (req) => {
     if (!req.url.startsWith('https://www.searchpeoplefree.com/')) return { outcome: 'none', screenshot: PNG }
-    if (req.url.includes('/find/jordan-testperson-fresno')) {
+    if (req.url.includes('/find/jordan-brock-fresno')) {
       // The deep check: the listing page also shows Oakland and a relative (decisive once the customer names them).
-      return { outcome: 'found', candidates: [cand('jordan-testperson-fresno', { locations: ['Fresno, CA', 'Oakland, CA'], relatives: ['Riley Testperson'] })] }
+      return { outcome: 'found', candidates: [cand('jordan-brock-fresno', { locations: ['Fresno, CA', 'Oakland, CA'], relatives: ['Riley Brock'] })] }
     }
     return {
       outcome: 'found',
       screenshot: PNG,
       candidates: [
-        cand('jordan-testperson-oakland', { age: 38, locations: ['Oakland, CA'] }),
-        cand('jordan-testperson-fresno', { locations: ['Fresno, CA'] }),
-        cand('jordan-testperson-austin', { age: 70, locations: ['Austin, TX'] }),
+        cand('jordan-brock-oakland', { age: 38, locations: ['Oakland, CA'] }),
+        cand('jordan-brock-fresno', { locations: ['Fresno, CA'] }),
+        cand('jordan-brock-austin', { age: 70, locations: ['Austin, TX'] }),
       ],
     }
   })
@@ -43,8 +43,8 @@ describe.skipIf(!DATABASE_URL)('people-search', () => {
     h = await setup('dev', { browser, env: { PEOPLE_SEARCH_RETRY_DELAY_MS: '0', PEOPLE_SEARCH_AI: 'on' } })
     token = await h.signIn('jordan@example.com')
     me = (await h.call<Me>('GET', '/api/me')).json.user!.id
-    await h.call('POST', '/api/onboarding/profile', { legalName: 'Jordan Testperson', jurisdiction: 'us-ca', city: 'Oakland', region: 'CA' })
-    expect((await h.authorize('Jordan Testperson')).status).toBe(200)
+    await h.call('POST', '/api/onboarding/profile', { legalName: 'Jordan Brock', jurisdiction: 'us-ca', city: 'Oakland', region: 'CA' })
+    expect((await h.authorize('Jordan Brock')).status).toBe(200)
     otherToken = await h.signIn('bob@example.com')
     other = (await h.callAs<Me>(otherToken, 'GET', '/api/me')).json.user!.id
     h.setToken(token)
@@ -90,7 +90,7 @@ describe.skipIf(!DATABASE_URL)('people-search', () => {
     expect((await h.call('POST', '/api/people-search/scan')).status).toBe(409)
     const r = await drainScans()
 
-    expect(browser.searches.filter((s) => !s.url.includes('/find/jordan-testperson-fresno')).length).toBe(scanSites().length)
+    expect(browser.searches.filter((s) => !s.url.includes('/find/jordan-brock-fresno')).length).toBe(scanSites().length)
     // Only name, city and state are ever typed.
     for (const s of browser.searches) expect(Object.keys(s.inputs).sort()).toEqual(expect.arrayContaining(['fullName']))
     expect(browser.searches.every((s) => !('phone' in s.inputs))).toBe(true)
@@ -98,7 +98,7 @@ describe.skipIf(!DATABASE_URL)('people-search', () => {
     const site = r.sites.find((s) => s.siteId === SITE)!
     expect(site.status).toBe('found')
     expect(site.listings.map((l) => [l.listingUrl, l.verdict])).toEqual(
-      expect.arrayContaining([[LISTING('jordan-testperson-oakland'), 'match'], [LISTING('jordan-testperson-fresno'), 'possible']]),
+      expect.arrayContaining([[LISTING('jordan-brock-oakland'), 'match'], [LISTING('jordan-brock-fresno'), 'possible']]),
     )
     expect(site.listings.some((l) => l.listingUrl.includes('austin'))).toBe(false) // scored "no": not kept
     expect(site.listings.every((l) => l.screenshotUrl)).toBe(true)
@@ -145,19 +145,19 @@ describe.skipIf(!DATABASE_URL)('people-search', () => {
   it('auto: a sure match is approved and handed to the agent; the agent opens an unclear one and code settles it', async () => {
     await h.deps.db.$client`delete from people_search_listings`
     await h.deps.db.$client`update tasks set status = 'done' where kind = 'confirm_listing'`
-    await h.deps.store.saveSearchHints(me, { birthYear: 1988, relatives: ['Riley Testperson'] })
+    await h.deps.store.saveSearchHints(me, { birthYear: 1988, relatives: ['Riley Brock'] })
     await h.deps.store.setModeOverride(me, 'auto')
     browser.searches.length = 0
     const before = browser.searchScript
-    browser.searchScript = (req, n) => (req.readUrls ? { outcome: 'found', pages: req.readUrls.map((url) => ({ url, text: 'Jordan Testperson, age 38, Fresno, CA. Relatives: Riley Testperson. Used to live in Oakland, CA', screenshot: null })) } : before(req, n))
+    browser.searchScript = (req, n) => (req.readUrls ? { outcome: 'found', pages: req.readUrls.map((url) => ({ url, text: 'Jordan Brock, age 38, Fresno, CA. Relatives: Riley Brock. Used to live in Oakland, CA', screenshot: null })) } : before(req, n))
     const model = scriptedModel()
-    model.queue((v) => call('open_listings', { ids: [v.prompt.match(/^(L\d+) \|/m)![1]!] }), (v) => call('report_facts', { id: v.lastResults[0]!.match(/Listing (L\d+)/)![1]!, age: 38, places: ['Oakland, CA'], relatives: ['Riley Testperson'] }))
+    model.queue((v) => call('open_listings', { ids: [v.prompt.match(/^(L\d+) \|/m)![1]!] }), (v) => call('report_facts', { id: v.lastResults[0]!.match(/Listing (L\d+)/)![1]!, age: 38, places: ['Oakland, CA'], relatives: ['Riley Brock'] }))
     h.deps.harness = model.harness
     await h.call('POST', '/api/people-search/scan')
     await drainScans()
     // The model is told the name and nothing else about the customer (packages/core/src/fields.ts promises this).
     expect(model.requests[0]!.prompt).not.toMatch(/1988|Riley/)
-    expect(browser.searches.some((s) => s.readUrls?.[0] === LISTING('jordan-testperson-fresno'))).toBe(true)
+    expect(browser.searches.some((s) => s.readUrls?.[0] === LISTING('jordan-brock-fresno'))).toBe(true)
     const r = await report()
     expect(r.mode).toBe('auto')
     const listings = r.sites.find((s) => s.siteId === SITE)!.listings
@@ -191,18 +191,18 @@ describe.skipIf(!DATABASE_URL)('people-search', () => {
     let landed: string | null | undefined
     browser.searchScript = (req) => {
       if (req.readUrls) return { outcome: 'found', pages: page === null ? [] : req.readUrls.map((url) => ({ url, finalUrl: landed === undefined ? url : landed, text: page!, screenshot: null })) }
-      return req.url.startsWith('https://www.searchpeoplefree.com/find/jordan-testperson/') ? { outcome: 'found', candidates: [cand(a!.listingUrl.split('/find/')[1]!, { age: 38, locations: ['Oakland, CA'] })] } : { outcome: 'none' }
+      return req.url.startsWith('https://www.searchpeoplefree.com/find/jordan-brock/') ? { outcome: 'found', candidates: [cand(a!.listingUrl.split('/find/')[1]!, { age: 38, locations: ['Oakland, CA'] })] } : { outcome: 'none' }
     }
     const scan = async () => runScan(h.deps, { userId: me, scanId: await h.deps.store.createScan(me, { trigger: 'scheduled', mode: 'auto', sitesTotal: 1 }), siteIds: [SITE] })
     const status = async (id: string) => (await h.deps.store.getListing(me, id))!.status
     const removed = async () => (await report()).totals
     await scan()
     expect(await status(b!.id)).toBe('opted_out') // its page could not be read: nothing is claimed
-    page = 'Jordan Testperson lives in Fresno, CA'
+    page = 'Jordan Brock lives in Fresno, CA'
     await scan()
     expect(await status(b!.id)).toBe('opted_out') // still up, only not on the first results page
     // Pages that fail to show the person prove nothing: a block page, an error, the home page, a page still loading.
-    for (const text of ['Access denied. Error 1020.', 'Just a moment... checking your browser', '', 'Find anyone. Search by name, phone or address.', '502 Bad Gateway', 'Testperson family records: 14 people found']) {
+    for (const text of ['Access denied. Error 1020.', 'Just a moment... checking your browser', '', 'Find anyone. Search by name, phone or address.', '502 Bad Gateway', 'Brock family records: 14 people found']) {
       page = text
       await scan()
       expect(await status(b!.id), text).toBe('opted_out')
@@ -307,7 +307,7 @@ describe.skipIf(!process.env.DATABASE_URL)('the free audit', () => {
     const h = await setup('dev', { browser, env: { PEOPLE_SEARCH_RETRY_DELAY_MS: '0', OPENROUTER_API_KEY: 'x' } }) // beta: nobody has bought a plan
     try {
       h.setToken(await h.signIn('free@example.com'))
-      await h.call('POST', '/api/onboarding/profile', { legalName: 'Jordan Testperson', jurisdiction: 'us-ca', city: 'Oakland', region: 'CA' })
+      await h.call('POST', '/api/onboarding/profile', { legalName: 'Jordan Brock', jurisdiction: 'us-ca', city: 'Oakland', region: 'CA' })
       await h.call('POST', '/api/people-search/scan')
       let r = (await h.call<PeopleSearchReport>('GET', '/api/people-search')).json
       for (let i = 0; i < 50 && r.scan?.status === 'running'; i++) {

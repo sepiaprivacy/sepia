@@ -3,7 +3,7 @@
 
 import { randomUUID } from 'node:crypto'
 import { getConnInfo } from '@hono/node-server/conninfo'
-import { AddEmailInput, AuthorizeInput, DevReplyInput, EmailLettersInput, LISTING_ANSWERS, PROFILE_HEADER, ProfileInput, PushTokenInput, RequestAnswerInput, ResolveTaskInput } from '@sepia/contracts'
+import { AddEmailInput, AuthorizeInput, DevReplyInput, EmailLettersInput, LISTING_ANSWERS, PasteListingInput, PROFILE_HEADER, ProfileInput, PushTokenInput, RequestAnswerInput, ResolveTaskInput } from '@sepia/contracts'
 import { ProfileGoneError } from '@sepia/db'
 import { Hono, type Context } from 'hono'
 import { cors } from 'hono/cors'
@@ -25,6 +25,9 @@ import { handleMarketingMailEvent, isMarketingStream, marketingPublicRoutes, mar
 import { WebhookError } from '@sepia/mail'
 import { householdErrorResponse, householdRoutes } from './household.ts'
 import { identityRoutes } from './identity.ts'
+import { caseChanged } from './case-work.ts'
+import { applyWebAnswer } from './investigator.ts'
+import { applySearchAnswer, pasteListing } from './case-removal.ts'
 import { applyListingTaskAnswer, peopleSearchRoutes, wakeAgentIfDue } from './people-search.ts'
 import { profileScope, type Vars } from './tenancy.ts'
 import { waitlistRoutes } from './waitlist.ts'
@@ -419,9 +422,25 @@ export function createApp(deps: Deps) {
     if (!done) return c.json((await store.getTask(profileId, stored.id)) ?? stored)
     await store.addEvent(profileId, { actor: 'user', kind: 'task_resolved', ref: task.ref, summary: `You answered: ${task.title}`, data: { taskId: task.id, answer: answer ?? null } })
     // People-search tasks belong to a listing ("Is this you?", a hand-off): applied there. Others: letters' answers.
+    if (await applyWebAnswer(deps, profileId, stored, answer ?? null)) {
+      await caseChanged(deps, profileId, 'answer')
+      return c.json(done)
+    }
+    if (await applySearchAnswer(deps, profileId, stored, answer ?? null)) return c.json(done)
     if (!(await applyListingTaskAnswer(deps, profileId, done.id, answer ?? null))) await applyTaskAnswer(deps, profileId, task, answer ?? null)
     await deps.jobs.enqueueTurn(profileId, { type: 'task_resolved', taskId: task.id })
     return c.json(done)
+  })
+
+  // The address of a listing the person found on their own device, for the site their card is about (case-removal.ts).
+  app.post('/api/tasks/:id/listing', async (c) => {
+    const profileId = c.get('profileId')
+    const { url } = await input(c, PasteListingInput)
+    const task = await store.getTask(profileId, c.req.param('id'))
+    if (!task) return c.json({ error: 'not_found' }, 404)
+    const r = await pasteListing(deps, profileId, task, url)
+    if (!r.ok) return c.json({ error: r.error, message: r.message }, r.error === 'not_found' ? 404 : r.error === 'said_not_you' ? 409 : 400)
+    return c.json((await store.getTask(profileId, task.id))!)
   })
 
   // From the request page: an answer that reached the person some other way, or a complaint they filed themselves.

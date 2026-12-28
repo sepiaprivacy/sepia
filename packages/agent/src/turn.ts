@@ -113,6 +113,11 @@ export interface Turn {
    * due, so no model is paid to send letters that would be refused.
    */
   lettersWait?: boolean
+  /**
+   * People-search opt-outs and their confirmation mail are worked by the person's case (apps/api case-work.ts), not by turns:
+   * none is counted as due here, and no tool for them is offered. Letters, replies and broker forms stay with the turn.
+   */
+  caseWork?: boolean
   /** Reports an error that must not stop the turn (see `ledger`). */
   logError?: (msg: string, err: unknown) => void
   /** True when this profile, or the whole service today, is over its spend cap: no browser run is started. */
@@ -255,7 +260,7 @@ export const optOutsHeld = (turn: Pick<Turn, 'config' | 'profile'>): boolean => 
 /** A listing handed to the customer (manual, failed) leaves OPT_OUT_DUE, so it is never retried behind their back. */
 async function peopleSearchDue(turn: DueTurn, inbound: { id: string; ref: string | null; authentic: boolean }[]) {
   const s = turn.store
-  if (!s.peopleSearchMode || !s.listListings) return { psMode: 'dry_run' as const, optOuts: [], psMail: 0 }
+  if (turn.caseWork || !s.peopleSearchMode || !s.listListings) return { psMode: 'dry_run' as const, optOuts: [], psMail: 0 }
   const [psMode, listings] = await Promise.all([s.peopleSearchMode(turn.userId), s.listListings(turn.userId, [...OPT_OUT_DUE, ...AWAITING_MAIL])])
   const awaiting = new Set(listings.filter((l) => AWAITING_MAIL.includes(l.status)).map((l) => l.id))
   const optOuts = psMode === 'dry_run' || optOutsHeld(turn) ? [] : listings.filter((l) => optOutDue(l, turn.now))
@@ -272,7 +277,7 @@ function hasFormUrl(turn: Pick<Turn, 'brokers'>, r: Request): boolean {
 }
 
 /** What `computeDue` reads of a turn: enough to ask what is due without running one (`removalWaitingUsd`). */
-type DueTurn = Pick<Turn, 'userId' | 'store' | 'brokers' | 'config' | 'profile' | 'now' | 'handled' | 'escalate' | 'only' | 'removal' | 'overBudget' | 'lettersWait'>
+type DueTurn = Pick<Turn, 'userId' | 'store' | 'brokers' | 'config' | 'profile' | 'now' | 'handled' | 'escalate' | 'only' | 'removal' | 'overBudget' | 'lettersWait' | 'caseWork'>
 
 /** The work a model or a browser does, and what is behind it. No letters: they cost no AI work. */
 async function aiWorkDue(turn: DueTurn) {

@@ -19,7 +19,7 @@ Definitions: [App privacy details](https://developer.apple.com/app-store/app-pri
 | Contact Info: Email Address | App Functionality, Developer's Advertising or Marketing | The sign-in address, addresses brokers may know the person by, and the address of someone they invite. Product news only if they tick the box. |
 | Contact Info: Phone Number | App Functionality | Phone numbers the person adds, compared with listings on our side. No broker or site gets them. |
 | Location: Coarse Location | App Functionality | Country, state and city, typed by the person, and cities they lived in. No street address is asked for, and the phone's location is never read. |
-| Other Data: Other Data Types | App Functionality | Birth year or date and relatives' names, if the person adds them. A birth detail goes only to a site whose opt-out form requires it. |
+| Other Data: Other Data Types | App Functionality | Birth year or date, relatives' names, and whether a relative has the same name (with their birth year), if the person adds them. A birth detail goes only to a site whose opt-out form requires it. |
 | User Content: Emails or Text Messages | App Functionality | The letters Sepia sends in the person's name and the replies to their Sepia mailbox. Not the person's own email: the app has no access to it. |
 | User Content: Other User Content | App Functionality | The signed authorization, answers to the agent's questions, the household's name, and the record of what was done. |
 | Identifiers: User ID | App Functionality | A random account id. RevenueCat gets it to know which account a plan belongs to. |

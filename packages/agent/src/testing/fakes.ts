@@ -1,4 +1,4 @@
-import type { BrowserClient, FillRequest, FillResult, InboundMail, MailDriver, OutboundMail, SearchRequest, SearchResult } from '@sepia/contracts'
+import type { BrowserClient, FillRequest, FillResult, InboundMail, MailDriver, OutboundMail, PageRequest, PageResult, SearchRequest, SearchResult, WebSearchRequest, WebSearchResult } from '@sepia/contracts'
 
 export interface FakeMail extends MailDriver {
   sent: (OutboundMail & { messageId: string })[]
@@ -24,9 +24,17 @@ export function createFakeMail(domain = 'mail.test'): FakeMail {
   return mail
 }
 
+/** One white pixel. */
+const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8/5+hHgAHggJ/PchI7wAAAABJRU5ErkJggg=='
+
 export type FillScript = (req: FillRequest, call: number) => Partial<FillResult> & { outcome: FillResult['outcome'] }
 
 export type SearchScript = (req: SearchRequest, call: number) => Partial<SearchResult> & { outcome: SearchResult['outcome'] }
+
+/** What a listing's own page shows, as lines of its main text, or how else opening it ended. */
+export type PageScript = (req: PageRequest) => string[] | (Partial<PageResult> & { outcome: PageResult['outcome'] })
+/** What a search engine shows. Results that name one of the names are pictured, as the real service does. */
+export type WebScript = (req: WebSearchRequest, call: number) => { title: string; url: string; snippet: string }[] | (Partial<WebSearchResult> & { outcome: WebSearchResult['outcome'] })
 
 export interface FakeBrowser extends BrowserClient {
   calls: FillRequest[]
@@ -34,6 +42,12 @@ export interface FakeBrowser extends BrowserClient {
   searches: SearchRequest[]
   searchScript: SearchScript
   search(req: SearchRequest): Promise<SearchResult>
+  pages: PageRequest[]
+  pageScript: PageScript
+  page(req: PageRequest): Promise<PageResult>
+  webSearches: WebSearchRequest[]
+  webScript: WebScript
+  webSearch(req: WebSearchRequest): Promise<WebSearchResult>
 }
 
 export function createFakeBrowser(script: FillScript = () => ({ outcome: 'submitted' }), searchScript: SearchScript = () => ({ outcome: 'none' })): FakeBrowser {
@@ -42,6 +56,10 @@ export function createFakeBrowser(script: FillScript = () => ({ outcome: 'submit
     script,
     searches: [],
     searchScript,
+    pages: [],
+    pageScript: () => ({ outcome: 'failed', why: 'empty' }),
+    webSearches: [],
+    webScript: () => [],
     async fill(req) {
       browser.calls.push(structuredClone(req))
       const r = browser.script(req, browser.calls.length)
@@ -54,6 +72,20 @@ export function createFakeBrowser(script: FillScript = () => ({ outcome: 'submit
       browser.searches.push(structuredClone(req))
       const r = browser.searchScript(req, browser.searches.length)
       return { candidates: [], finalUrl: req.url, screenshot: null, notes: '', steps: 3, model: 'fake-browser', seconds: 1, ...r }
+    },
+    async page(req) {
+      browser.pages.push(structuredClone(req))
+      const r = browser.pageScript(req)
+      const over = Array.isArray(r) ? { outcome: 'read' as const, lines: r.map((text) => ({ text, kind: 'main' as const })) } : r
+      const proof = { startUrl: req.url, finalUrl: req.url, pageTitle: null, startedAt: Date.now(), finishedAt: Date.now(), answer: null, httpStatus: 200, browser: 'local' }
+      return { lines: [], textHash: 'hash', truncated: false, screenshot: PNG, seconds: 1, proof, ...over }
+    },
+    async webSearch(req) {
+      browser.webSearches.push(structuredClone(req))
+      const r = browser.webScript(req, browser.webSearches.length)
+      const base = { engine: req.engine, results: [], textHash: null, screenshot: PNG, seconds: 1, proof: { startUrl: `https://${req.engine}.example/?q=${encodeURIComponent(req.query)}`, finalUrl: null, pageTitle: null, startedAt: Date.now(), finishedAt: Date.now(), answer: null, httpStatus: 200, browser: 'local' } }
+      if (!Array.isArray(r)) return { ...base, ...r }
+      return { ...base, outcome: 'read', textHash: 'hash', results: r.map((x, i) => ({ ...x, rank: i + 1, host: new URL(x.url).hostname, quality: 'exact' as const, fits: true, screenshot: PNG })) }
     },
   }
   return browser

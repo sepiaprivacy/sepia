@@ -312,6 +312,20 @@ yet can write to your own domains and to nobody else, and that does not clear th
 `"email":"refused"`, so have your outside monitor alert when the answer does not contain `"email":"ok"`. A phone that is
 signed in to the app with `OPERATOR_EMAIL` is notified too (once there is a phone app).
 
+### The investigator and web search
+
+Both are off until you turn them on (docs/ARCHITECTURE.md "The investigator").
+
+1. Deploy. The migration only adds columns and one table.
+2. `INVESTIGATOR=shadow` for a few days, if you want to compare first: it costs model money and visits nothing. Look for "shadow
+   round done" in the API log.
+3. `INVESTIGATOR_ALLOW=<your own address>` runs it for one account while everybody else keeps today's scans. Then `INVESTIGATOR=on`.
+4. For web search: set the workflow variable `PUBLIC_WEB_SEARCH_ENGINES=Google,Startpage` and deploy the site, so that the privacy
+   policy names them. Read the engines' terms first: Google's do not allow automated searches. Then `WEB_SEARCH=on`. Each
+   person is told by a card before their first search.
+
+Turning a switch off again needs a restart, which ends the rounds that were open. The daily run then searches in the ordinary way.
+
 ## The phone apps
 
 The iPhone and Android apps are built by EAS, not by this workflow (`apps/app/README.md` "Store builds"). They call the same API.
@@ -522,8 +536,8 @@ API and Postgres keep running. When `docker stats` shows the browser at its limi
 
 ## Growing past one server
 
-- The browser is the bottleneck, not mail or the database. The browser service runs 2 jobs at a time (`BROWSER_CONCURRENCY`), and scans run
-  one at a time across all customers. An idle customer is rows in Postgres.
+- The browser is the bottleneck, not mail or the database. The browser service runs 2 jobs at a time (`BROWSER_CONCURRENCY`) and
+  keeps one of the two free for removal, so searches get one. Scans run one at a time across all customers. An idle customer is rows in Postgres.
 - Signs that it is time: forms or scans queue for more than a day, `docker stats` shows the browser at its memory limit often, or the
   instance's CPU burst capacity runs out (Lightsail console, Metrics, CPU burst capacity).
 - Do not go below 2 GB or to a plan with IPv6 only: a smaller instance cannot hold Chromium, Postgres and the API together, and many

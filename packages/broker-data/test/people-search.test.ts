@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { linkAllowed } from '@sepia/core'
 import {
   auditFacts,
+  coveredWith,
   familyOf,
   fieldSites,
   fillSearchUrl,
@@ -80,6 +81,10 @@ describe('people-search catalog', () => {
     expect(siteForHost('www.spokeo.com')?.id).toBe('spokeo')
     expect(siteForHost('mail.peoplesearchnow.com')?.id).toBe('peoplesearchnow')
     expect(siteForHost('spokeo.com.evil.example')).toBeUndefined()
+    // One request covers only the sites the owner's own page names: not every site of the owner.
+    expect(coveredWith(getSite('intelius')!).map((s) => s.id).sort()).toEqual(['instantcheckmate', 'truthfinder', 'ussearch'])
+    for (const id of ['zabasearch', 'spokeo', 'beenverified']) expect(coveredWith(getSite(id)!)).toEqual([])
+    expect(() => validateSite({ ...getSite('spokeo')!, optOutGroup: 'x' })).toThrow(/one listing/)
     const pc = familyOf(getSite('intelius')!).map((s) => s.id)
     expect(pc).toEqual(expect.arrayContaining(['truthfinder', 'instantcheckmate', 'ussearch']))
   })

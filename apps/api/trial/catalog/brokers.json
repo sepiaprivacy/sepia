@@ -1,0 +1,47 @@
+{
+  "syncedAt": "2026-12-27T00:00:00.000Z",
+  "sources": {},
+  "count": 1,
+  "coverage": {
+    "total": 844,
+    "us": 721,
+    "byKind": {
+      "broker": 896,
+      "people_search": 41,
+      "platform": 59,
+      "telecom": 13
+    },
+    "bySource": {
+      "ca": 603,
+      "eu": 88,
+      "or": 373,
+      "platform": 60,
+      "regional": 24,
+      "reported": 226,
+      "telecom": 13,
+      "tx": 405,
+      "uk": 45
+    },
+    "email": 889,
+    "formOnly": 120,
+    "registered": 688,
+    "noJurisdiction": 62,
+    "business": 29,
+    "excluded": 9
+  },
+  "brokers": [
+    {
+      "id": "gatedfolk-llc",
+      "name": "Gated Folk LLC",
+      "website": "https://www.gatedfolk.example",
+      "email": "privacy@gatedfolk.example",
+      "domains": [
+        "gatedfolk.example"
+      ],
+      "sources": [
+        "ca"
+      ],
+      "stats": {}
+    }
+  ]
+}

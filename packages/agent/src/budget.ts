@@ -44,8 +44,8 @@ export interface SharedLimit extends PlanSize {
 /** The part of an equal share of the household's limit that is kept for each member, whatever the others spend. */
 export const HOUSEHOLD_KEPT = 0.5
 
-/** What counts as scanning: each people-search search, and the research that tells namesakes apart. */
-export const SCAN_KINDS = ['scan', 'research'] as const
+/** What counts as scanning: each people-search search, the research that tells namesakes apart, and the lead that chooses the work. */
+export const SCAN_KINDS = ['scan', 'research', 'lead'] as const
 
 /**
  * `household_…`: the limit the plan's people share has no room left for this person. `global_day` is not about the

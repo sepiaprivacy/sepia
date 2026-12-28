@@ -122,7 +122,7 @@ def test_outcomes():
 
 
 def test_task_lists_only_search_values_and_read_only_rules():
-	task = build_search_task(SearchRequest(**GOOD), 3)
+	task = build_search_task(SearchRequest(**GOOD))
 	assert '"fullName": "Jane Public"' in task and 'email' not in task.split('How to do it')[0]
 	assert 'Do not change anything' in task and 'blocked' in task
 

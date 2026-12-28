@@ -1,26 +1,28 @@
 import { useState } from 'react'
-import { View } from 'react-native'
+import { Pressable, View } from 'react-native'
 import { router, Stack, useLocalSearchParams } from 'expo-router'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { LISTING_ANSWERS, type ListingNeeds, type ListingStatus } from '@sepia/contracts'
+import type { CaseNow, ListingNeeds, ListingStatus } from '@sepia/contracts'
 import { api, queryKeys, useAuditOnly, usePeopleSearch, type PeopleSearchListing, type PeopleSearchReport, type PeopleSearchSiteRow } from '../src/api'
 import { useBilling } from '../src/billing/useBilling'
 import { useStanding } from '../src/billing/useStanding'
-import { Answered } from '../src/components/dashboard'
+import { CaseCards, RightNow, SearchEngines } from '../src/case/Now'
+import { EngineProof, IsThisYou, ListingAnswer, RemovalProgress } from '../src/case/listing'
 import { LinkRow, useOpenLink } from '../src/components/Linked'
 import { config } from '../src/lib/config'
 import { Screen } from '../src/components/Screen'
 import { PageCheck, Shot, SiteProof } from '../src/components/SiteProof'
 import { Text } from '../src/components/Text'
 import { InformationLink } from '../src/components/Disclosure'
-import { Actions, Button, Chip, ErrorState, Loading, Meta, Notice, Section, SectionTitle } from '../src/components/ui'
+import { ArrowLink, Button, Chip, ErrorState, Loading, Meta, Notice, Section, SectionTitle } from '../src/components/ui'
 import { DetailsForm } from '../src/profile/DetailsForm'
 import { haptics } from '../src/lib/haptics'
 import { NATIVE } from '../src/lib/platform'
-import { outbox, Undone, useOutbox } from '../src/lib/undo'
+import { useOutbox } from '../src/lib/undo'
+import { firstQuestion, removalSteps } from '../src/lib/case'
 import { relative, shortDate } from '../src/lib/format'
 import { answerCounts, siteResult, sinceThen } from '../src/lib/search-proof'
-import { AUDIT_ONLY_NOTE, auditConfirmedNote, foldListings, listingBadge, listingsNote, optionLabel, optOutNext, siteGone, tooManyMaybes } from '../src/lib/words'
+import { AUDIT_ONLY_NOTE, auditConfirmedNote, foldListings, listingBadge, listingsNote, optOutNext, siteGone, tooManyMaybes } from '../src/lib/words'
 import { useDependentName } from '../src/profile/ProfileProvider'
 import { useLayout, useTheme } from '../src/theme/ThemeProvider'
 import { space } from '../src/theme/tokens'
@@ -38,12 +40,20 @@ const LISTING_STATUS: Record<Exclude<ListingStatus, 'confirmed' | 'reappeared'>,
   id_refused: 'The site wanted an ID document. Sepia refused',
 }
 
+/** How far "gone" is shown. That a page is away is not yet that the site has nothing on them. */
+const GONE_NOTE: Record<NonNullable<PeopleSearchListing['gone']>, string> = {
+  page: 'That page is gone: it no longer shows you',
+  site: 'No longer found: the page is gone, and a new search of the site did not show you',
+  not_seen: 'Opt-out sent. The site did not let us look whether it is gone',
+}
+
 /** Why a listing waits (status manual). */
 const NEEDS_NOTE: Record<ListingNeeds, string> = {
   phone: 'needs a phone call, which Sepia can’t make yet',
   account: 'needs an account, which Sepia can’t create yet',
   birthYear: 'the site won’t remove it without your birth year',
   birthDate: 'the site won’t remove it without your date of birth',
+  site: 'the site turns Sepia’s browser away. A card on your dashboard has everything ready for yours',
   pick: 'Sepia could not confirm which record on the site is yours, and it will not guess',
 }
 
@@ -77,6 +87,7 @@ export default function PeopleSearchScreen() {
   const running = d?.scan?.status === 'running'
   const found = d?.sites.filter((s) => s.status === 'found' || s.status === 'possible') ?? []
   const clean = d?.sites.filter((s) => s.status === 'not_found' && !siteGone(s)) ?? []
+  const partly = clean.filter((s) => s.unanswered?.length).length
   // All listings found on the site are proven gone: shown apart, with the proof, and not under "where you are listed".
   const goneSites = d?.sites.filter(siteGone) ?? []
   const name = useDependentName()
@@ -94,6 +105,9 @@ export default function PeopleSearchScreen() {
   // Many people with the name: say what would narrow it, before the long list.
   const crowd = d && !running ? tooManyMaybes(d, hints.data, name) : null
   const you = name ?? 'you'
+  // Set where the investigator works for this person. Without it the page is what it always was.
+  const now = d?.case ?? null
+  const question = now && d ? firstQuestion(d) : null
   const lastScan = !d
     ? ''
     : running
@@ -118,12 +132,16 @@ export default function PeopleSearchScreen() {
                 </Notice>
               ) : null}
               {adding ? <Details focus={adding} onClose={() => setAdding(null)} /> : null}
+              {now ? <RightNow c={now} scan={d.scan} /> : null}
+              {question ? <IsThisYou key={question.listing.id} q={question} note={auditOnly ? AUDIT_ONLY_NOTE : d.mode === 'dry_run' ? DRY_RUN_NOTE : listingsNote(standing, name)} /> : null}
+              {now ? <CaseCards c={now} /> : null}
               <Section title={d.scan ? 'What it found' : 'Not scanned yet'} note={d.scan ? lastScan : undefined}>
                 {d.scan ? (
                   <View>
                     <Count label="Found" value={d.totals.found} first />
                     <Count label={`Possibly ${you}`} value={d.totals.possible} />
                     <Count label="No clear match" value={d.totals.notFound} />
+                    {partly ? <Count label="Partly searched" value={partly} /> : null}
                     <Count label="Listings sent, checking" value={d.totals.checking ?? sent} />
                     <Count label="Listings checked gone" value={d.totals.removed ?? gone} />
                   </View>
@@ -138,7 +156,7 @@ export default function PeopleSearchScreen() {
                     </View>
                   </View>
                 ) : null}
-                {auditOnly || d.mode !== 'auto' ? (
+                {!question && (auditOnly || d.mode !== 'auto') ? (
                   <Text variant="callout" tone="muted">
                     {auditOnly ? AUDIT_ONLY_NOTE : d.mode === 'dry_run' ? DRY_RUN_NOTE : listingsNote(standing, name)}
                   </Text>
@@ -157,7 +175,7 @@ export default function PeopleSearchScreen() {
                 <View>
                   <SectionTitle title={name ? `Where ${name} is listed` : 'Where you are listed'} note="Each site, with a screenshot of up to 3 listings as we found them." />
                   {found.map((s) => (
-                    <Site key={s.siteId} site={s} onAdd={setAdding} />
+                    <Site key={s.siteId} site={s} onAdd={setAdding} now={now} asked={question?.listing.id} />
                   ))}
                 </View>
               ) : null}
@@ -166,7 +184,7 @@ export default function PeopleSearchScreen() {
                 <View>
                   <SectionTitle title="Gone" note="Asked to remove it, and its page no longer shows the listing. Later scans look again, in turns." />
                   {goneSites.map((s) => (
-                    <Site key={s.siteId} site={s} onAdd={setAdding} />
+                    <Site key={s.siteId} site={s} onAdd={setAdding} now={now} asked={question?.listing.id} />
                   ))}
                 </View>
               ) : null}
@@ -190,12 +208,13 @@ export default function PeopleSearchScreen() {
               ) : null}
 
               {other.length ? (
-                <Section title={d.scan ? 'Not searched' : 'Sites it searches'} note={d.scan ? 'Sites that wait their turn, are not part of this scan, or need an account to search.' : undefined}>
-                  <SiteLines sites={other} />
+                <Section title={now && running ? 'Still to come' : d.scan ? 'Not searched' : 'Sites it searches'} note={now && running ? undefined : d.scan ? 'Sites that wait their turn, are not part of this scan, or need an account to search.' : undefined}>
+                  <SiteLines sites={other} busy={now?.now.flatMap((s) => (s.state === 'now' && s.siteId ? [s.siteId] : []))} />
                 </Section>
               ) : null}
 
               {adding ? null : <Details focus={null} />}
+              {now?.web ? <SearchEngines web={now.web} /> : null}
             </>
           ) : null}
         </Screen>
@@ -219,7 +238,7 @@ function Count({ label, value, first }: { label: string; value: number; first?: 
 }
 
 /** Sites with nothing to show but their result. */
-function SiteLines({ sites }: { sites: PeopleSearchSiteRow[] }) {
+function SiteLines({ sites, busy = [] }: { sites: PeopleSearchSiteRow[]; /** Being searched at this moment. */ busy?: string[] }) {
   // Sites with the same note stand under it together, so it is said once.
   const notes = [...new Set(sites.map((s) => s.note || ''))]
   return (
@@ -234,7 +253,7 @@ function SiteLines({ sites }: { sites: PeopleSearchSiteRow[] }) {
           {sites
             .filter((s) => (s.note || '') === note)
             .map((s, i, all) => (
-              <SiteLine key={s.siteId} site={s} last={i === all.length - 1} />
+              <SiteLine key={s.siteId} site={s} busy={busy.includes(s.siteId)} last={i === all.length - 1} />
             ))}
         </View>
       ))}
@@ -242,7 +261,7 @@ function SiteLines({ sites }: { sites: PeopleSearchSiteRow[] }) {
   )
 }
 
-function SiteLine({ site, last }: { site: PeopleSearchSiteRow; last: boolean }) {
+function SiteLine({ site, last, busy }: { site: PeopleSearchSiteRow; last: boolean; busy: boolean }) {
   const { c } = useTheme()
   const { wide } = useLayout()
   const st = siteResult(site, useDependentName())
@@ -258,7 +277,13 @@ function SiteLine({ site, last }: { site: PeopleSearchSiteRow; last: boolean }) 
               {[site.domain !== site.name && site.domain, site.searchedAt && shortDate(site.searchedAt)].filter(Boolean).join(' · ')}
             </Text>
           </Text>
-          {site.status === 'pending' ? null : (
+          {site.status === 'pending' ? (
+            busy ? (
+              <View style={{ paddingTop: 3 }}>
+                <Chip label="Searching now" tone="warn" />
+              </View>
+            ) : null
+          ) : (
             <View style={{ paddingTop: 3 }}>
               <Chip label={st.label} tone={st.tone} />
             </View>
@@ -275,7 +300,7 @@ function SiteLine({ site, last }: { site: PeopleSearchSiteRow; last: boolean }) 
 }
 
 /** One site that lists the person, and each listing on it. */
-function Site({ site, onAdd }: { site: PeopleSearchSiteRow; onAdd: (d: AddDetail) => void }) {
+function Site({ site, onAdd, now, asked }: { site: PeopleSearchSiteRow; onAdd: (d: AddDetail) => void; now: CaseNow | null; /** The listing asked about at the top of the page. */ asked: string | undefined }) {
   const { c } = useTheme()
   const name = useDependentName()
   const [open, setOpen] = useState(false)
@@ -292,7 +317,7 @@ function Site({ site, onAdd }: { site: PeopleSearchSiteRow; onAdd: (d: AddDetail
         <Chip label={st.label} tone={st.tone} />
       </View>
       {[...first, ...(open ? more : [])].map((l) => (
-        <Listing key={l.id} site={site} listing={l} onAdd={onAdd} />
+        <Listing key={l.id} site={site} listing={l} onAdd={onAdd} now={now} asked={asked === l.id} />
       ))}
       {more.length ? <Button label={open ? 'Show fewer' : `Show ${more.length} more that may be ${name ?? 'you'}`} size="sm" variant="secondary" aria-expanded={open} onPress={() => setOpen(!open)} style={{ alignSelf: 'flex-start' }} /> : null}
       {since ? (
@@ -305,30 +330,18 @@ function Site({ site, onAdd }: { site: PeopleSearchSiteRow; onAdd: (d: AddDetail
   )
 }
 
-function Listing({ site, listing, onAdd }: { site: PeopleSearchSiteRow; listing: PeopleSearchListing; onAdd: (d: AddDetail) => void }) {
+function Listing({ site, listing, onAdd, now, asked }: { site: PeopleSearchSiteRow; listing: PeopleSearchListing; onAdd: (d: AddDetail) => void; now: CaseNow | null; asked: boolean }) {
   const standing = useStanding()
   const { c } = useTheme()
   const { wide } = useLayout()
-  const qc = useQueryClient()
-  const [picked, setPicked] = useState<boolean | null>(null)
   const openLink = useOpenLink()
   const name = useDependentName()
   const badge = listingBadge(listing, name)
   const auditOnly = useAuditOnly()
-  const answer = useMutation({
-    mutationFn: (isMe: boolean) => outbox.hold(`listing-${listing.id}`, isMe ? LISTING_ANSWERS.yes : LISTING_ANSWERS.no, () => api.confirmListing(listing.id, isMe)),
-    onMutate: (isMe) => setPicked(isMe),
-    onSuccess: (r) => {
-      haptics.success()
-      qc.setQueryData(queryKeys.peopleSearch, r)
-      void qc.invalidateQueries({ queryKey: queryKeys.dashboard })
-      // The household's own lines count the same questions.
-      void qc.invalidateQueries({ queryKey: queryKeys.household })
-      void qc.invalidateQueries({ queryKey: queryKeys.progress })
-    },
-    onError: () => setPicked(null),
-  })
-  const shot = listing.screenshotUrl
+  // The question at the top shows its picture.
+  const shot = asked ? null : listing.screenshotUrl
+  const steps = now ? removalSteps(listing, site, now, name) : null
+  const card = now?.cards.find((x) => x.listingId === listing.id)
   const held = useOutbox().answers.get(`listing-${listing.id}`)
   return (
     <View style={{ flexDirection: wide ? 'row' : 'column', gap: space.xl }}>
@@ -356,50 +369,60 @@ function Listing({ site, listing, onAdd }: { site: PeopleSearchSiteRow; listing:
         <Text variant="caption" tone="brand" role="link" accessibilityLabel={`Open this listing on ${site.name}`} numberOfLines={1} onPress={() => void openLink(listing.listingUrl)} style={{ textDecorationLine: 'underline', alignSelf: 'flex-start', maxWidth: '100%', paddingVertical: 13, marginVertical: -space.sm }}>
           {listing.listingUrl.replace(/^https:\/\/(www\.)?/, '')}
         </Text>
-        {NATIVE && held !== undefined ? null : (
+        {NATIVE && held !== undefined ? null : steps && listing.status !== 'confirmed' && listing.status !== 'reappeared' ? null : (
         <Text variant="callout">
-          {auditOnly && listing.status === 'confirmed' ? auditConfirmedNote(site) : `${listing.status === 'confirmed' || listing.status === 'reappeared' ? optOutNext(listing.status, standing) : LISTING_STATUS[listing.status]}${listing.status === 'manual' && listing.needs ? `: ${NEEDS_NOTE[listing.needs]}` : ''}.`}
+          {auditOnly && listing.status === 'confirmed' ? auditConfirmedNote(site) : `${listing.status === 'confirmed' || listing.status === 'reappeared' ? optOutNext(listing.status, standing) : listing.gone ? GONE_NOTE[listing.gone] : asked ? 'Waiting for your answer at the top of this page' : LISTING_STATUS[listing.status]}${listing.status === 'manual' && listing.needs ? `: ${NEEDS_NOTE[listing.needs]}` : ''}.`}
         </Text>
         )}
         {listing.status === 'manual' && isAddDetail(listing.needs) ? (
           <Button label={listing.needs === 'birthYear' ? 'Add your birth year' : 'Add your date of birth'} size="sm" onPress={() => onAdd(listing.needs as AddDetail)} style={{ alignSelf: 'flex-start' }} />
         ) : null}
-        {listing.optOut ? (
-          <View style={{ gap: space.sm }}>
-            <Text variant="micro" tone="muted">
-              {listing.optOut.dryRun ? 'Planned, not sent' : listing.optOut.outcome === 'submitted' ? 'Opt-out sent' : 'Opt-out tried'} {relative(listing.optOut.at)}
-            </Text>
-            <Text variant="caption" tone="muted">
-              {listing.optOut.notes}
-            </Text>
-            {listing.optOut.screenshotUrl ? <Shot path={listing.optOut.screenshotUrl} label={`Screenshot of ${site.name} after the opt-out was sent`} /> : null}
-          </View>
-        ) : null}
+        {steps && now ? <RemovalProgress listing={listing} site={site} c={now} /> : null}
+        {card ? <ArrowLink label="Open the card" accessibilityLabel={`Open the card about ${site.name}`} onPress={() => router.push(`/task/${card.taskId}`)} /> : null}
+        {listing.shownBy ? <EngineProof shown={listing.shownBy} siteName={site.name} /> : null}
+        {listing.optOut ? <OptOutProof listing={listing} siteName={site.name} folded={!!steps} /> : null}
         {listing.check ? <PageCheck check={listing.check} siteName={site.name} /> : null}
         {/* A step Sepia cannot take (a phone call, an account): the site's own page, one tap away. */}
-        {(listing.status === 'manual' && !isAddDetail(listing.needs)) || listing.status === 'failed' || (auditOnly && listing.status === 'confirmed') ? (
+        {(listing.status === 'manual' && !isAddDetail(listing.needs) && !card) || listing.status === 'failed' || (auditOnly && listing.status === 'confirmed') ? (
           site.optOutUrl && /^https:/.test(site.optOutUrl) ? (
             <LinkRow label={`Open ${site.name}'s opt-out page`} url={site.optOutUrl} />
           ) : null
         ) : null}
-        {NATIVE && held !== undefined ? <Answered id={`listing-${listing.id}`} answer={held} /> : null}
-        {listing.status === 'found' && !(NATIVE && held !== undefined) ? (
-          <Actions>
-            <Button label={optionLabel(LISTING_ANSWERS.yes, name)} size="sm" loading={answer.isPending && picked === true} disabled={answer.isPending} onPress={() => answer.mutate(true)} />
-            <Button label={optionLabel(LISTING_ANSWERS.no, name)} size="sm" variant="secondary" loading={answer.isPending && picked === false} disabled={answer.isPending} onPress={() => answer.mutate(false)} />
-          </Actions>
-        ) : null}
-        {answer.error && !(answer.error instanceof Undone) ? (
-          <Text variant="caption" tone="danger" role="alert">
-            {answer.error instanceof Error ? answer.error.message : 'Could not send your answer.'}
-          </Text>
-        ) : null}
+        {listing.status === 'found' && !asked ? <ListingAnswer listing={listing} /> : null}
       </View>
       {shot ? (
         <View style={{ flex: wide ? 1 : undefined, alignSelf: wide ? 'flex-start' : undefined }}>
-          <Shot path={shot} label={`Screenshot of the listing on ${site.name} as it was found`} />
+          <Shot path={shot} label={listing.shownBy ? `Screenshot of what ${listing.shownBy.engine} showed` : `Screenshot of the listing on ${site.name} as it was found`} />
         </View>
       ) : null}
+    </View>
+  )
+}
+
+/** What was sent, when, and the page the site showed. `folded`: the steps above say it already, so it opens on request. */
+function OptOutProof({ listing, siteName, folded }: { listing: PeopleSearchListing; siteName: string; folded: boolean }) {
+  const [open, setOpen] = useState(false)
+  const o = listing.optOut!
+  return (
+    <View style={{ gap: space.sm }}>
+      {folded ? (
+        <Pressable role="button" aria-expanded={open} accessibilityLabel={`${open ? 'Hide' : 'See'} the proof that ${siteName} was asked`} onPress={() => setOpen(!open)} style={{ minHeight: 44, justifyContent: 'center', alignSelf: 'flex-start' }}>
+          <Text variant="caption" style={{ textDecorationLine: 'underline' }}>
+            {open ? 'Hide the request' : 'See the request'}
+          </Text>
+        </Pressable>
+      ) : null}
+      {folded && !open ? null : (
+        <>
+          <Text variant="micro" tone="muted">
+            {o.dryRun ? 'Planned, not sent' : o.outcome === 'submitted' ? 'Opt-out sent' : 'Opt-out tried'} {relative(o.at)}
+          </Text>
+          <Text variant="caption" tone="muted">
+            {o.notes}
+          </Text>
+          {o.screenshotUrl ? <Shot path={o.screenshotUrl} label={`Screenshot of ${siteName} after the opt-out was sent`} /> : null}
+        </>
+      )}
     </View>
   )
 }

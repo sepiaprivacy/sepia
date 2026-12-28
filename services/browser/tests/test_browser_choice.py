@@ -24,33 +24,32 @@ def request(url: str = 'https://people.example/', timeout: int = 200) -> SearchR
 	return SearchRequest(url=url, domains=['people.example', '127.0.0.1'], inputs=INPUTS, timeoutSeconds=timeout)
 
 
-def script(monkeypatch, outcomes: dict[str, str]) -> list[str]:
+def script(monkeypatch, outcomes: dict[str, str], reasons: dict[str, str] | None = None) -> list[str]:
 	used: list[str] = []
 
 	async def once(req, s, llm=None):
 		used.append(s.provider)
-		return SearchResult(outcome=outcomes[s.provider], candidates=[], finalUrl=None, screenshot=None, notes='', steps=1, model='m', seconds=1)
+		return SearchResult(outcome=outcomes[s.provider], candidates=[], finalUrl=None, screenshot=None, notes='', steps=1, model='m', seconds=1, reason=(reasons or {}).get(s.provider, ''))
 
 	monkeypatch.setattr(agent, '_search_once', once)
 	return used
 
 
-@pytest.mark.parametrize('turned_away', ['blocked', 'captcha_failed', 'failed'])
-async def test_a_search_moves_to_the_next_browser_when_turned_away(monkeypatch, turned_away):
-	used = script(monkeypatch, {'local': turned_away, 'agentcore': 'found', 'own': 'found'})
-	res = await agent.run_search(request(), replace(settings(), search_fallbacks=('agentcore', 'own')))
-	assert used == ['local', 'agentcore'] and res.outcome == 'found' and 'local, agentcore' in res.notes
-
-
-@pytest.mark.parametrize('answer', ['found', 'none'])
-async def test_an_answer_stops_there(monkeypatch, answer):
+@pytest.mark.parametrize('answer', ['blocked', 'captcha_failed', 'failed', 'found', 'none'])
+async def test_once_the_site_has_answered_no_other_browser_is_tried(monkeypatch, answer):
 	used = script(monkeypatch, {'local': answer, 'agentcore': 'found'})
 	assert (await agent.run_search(request(), replace(settings(), search_fallbacks=('agentcore',)))).outcome == answer
 	assert used == ['local']
 
 
+async def test_a_browser_that_does_not_start_is_replaced_by_the_next(monkeypatch):
+	used = script(monkeypatch, {'local': 'failed', 'agentcore': 'found', 'own': 'found'}, {'local': 'browser_error'})
+	res = await agent.run_search(request(), replace(settings(), search_fallbacks=('agentcore', 'own')))
+	assert used == ['local', 'agentcore'] and res.outcome == 'found' and 'local, agentcore' in res.notes
+
+
 async def test_no_new_browser_without_time_for_it(monkeypatch):
-	used = script(monkeypatch, {'local': 'blocked', 'agentcore': 'found'})
+	used = script(monkeypatch, {'local': 'failed', 'agentcore': 'found'}, {'local': 'browser_error'})
 	await agent.run_search(request(timeout=45), replace(settings(), search_fallbacks=('agentcore',)))
 	assert used == ['local']
 

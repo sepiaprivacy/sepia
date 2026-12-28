@@ -172,7 +172,7 @@ async def _picture(session: BrowserSession) -> str | None:
 		png = await asyncio.wait_for(session.take_screenshot(format='png'), timeout=15)
 		return base64.b64encode(png).decode('ascii')
 	except Exception:
-		log.warning('could not take the picture of a site check', exc_info=True)
+		log.warning('could not take the picture of a page', exc_info=True)
 		return None
 
 

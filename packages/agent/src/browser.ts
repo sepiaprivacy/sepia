@@ -7,7 +7,8 @@
 // `unavailable` (our outage), never as the broker's failure. A job that ran but whose result is lost or unreadable is
 // `unconfirmed`: the form may have been sent, so it is not sent again at once.
 
-import { type CloudCredentials, FillRequest, FillResult, SearchRequest, SearchResult, type BrowserClient } from '@sepia/contracts'
+import { type CloudCredentials, FillRequest, FillResult, PageRequest, PageResult, SearchRequest, SearchResult, WebSearchRequest, WebSearchResult, type BrowserClient } from '@sepia/contracts'
+import type { ZodType } from 'zod/v4'
 import { createCloudCredentials } from './cloud-browser.ts'
 import { readConfig } from './config.ts'
 
@@ -24,6 +25,10 @@ const GRACE_S = 90
 const PICKUP_EVERY_MS = 5_000
 /** A request that failed this fast never reached a browser: nothing ran. */
 const NEVER_STARTED_MS = 10_000
+
+/** Turned away because every browser is busy (503): nothing was started, so it is asked again. After this many times it is an error. */
+const BUSY_TRIES = 5
+const BUSY_WAIT_MS = 30_000
 
 const isTimeout = (err: unknown) => err instanceof Error && (err.name === 'TimeoutError' || err.name === 'AbortError')
 
@@ -58,22 +63,39 @@ export function createBrowserClient(env: NodeJS.ProcessEnv, options: BrowserClie
     return 'running'
   }
 
+  /** A job that only looks: a search, one page, a web search. Throws when the service could not do it. */
+  async function looking<T>(path: string, req: object, timeoutSeconds: number, schema: ZodType<T>): Promise<T> {
+    let res: Response
+    for (let n = 1; ; n++) {
+      const payload = await body(req)
+      try {
+        res = await doFetch(`${base}${path}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: payload, signal: AbortSignal.timeout(waitSeconds(timeoutSeconds) * 1000) })
+      } catch (err) {
+        const why = isTimeout(err) ? `timed out after ${waitSeconds(timeoutSeconds)}s` : String(err)
+        throw new Error(`Browser service unreachable: ${why}`)
+      }
+      if (res.status !== 503 || n >= BUSY_TRIES) break
+      await res.body?.cancel().catch(() => {})
+      await sleep(BUSY_WAIT_MS)
+    }
+    if (!res.ok) throw new Error(`Browser service answered ${res.status}: ${(await res.text()).slice(0, 300)}`)
+    const parsed = schema.safeParse(await res.json())
+    if (!parsed.success) throw new Error(`Browser service sent an invalid result: ${parsed.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('; ')}`)
+    return parsed.data
+  }
+
   return {
     async search(input) {
       const req = SearchRequest.parse(input)
-      const signal = AbortSignal.timeout(waitSeconds(req.timeoutSeconds) * 1000)
-      const payload = await body(req)
-      let res: Response
-      try {
-        res = await doFetch(`${base}/search`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: payload, signal })
-      } catch (err) {
-        const why = isTimeout(err) ? `timed out after ${waitSeconds(req.timeoutSeconds)}s` : String(err)
-        throw new Error(`Browser service unreachable: ${why}`)
-      }
-      if (!res.ok) throw new Error(`Browser service answered ${res.status}: ${(await res.text()).slice(0, 300)}`)
-      const parsed = SearchResult.safeParse(await res.json())
-      if (!parsed.success) throw new Error(`Browser service sent an invalid search result: ${parsed.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('; ')}`)
-      return parsed.data
+      return looking('/search', req, req.timeoutSeconds, SearchResult)
+    },
+    async page(input) {
+      const req = PageRequest.parse(input)
+      return looking('/page', req, req.timeoutSeconds, PageResult)
+    },
+    async webSearch(input) {
+      const req = WebSearchRequest.parse(input)
+      return looking('/web-search', req, req.timeoutSeconds, WebSearchResult)
     },
     async fill(input) {
       const req = FillRequest.parse(input)

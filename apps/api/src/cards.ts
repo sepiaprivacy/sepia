@@ -16,6 +16,8 @@ import { TURN_ON_REMOVAL } from './audit-only.ts'
 import { mayAct, withdrawn } from './authorization.ts'
 import { removalAccess } from './billing.ts'
 import { COMPLAINT_OPTIONS, SNOOZE_DAYS } from './complaints.ts'
+import { presentHandover } from './case-removal.ts'
+import { isWebQuestion, WEB_ANSWERS } from './investigator.ts'
 import { awaitsApproval, optOutsAwaitingApproval } from './people-search.ts'
 import { getSite } from './sites.ts'
 import type { Vars } from './tenancy.ts'
@@ -95,6 +97,12 @@ async function present(deps: Deps, profileId: string, task: Task, ctx: CardConte
     }
     // Adding the detail starts nothing while something else is missing, like the answer above.
     if (ctx.missing && task.kind === 'add_detail') out.body = out.body.replace('your agent finishes the removal,', `your agent finishes the removal ${WHEN[ctx.missing]},`)
+    const hand = await presentHandover(deps, profileId, task, listing)
+    if (hand) {
+      Object.assign(out, { link: hand.link, handover: hand.handover })
+      say(hand.outcomes)
+      return out
+    }
     const optOut = site && site.optOutUrl !== 'unknown' ? httpsOnly(site.optOutUrl) : null
     if (task.kind === 'verify_email') {
       out.messageId = await ctx.latestInbound(`${PS_REF_PREFIX}${listing.id}`)
@@ -153,6 +161,18 @@ async function present(deps: Deps, profileId: string, task: Task, ctx: CardConte
       break
     }
     case 'question':
+      if (isWebQuestion(task)) {
+        say({ [WEB_ANSWERS.yes]: 'We ask them a few times, spaced out, and show you what we find.', [WEB_ANSWERS.no]: 'No search engine is asked about you. The rest of the work goes on.' })
+        break
+      }
+      {
+        const hand = task.status === 'open' ? await presentHandover(deps, profileId, task, null) : null
+        if (hand) {
+          Object.assign(out, { link: hand.link, handover: hand.handover })
+          say(hand.outcomes)
+          break
+        }
+      }
       out.outcomes = Object.fromEntries(task.options.map((o) => [o, AGENT_READS]))
       break
     case 'approve_first_letters': {

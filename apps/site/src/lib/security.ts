@@ -3,7 +3,7 @@
 // provider is added), change the line in the same commit. test/honesty.test.ts sorts every text and JSON column of the
 // schema under one of these lines (test/stored-columns.ts) and fails on a column or a credential nobody has placed.
 import { SIGN_IN_EMAIL_IN_LETTERS } from './audit'
-import { FOR_SALE, NO_SALES, WAITLIST } from './site'
+import { FOR_SALE, NO_SALES, WAITLIST, WEB_SEARCH_ENGINES } from './site'
 
 /** Encrypted by the application (AES-256-GCM, packages/db/src/crypto.ts) before it reaches the database or storage. */
 export const encrypted: { what: string; where: string }[] = [
@@ -11,7 +11,7 @@ export const encrypted: { what: string; where: string }[] = [
   { what: 'The email addresses on your profile', where: 'packages/db/src/store.ts (knownEmails)' },
   { what: 'The name you signed your authorization with, the exact text you signed, and the IP address and browser recorded with the signature', where: 'packages/db/src/store.ts (authorization), packages/db/src/account.ts (authorization_records)' },
   { what: 'If you act for someone else: the statement you agreed to, and the IP address recorded with it', where: 'packages/db/src/people-search.ts (dependent_attestations)' },
-  { what: 'Optional matching details: birth year or date, other names, past cities, relatives’ names, phone numbers', where: 'packages/db/src/people-search.ts (hints)' },
+  { what: 'Optional matching details: birth year or date, other names, past cities, relatives’ names, whether a relative has the same name (and their birth year), phone numbers', where: 'packages/db/src/people-search.ts (hints)' },
   { what: 'The subject and text of every letter and every reply, the from and to addresses of each message, the address a broker asked us to reply to, the names of attached files, and the line the agent quoted from a reply', where: 'packages/db/src/store.ts (messages, requests)' },
   { what: 'Confirmation links a broker sent', where: 'packages/db/src/store.ts (requests.links)' },
   { what: '“Needs you” cards and your answers', where: 'packages/db/src/store.ts (tasks)' },
@@ -20,6 +20,7 @@ export const encrypted: { what: string; where: string }[] = [
   { what: 'Web-form attempts: the notes, the address the form started and ended on, and the confirmation text read from the page', where: 'packages/db/src/store.ts (form runs)' },
   { what: 'Complaint packets', where: 'packages/db/src/letters.ts (complaints)' },
   { what: 'People-search listings: the details read from a listing, its address, the searches that were run, the record of each search (the name and place searched, the web address reached, what the page said) and of each check whether a listing is gone, and scan and opt-out notes', where: 'packages/db/src/people-search.ts' },
+  { what: 'The record behind your search: the facts it works with and the words on a page that showed one, and what was tried and why, in the agent’s own words. Also the web addresses a form or an opt-out went through', where: 'packages/db/src/cases.ts, packages/db/src/store.ts, packages/db/src/people-search.ts' },
   { what: 'Files: our copy of each raw email, and every screenshot', where: 'packages/db/src/store.ts (files.put)' },
   { what: 'Your household’s name, and the address an invitation was sent to', where: 'packages/db/src/households.ts' },
   { what: `${WAITLIST ? 'Your waitlist email address' : 'The address you left to be told when Sepia opens, if you left one'}, and the IP address and browser recorded with your product-updates choice`, where: 'packages/db/src/waitlist.ts, packages/db/src/marketing.ts' },
@@ -37,6 +38,7 @@ export const notEncrypted: { what: string; where: string }[] = [
   { what: 'For each web-form attempt: its outcome, a short reason code and which kinds of detail were filled in or missing. Never the values', where: 'packages/db/src/store.ts (form runs)' },
   { what: 'Complaint packets: which regulator, which requests and whether you filed it. The packet itself is encrypted', where: 'packages/db/src/letters.ts (complaints)' },
   { what: 'Which people-search sites were searched, which of them showed a listing and its status. What the listing says is encrypted', where: 'packages/db/src/schema.ts (people_search tables)' },
+  { what: 'For the record behind your search: which site a step was about, what kind of step and what kind of fact (a city, a relative), and fixed words for why and how it ended. Never the values', where: 'packages/db/src/schema.ts (case tables)' },
   { what: 'What the AI work for your account cost: amounts, times, the model, and which request or site it was for', where: 'packages/db/src/spend.ts' },
   { what: 'When each address on your profile was confirmed and whether letters list it, when you signed or withdrew your authorization and which version, your product-updates choice with the wording you saw, and which product emails were sent to you', where: 'packages/db/src/schema.ts (customers, authorization_records, marketing tables)' },
 ]
@@ -82,6 +84,15 @@ export const recipients: { who: string; gets: string; why: string }[] = [
     gets: 'If you turn notifications on: your phone’s notification token and one fixed line of text saying that something needs you. Never what the card says.',
     why: 'Phone notifications.',
   },
+  ...(WEB_SEARCH_ENGINES.length
+    ? [
+        {
+          who: `Search engines: ${WEB_SEARCH_ENGINES.join(' and ')}`,
+          gets: 'The words of a search: your name and, where it helps, your cities, your age and the names of relatives you gave us. Not that the search is for you, and never a phone number or an email address.',
+          why: 'They show pages about you on sites that do not let our browser in. You are told before the first search and can say no.',
+        },
+      ]
+    : []),
   {
     who: 'Google',
     gets: 'If you choose “Sign in with Google”: that you signed in to Sepia.',

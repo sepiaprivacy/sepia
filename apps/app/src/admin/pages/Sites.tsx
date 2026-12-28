@@ -58,6 +58,24 @@ export function Sites() {
                   ]}
                 />
               </div>
+              {s.unknown.length ? (
+                <section className="list">
+                  <h2>Not in our catalog</h2>
+                  <p className="quiet">These turned up in web searches and look like people-search sites. Only the address is kept, not who was searched for.</p>
+                  <Table
+                    name="Sites not in our catalog"
+                    rows={s.unknown}
+                    id={(x) => x.domain}
+                    empty="None."
+                    cols={[
+                      { head: 'Site', cell: (x) => x.domain },
+                      { head: 'Searches', num: true, cell: (x) => String(x.seen) },
+                      { head: 'First seen', cell: (x) => <When at={x.firstSeenAt} /> },
+                      { head: 'Last seen', cell: (x) => <When at={x.lastSeenAt} /> },
+                    ]}
+                  />
+                </section>
+              ) : null}
             </>
           )
         }}

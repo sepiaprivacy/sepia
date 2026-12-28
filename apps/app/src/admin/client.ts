@@ -1,4 +1,4 @@
-import { ADMIN_ROUTES, type AdminActions, type AdminCustomerDetail, type AdminCustomerEmail, type AdminCustomers, type AdminLetters, type AdminLettersInput, type AdminLogs, type AdminMoney, type AdminOverview, type AdminSiteCheckStarted, type AdminSiteDetail, type AdminSites } from '@sepia/contracts'
+import { ADMIN_ROUTES, type AdminActions, type AdminCases, type AdminCustomerDetail, type AdminCustomerEmail, type AdminCustomers, type AdminLetters, type AdminLettersInput, type AdminLogs, type AdminMoney, type AdminOverview, type AdminSiteCheckStarted, type AdminSiteDetail, type AdminSites } from '@sepia/contracts'
 import { ask } from '../api/http'
 import { config } from '../lib/config'
 
@@ -9,6 +9,7 @@ export interface AdminApi {
   sites(): Promise<AdminSites>
   site(key: string): Promise<AdminSiteDetail>
   checkSite(key: string): Promise<AdminSiteCheckStarted>
+  cases(): Promise<AdminCases>
   customers(q: Query): Promise<AdminCustomers>
   /** The server writes a line into the admin log each time. */
   customer(number: string): Promise<AdminCustomerDetail>
@@ -38,6 +39,7 @@ const live: AdminApi = {
   sites: () => go('sites'),
   site: (key) => go('site', { key }),
   checkSite: (key) => go('siteCheck', { key }),
+  cases: () => go('cases'),
   customers: (q) => go('customers', {}, q),
   customer: (number) => go('customer', { number }),
   email: (number, reason) => go('customerEmail', { number }, {}, { reason }),

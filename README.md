@@ -142,6 +142,7 @@ scripts/smoke-self.sh                            # the self-host path, start to 
   entry.
 - [SECURITY.md](SECURITY.md): how to report a vulnerability privately.
 - [docs/CONVENTIONS.md](docs/CONVENTIONS.md): the rules the code follows.
+- [docs/investigator.md](docs/investigator.md): the model that leads a person's search and removals: limits, settings, reading a case, and its trial.
 
 ## Legal review
 

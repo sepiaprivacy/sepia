@@ -7,7 +7,7 @@
 // Core does not depend on the catalog: callers pass the sites in (`@sepia/broker-data/people-search` `fieldSites()`,
 // or the app's generated copy).
 
-export type PersonalFieldId = 'legalName' | 'emails' | 'place' | 'jurisdiction' | 'phones' | 'otherNames' | 'pastCities' | 'relatives' | 'birthYear' | 'birthDate' | 'inviteEmail' | 'productUpdates' | 'waitlistEmail'
+export type PersonalFieldId = 'legalName' | 'emails' | 'place' | 'jurisdiction' | 'phones' | 'otherNames' | 'pastCities' | 'relatives' | 'sameNameRelative' | 'birthYear' | 'birthDate' | 'inviteEmail' | 'productUpdates' | 'waitlistEmail'
 
 /** What a piece of information is used for. */
 export type FieldUse = 'letters' | 'search' | 'matching' | 'opt_out_forms' | 'invitation' | 'product_updates' | 'waitlist'
@@ -72,7 +72,7 @@ export const AI_RECIPIENT = 'AI model providers (through OpenRouter), when your 
 const AI_FOR_SITE = 'The AI model provider (through OpenRouter) that fills that form or runs that search'
 
 /** The order fields appear in on the "What we do with your information" screen. */
-export const PERSONAL_FIELD_IDS: readonly PersonalFieldId[] = ['legalName', 'emails', 'place', 'jurisdiction', 'phones', 'otherNames', 'pastCities', 'relatives', 'birthYear', 'birthDate', 'inviteEmail', 'productUpdates', 'waitlistEmail']
+export const PERSONAL_FIELD_IDS: readonly PersonalFieldId[] = ['legalName', 'emails', 'place', 'jurisdiction', 'phones', 'otherNames', 'pastCities', 'relatives', 'sameNameRelative', 'birthYear', 'birthDate', 'inviteEmail', 'productUpdates', 'waitlistEmail']
 
 /** "A", "A and B", "A, B and C". */
 export function listNames(names: readonly string[]): string {
@@ -176,6 +176,16 @@ export function personalFields(sites: readonly FieldSite[] = []): Record<Persona
       required: false,
       withoutIt: 'Your agent asks you about more listings.',
       storage: `${STORED} ${NOT_SENT}`,
+    }),
+    sameNameRelative: f({
+      id: 'sameNameRelative',
+      label: 'A relative with the same name',
+      why: 'A father and son with one name share a home, a phone and relatives, so sites mix them up. Knowing that there are two, and their birth year if you have it, keeps your agent from taking their listing for yours.',
+      usedFor: ['matching'],
+      sentTo: [],
+      required: false,
+      withoutIt: 'Your agent asks you about more listings, and some may be theirs.',
+      storage: `${STORED} ${NOT_SENT} Your agent never searches for them.`,
     }),
     birthYear: f({
       id: 'birthYear',

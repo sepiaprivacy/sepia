@@ -7,6 +7,7 @@ import type { ListingStatus, PeopleSearchAttempt, PeopleSearchListing, PeopleSea
 import { missingBirthDetail, nameParts, type BirthDetail } from '@sepia/core'
 import { FIELDS } from '../privacy/fields'
 import { config } from '../lib/config'
+import { mockCaseNow, mockCaseTasks, mockCloseCaseTask, mockFacts, mockFormDone, mockSaveWeb, mockShownBy } from './mock-case'
 
 export const MOCK_SCREENSHOT = 'mock-asset://form-confirmation'
 /** The page a site showed for a search. */
@@ -28,6 +29,12 @@ const SITES: { siteId: string; name: string; domain: string; searchable: boolean
   { siteId: 'beenverified', name: 'BeenVerified', domain: 'beenverified.com', searchable: false, manual: false },
 ]
 
+/** With the investigator on, sites that turn us away were asked too, and two more have a removal under way. */
+if (config.mockCase) {
+  for (const s of SITES) if (['whitepages', 'beenverified', 'advancedbackgroundchecks'].includes(s.siteId)) s.searchable = true
+  SITES.push({ siteId: 'peoplefinders', name: 'PeopleFinders', domain: 'peoplefinders.com', searchable: true, manual: false })
+}
+
 /** As in the catalog (packages/broker-data): MyLife's opt-out will not go through without a birth year. */
 const MYLIFE = { formRequires: ['birthYear'] as const }
 const MYLIFE_TASK = 'mock-task-mylife-birth-year'
@@ -44,7 +51,7 @@ interface MockPsState {
 const state: MockPsState = { scannedAt: config.mockStart === 'dashboard' ? Date.now() - 2 * DAY : null, answers: {}, hints: {}, mylifeDone: false }
 
 /** A mock scan takes a few seconds, so the "searching…" state can be seen. */
-const SCAN_MS = 7000
+const SCAN_MS = config.mockCase ? 40_000 : 7000
 
 /** MyLife's approved listing waits on the birth year until it is given. */
 const mylifeNeeds = (): BirthDetail | null => (state.mylifeDone ? null : missingBirthDetail(MYLIFE, state.hints))
@@ -61,6 +68,7 @@ const OUTCOMES: Record<string, SearchOutcome[]> = {
   peoplesearchnow: config.mockStart === 'dashboard' ? ['failed', 'none'] : ['failed', 'failed'],
   usphonebook: ['blocked'],
   '411': ['captcha_failed'],
+  ...(config.mockCase ? { whitepages: ['captcha_failed'], beenverified: ['blocked'], advancedbackgroundchecks: ['found'], peoplefinders: ['found'] } : null),
 }
 
 const NOTES: Partial<Record<SearchOutcome, string>> = {
@@ -150,6 +158,7 @@ export function mockPeopleSearchReport(legalName: string | null, city: string | 
     // An established account has one that is already proven gone.
     ...(config.mockStart === 'dashboard' ? { peoplesearchnow: [listing('mock-lst-0004', 'peoplesearchnow', 'match', name, where, 38, ['Name matches.', `Lists your city (${where}).`], true)] } : {}),
   }
+  if (config.mockCase) addCaseListings(all, name, where)
   let reached = 0
   const sites: PeopleSearchSiteRow[] = SITES.map((s) => {
     const done = s.searchable ? reached++ < searched : state.scannedAt != null && !running
@@ -195,7 +204,24 @@ export function mockPeopleSearchReport(legalName: string | null, city: string | 
       couldNotRead: ended('failed'),
     },
     sites,
+    ...(config.mockCase && state.scannedAt != null ? { case: mockCaseNow({ name, where, searching: running ? elapsed / SCAN_MS : null, scannedAt: state.scannedAt, listings }) } : null),
   }
+}
+
+/** One listing for each way a removal can stand, and one only a search engine showed. */
+function addCaseListings(all: Record<string, PeopleSearchListing[]>, name: string, where: string) {
+  for (const l of Object.values(all).flat()) if (l.status === 'found') Object.assign(l, { facts: mockFacts(l, where), screenshotUrl: MOCK_SEARCH_PAGE })
+  const now = Date.now()
+  const sent = (days: number) => ({ at: now - days * DAY, outcome: 'submitted' as const, notes: 'Submitted the site’s opt-out for this listing. The site showed a confirmation page.', screenshotUrl: MOCK_SCREENSHOT, dryRun: false })
+  const mine = (id: string, siteId: string, over: Partial<PeopleSearchListing>): PeopleSearchListing => ({ ...listing(id, siteId, 'match', name, where, 38, ['Name matches.', `Lists your city (${where}).`], true), ...over })
+  const gone = all.peoplesearchnow?.[0]
+  if (gone) Object.assign(gone, { gone: 'site', removedAt: now - 2 * DAY, optOut: sent(14) })
+  all.peoplefinders = [mine('mock-lst-0005', 'peoplefinders', { status: 'awaiting_email', optOut: sent(1) })]
+  all.checkpeople = [mine('mock-lst-0007', 'checkpeople', { status: 'removed', gone: 'page', removedAt: now - DAY, optOut: sent(9), check: { verdict: 'gone', startedAt: now - DAY - 9_000, finishedAt: now - DAY, finalUrl: 'https://www.checkpeople.example/removed', answer: 'This record is no longer available.', screenshotUrl: MOCK_SEARCH_PAGE, screenshotSha256: '7c1e'.repeat(16) } })]
+  all.advancedbackgroundchecks = [mine('mock-lst-0008', 'advancedbackgroundchecks', { status: 'submitted', gone: 'not_seen', optOut: sent(6) })]
+  all.usphonebook = [mine('mock-lst-0006', 'usphonebook', mockFormDone() ? { status: 'submitted', optOut: null } : { status: 'manual', needs: 'site', optOut: null })]
+  const shown = listing('mock-lst-0009', 'whitepages', 'possible', name, where, 38, ['Name matches.', `Lists your city (${where}).`, "Seen in a search engine only, not on the site's own page."])
+  all.whitepages = [{ ...shown, shownBy: mockShownBy(name, where, (state.scannedAt ?? now) + 21 * 60_000, MOCK_SEARCH_PAGE), ...(shown.status === 'found' ? { facts: mockFacts({ verdict: 'match', age: 38, locations: [where] }, where) } : null) }]
 }
 
 export function mockHints(): SearchHintsInput {
@@ -210,16 +236,19 @@ export function mockSaveHints(input: SearchHintsInput) {
     if (v === null || (Array.isArray(v) && !v.length)) delete next[k]
     else next[k] = v
   }
+  if (typeof input.webSearch === 'boolean') mockSaveWeb(input.webSearch)
   if (typeof next.birthDate === 'string') next.birthYear = Number(next.birthDate.slice(0, 4))
   state.hints = next as SearchHintsInput
 }
 
 /** The one "add it?" task while MyLife waits on a birth year (the server writes it from the same registry). */
-export function mockPeopleSearchTasks(since: number | null): Task[] {
+export function mockPeopleSearchTasks(since: number | null, who: { legalName: string | null; city: string | null; region: string | null } | null = null): Task[] {
+  const cards = config.mockCase && who ? mockCaseTasks(who.legalName || 'Jordan Testperson', `${who.city || 'Oakland'}, ${who.region || 'CA'}`).filter((t) => t.status === 'open') : []
   const needs = mylifeNeeds()
-  if (!needs) return []
+  if (!needs) return cards
   const f = FIELDS[needs]
   return [
+    ...cards,
     {
       id: MYLIFE_TASK,
       ref: null,
@@ -234,8 +263,10 @@ export function mockPeopleSearchTasks(since: number | null): Task[] {
 }
 
 export function mockResolvePeopleSearchTask(id: string, answer: string | undefined): Task | null {
+  const card = config.mockCase ? mockCaseTasks('', ', ').find((t) => t.id === id) : undefined
+  if (card && mockCloseCaseTask(id)) return { ...card, status: 'done' }
   if (id !== MYLIFE_TASK) return null
-  const [task] = mockPeopleSearchTasks(null)
+  const task = mockPeopleSearchTasks(null).find((t) => t.id === MYLIFE_TASK)
   if (answer === 'I did it') state.mylifeDone = true
   return task ? { ...task, status: 'done' } : null
 }

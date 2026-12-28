@@ -79,7 +79,7 @@ class ScriptedLLM:
 		return ChatInvokeCompletion(completion=output_format.model_validate(payload), usage=None)
 
 	def _done(self, outcome: str, notes: str, confirmation: str = '', missing: list[str] | None = None) -> list[dict]:
-		data = {'outcome': outcome, 'notes': notes, 'confirmation': confirmation, 'captcha': 'none', 'missing': missing or []}
+		data = {'outcome': outcome, 'notes': notes, 'confirmation': confirmation, 'missing': missing or []}
 		return [{'done': {'success': outcome == 'submitted', 'data': data}}]
 
 	def _decide(self, state: str) -> list[dict]:

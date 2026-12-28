@@ -36,8 +36,9 @@ refuses. It is kept for good, so do not type a name or an address as the reason;
 | Page | What it says |
 |---|---|
 | Overview | Whether letters go out, and if not why. Email used this month. The alerts of the health check. The last backup. Today's sign-ups, audits, letters and removals. AI spend against the daily stop |
-| Sites | Every people-search site and every broker that is reached by a web form, what does not work first |
+| Sites | Every people-search site and every broker that is reached by a web form, what does not work first. Below it, domains from web searches that look like people-search sites and are not in our catalog: the address only |
 | One site | The last 30 days by outcome, the newest tries, the latest check, and how to opt out there |
+| Investigator | The last 30 days of `INVESTIGATOR`, over everybody: steps by kind and how they ended, what code did not allow, cards that wait for customers, forms that may have been sent and are not settled, and the AI cost per customer. Counts and money only: no customer and no reason text |
 | Customers, one customer | See above. One customer also has the open cards by kind, what failed, the AI cost by kind against the limits, what they pay, and an estimate of what is left |
 | Money | An estimate, see below |
 | Logs | Failed tries and events of trouble, by kind, site, customer number and day, 90 days back without a day; and the error lines of the last hour. An event has a kind and a time here: its text is encrypted and is not opened |

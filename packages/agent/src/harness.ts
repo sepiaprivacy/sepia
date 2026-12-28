@@ -37,6 +37,8 @@ export interface HarnessRun {
   onRejected?: (tool: string, args: unknown, reason: string) => Promise<void>
   /** Asked before every tool call. True: the run ends now and that tool is not called (stop `halted`). */
   halt?: () => Promise<boolean>
+  /** Asked after every answer of the model and its tool calls. True: the work is finished, and the model is not asked again (stop `done`). */
+  finished?: () => boolean
 }
 
 export type HarnessStop = 'done' | 'max_steps' | 'max_tool_calls' | 'max_cost' | 'error' | 'halted'
@@ -88,6 +90,25 @@ export function providerPreferences(env: NodeJS.ProcessEnv): ProviderPreferences
   return { data_collection: 'deny', ...(zdr ? { zdr: true as const } : {}), ...(only.length ? { only } : {}) }
 }
 
+/**
+ * No request may carry a provider's own web search. Zero retention covers the model call only: a query such a tool sends
+ * goes to a search company outside every rule above, and these prompts hold people's names. Sepia searches the web in its
+ * own browser, with a query code wrote (`composeWebQuery`). Our own tools are plain functions and pass.
+ * Checked on the finished body, so neither a model setting nor a library can bring one in.
+ */
+export function refuseHostedSearch(payload: object): void {
+  const p = payload as { model?: unknown; models?: unknown; plugins?: unknown; web_search_options?: unknown; tools?: unknown }
+  const bad = (what: string): never => {
+    throw new Error(`A model provider's web search is not allowed (${what}).`)
+  }
+  const ids = [p.model, ...(Array.isArray(p.models) ? p.models : [])].filter((m): m is string => typeof m === 'string')
+  if (ids.some((id) => /:online\b/i.test(id))) bad('an :online model')
+  if (p.web_search_options !== undefined) bad('web_search_options')
+  if (Array.isArray(p.plugins) && p.plugins.some((x) => /web|search|fetch/i.test(String((x as { id?: unknown })?.id ?? x)))) bad('a search plugin')
+  // A function tool has no type (Anthropic style), or `function` or `custom`. Anything else runs at the provider.
+  if (Array.isArray(p.tools) && p.tools.some((t) => !['function', 'custom', undefined].includes((t as { type?: string }).type))) bad('a hosted tool')
+}
+
 export interface PiHarnessOptions {
   /** OpenRouter key, or the key of the endpoint at `baseUrl`. Required for OpenRouter unless `streamFn` is given. */
   apiKey?: string
@@ -135,12 +156,25 @@ export function createPiHarness(options: PiHarnessOptions = {}): AgentHarness {
   const streamFn: StreamFn =
     options.streamFn ??
     (baseUrl
-      ? (model, context, streamOptions) => endpointModels(baseUrl).streamSimple(model, context, { ...streamOptions, apiKey: options.apiKey || NO_KEY })
+      ? (model, context, streamOptions) =>
+          endpointModels(baseUrl).streamSimple(model, context, {
+            ...streamOptions,
+            apiKey: options.apiKey || NO_KEY,
+            onPayload: async (payload, m) => {
+              const body = ((await streamOptions?.onPayload?.(payload, m)) ?? payload) as object
+              refuseHostedSearch(body)
+              return body
+            },
+          })
       : (model, context, streamOptions) =>
           openrouterModels().streamSimple(model, context, {
             ...streamOptions,
             apiKey: options.apiKey,
-            onPayload: async (payload, m) => ({ ...(((await streamOptions?.onPayload?.(payload, m)) ?? payload) as object), provider: routing }),
+            onPayload: async (payload, m) => {
+              const body = { ...(((await streamOptions?.onPayload?.(payload, m)) ?? payload) as object), provider: routing }
+              refuseHostedSearch(body)
+              return body
+            },
           }))
 
   return {
@@ -149,6 +183,7 @@ export function createPiHarness(options: PiHarnessOptions = {}): AgentHarness {
       if (!options.streamFn && !options.apiKey && !baseUrl) {
         return { model: run.model, steps: 0, toolCalls: 0, costUsd: 0, stop: 'error', error: 'OPENROUTER_API_KEY is not set', finalText: '' }
       }
+      if (/:online\b/i.test(run.model)) return { model: run.model, steps: 0, toolCalls: 0, costUsd: 0, stop: 'error', error: 'An :online model sends the prompt to a web search and is not allowed.', finalText: '' }
       let steps = 0
       let toolCalls = 0
       let costUsd = 0
@@ -200,6 +235,7 @@ export function createPiHarness(options: PiHarnessOptions = {}): AgentHarness {
           const text = message.content.flatMap((c) => (c.type === 'text' ? [c.text] : [])).join('\n').trim()
           if (text) finalText = text
           if (stop === 'max_tool_calls' || stop === 'halted') return { action: 'end' }
+          if (run.finished?.()) return { action: 'end' }
           if (costUsd >= run.maxCostUsd) {
             stop = 'max_cost'
             return { action: 'end' }

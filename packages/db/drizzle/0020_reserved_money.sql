@@ -1,0 +1,1 @@
+ALTER TABLE "case_intents" ADD COLUMN "reserved_micros" bigint DEFAULT 0 NOT NULL;

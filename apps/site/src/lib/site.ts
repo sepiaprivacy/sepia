@@ -45,6 +45,12 @@ export const CANCEL_PATH = 'Settings, Your plan, Manage or cancel subscription'
  * the site says how fast letters go out. The build cannot ask the server, so it is set and cleared with the hold.
  */
 export const LETTERS_HELD = !WAITLIST && import.meta.env.PUBLIC_LETTERS_HELD === 'true'
+/**
+ * The search engines the hosted service asks about a person (WEB_SEARCH_ENGINES on the server, as people know them:
+ * "Google,Startpage"). Empty while WEB_SEARCH is off: the pages then say nothing about it. Set it and publish the pages
+ * before the server's switch goes on.
+ */
+export const WEB_SEARCH_ENGINES: string[] = (import.meta.env.PUBLIC_WEB_SEARCH_ENGINES ?? '').split(',').map((s: string) => s.trim()).filter(Boolean)
 export const LETTERS_HELD_LINE = 'Letters to brokers have not started yet. Once they do, yours go out by themselves.'
 
 /**

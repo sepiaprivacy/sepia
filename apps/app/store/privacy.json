@@ -32,8 +32,8 @@
     },
     {
       "id": "about",
-      "what": "Birth year or date and relatives' names, if the person adds them. A birth detail goes only to a site whose opt-out form requires it.",
-      "fields": ["birthYear", "birthDate", "relatives"],
+      "what": "Birth year or date, relatives' names, and whether a relative has the same name (with their birth year), if the person adds them. A birth detail goes only to a site whose opt-out form requires it.",
+      "fields": ["birthYear", "birthDate", "relatives", "sameNameRelative"],
       "apple": { "type": "OtherDataTypes", "label": "Other Data: Other Data Types", "purposes": ["AppFunctionality"] },
       "google": { "label": "Personal info: Other info", "purposes": ["App functionality"], "shared": true, "optional": true }
     },
@@ -96,6 +96,7 @@
     "Web-form attempts": ["content"],
     "Complaint packets": ["content"],
     "People-search listings": ["content"],
+    "The record behind your search": ["content"],
     "Files: our copy": ["messages"],
     "Your household’s name": ["content", "email"],
     "Your waitlist email address": ["email"],
@@ -107,11 +108,13 @@
     "Where you live as a country": ["place", "purchases", "device", "content"],
     "For each web-form attempt": ["content"],
     "Which people-search sites were searched": ["content"],
+    "For the record behind your search": ["content"],
     "What the AI work for your account cost": ["content"],
     "When each address on your profile": ["email", "content"]
   },
   "recipients": {
     "Data brokers, people-search sites": "shared",
+    "Search engines": "shared",
     "OpenRouter": "processor",
     "Postmark": "processor",
     "Amazon Web Services": "processor",

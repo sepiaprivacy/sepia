@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest'
-import { isCommonName, matchListing, nameParts, nameReadings, nameStrength, parsePlace, relatedName, sameRecord, surnameCore, toStateCode, type MatchCandidate, type MatchProfile, type MatchVerdictKind } from '../src/index.ts'
+import { factProves, independentSources, isCommonName, listingGaps, matchListing, matchRecord, nameCommonness, nameParts, nameReadings, nameStrength, parsePlace, relatedName, sameRecord, surnameCore, toStateCode, type MatchCandidate, type MatchProfile, type MatchVerdictKind } from '../src/index.ts'
 
 const NOW = Date.UTC(2026, 11, 21)
+/** A name the frequency list does not have, so it needs as much proof as a common one. */
 const jordan: MatchProfile = {
   legalName: 'Jordan A Testperson',
   birthYear: 1988,
@@ -12,8 +13,12 @@ const jordan: MatchProfile = {
   emails: ['jordan@example.com'],
   relatives: ['Riley Testperson'],
 }
+/** A name the list knows and that few people share. */
+const brock: MatchProfile = { ...jordan, legalName: 'Jordan A Brock', relatives: ['Dana Brock'] }
 const m = (c: Partial<Parameters<typeof matchListing>[1]>, p: MatchProfile = jordan) =>
   matchListing(p, { name: 'Jordan Testperson', age: null, locations: [], relatives: [], ...c }, { now: NOW })
+
+const b = (c: Partial<MatchCandidate>, p: MatchProfile = brock) => m({ name: 'Jordan Brock', ...c }, p)
 
 describe('people-search matching', () => {
   it('parses places and states', () => {
@@ -100,13 +105,20 @@ describe('people-search matching', () => {
     expect(isCommonName('Maria Garcia')).toBe(true)
     expect(isCommonName('Jordan Testperson')).toBe(false)
     expect(isCommonName('Zebulon Smith')).toBe(false)
+    expect(nameCommonness('John Smith')).toBe('common')
+    expect(nameCommonness('Jordan Brock')).toBe('uncommon')
+    for (const n of ['Zebulon Smith', 'Jordan Testperson', 'Mary Testperson-Smith', 'Cher']) expect(nameCommonness(n), n).toBe('unknown')
   })
 
   it('is a match when the name, city and age agree', () => {
-    const r = m({ age: 38, locations: ['Oakland, CA', 'Fresno, CA'] })
+    const r = b({ age: 38, locations: ['Oakland, CA', 'Fresno, CA'] })
     expect(r.verdict).toBe('match')
     expect(r.reasons.join(' ')).toMatch(/city/)
     expect(r.reasons.join(' ')).toMatch(/Age 38/)
+    // The same with a name the list does not have: asked, because it may be a common one the list forgot.
+    const unknown = m({ age: 38, locations: ['Oakland, CA', 'Fresno, CA'] })
+    expect(unknown.verdict).toBe('possible')
+    expect(unknown.missing).toEqual([{ kind: 'telling_fact', from: 'page' }])
   })
 
   it('a known phone with a fitting age is a match; a phone alone could be anyone in the household', () => {
@@ -146,38 +158,52 @@ describe('people-search matching', () => {
   })
 
   it('counts past cities and relatives', () => {
-    const r = m({ age: 38, locations: ['Portland, OR'], relatives: ['Riley Testperson', 'Sam Nobody'] })
+    const r = b({ age: 38, locations: ['Portland, OR'], relatives: ['Dana Brock', 'Sam Nobody'] })
     expect(r.verdict).toBe('match')
     expect(r.reasons.join(' ')).toMatch(/relative/)
   })
 
   it('uses other names (maiden names)', () => {
-    const p = { ...jordan, otherNames: ['Jordan Maidenname'] }
-    expect(m({ name: 'Jordan Maidenname', locations: ['Oakland, CA'], age: 38 }, p).verdict).toBe('match')
+    const p = { ...brock, otherNames: ['Jordan Lindsey'] }
+    expect(m({ name: 'Jordan Lindsey', locations: ['Oakland, CA'], age: 38 }, p).verdict).toBe('match')
   })
 
-  it('an email of theirs is a match; with a contradiction it is asked, with the contradiction stated', () => {
-    expect(m({ emails: ['Jordan@Example.com'] }).verdict).toBe('match')
-    const r = m({ age: 70, emails: ['Jordan@Example.com'] })
+  it('an email of theirs never replaces an age; with a contradiction and a second fact it is asked, with the contradiction stated', () => {
+    expect(b({ emails: ['Jordan@Example.com'] }).verdict).toBe('possible')
+    expect(b({ age: 70, emails: ['Jordan@Example.com'] }).verdict).toBe('no')
+    const r = b({ age: 70, emails: ['Jordan@Example.com'], phones: ['510-555-0142'] })
     expect(r.verdict).toBe('possible')
     expect(r.reasons.join(' ')).toMatch(/does not fit/)
   })
 
   it('a different middle initial is someone else; the same middle name is a fact', () => {
     expect(m({ name: 'Jordan B Testperson', age: 38, locations: ['Oakland, CA'] }).verdict).toBe('no')
-    expect(m({ name: 'Jordan A. Testperson', age: 38, locations: ['Oakland, CA'] }).verdict).toBe('match')
-    expect(m({ name: 'Jordan B Testperson', age: 38, locations: ['Oakland, CA'] }, { ...jordan, legalName: 'Jordan Testperson' }).verdict).toBe('match') // theirs is unknown
+    expect(b({ name: 'Jordan A. Brock', age: 38, locations: ['Oakland, CA'] }).verdict).toBe('match')
+    expect(b({ name: 'Jordan B Brock', age: 38, locations: ['Oakland, CA'] }, { ...brock, legalName: 'Jordan Brock' }).verdict).toBe('match') // theirs is unknown
+    // Giving the same name once more without its middle name does not excuse a wrong one.
+    expect(b({ name: 'Jordan B Brock', age: 38, locations: ['Oakland, CA'] }, { ...brock, otherNames: ['Jordan Brock'] }).verdict).toBe('no')
+    // Two whole middle names that only start alike are two people; a spelling of one name is not.
+    const michael = { ...brock, legalName: 'Jordan Michael Brock' }
+    expect(b({ name: 'Jordan Mark Brock', age: 38, locations: ['Oakland, CA'] }, michael).verdict).toBe('no')
+    for (const n of ['Jordan M Brock', 'Jordan Micheal Brock', 'Jordan Mike Brock']) expect(b({ name: n, age: 38, locations: ['Oakland, CA'] }, michael).verdict, n).toBe('match')
   })
 
-  it('with a common name, city and age are not enough; a past city, relative or phone is', () => {
+  it('with a common name, two different telling facts are needed, or their own phone and the age', () => {
     const john: MatchProfile = { ...jordan, legalName: 'John Smith' }
     const j = (c: object, p = john) => matchListing(p, { name: 'John Smith', age: 38, locations: ['Oakland, CA'], relatives: [], ...c }, { now: NOW, commonName: true })
     expect(j({}).verdict).toBe('possible')
     expect(j({}).reasons.at(-1)).toContain('share this name')
-    expect(j({ locations: ['Oakland, CA', 'Portland, OR'] }).verdict).toBe('match')
-    expect(j({ relatives: ['Riley Testperson'] }).verdict).toBe('match')
+    expect(j({ locations: ['Oakland, CA', 'Portland, OR'] }).verdict).toBe('possible')
+    expect(j({ relatives: ['Dana Brock'] }, { ...john, relatives: ['Dana Brock'] }).verdict).toBe('possible')
+    expect(j({ locations: ['Portland, OR'], relatives: ['Dana Brock'] }, { ...john, relatives: ['Dana Brock'] }).verdict).toBe('match')
+    expect(j({ locations: ['Portland, OR'], relatives: ['Mary Smith'] }, { ...john, relatives: ['Mary Smith'] }).verdict).toBe('possible') // half a fact
+    expect(j({ phones: ['510-555-0142'] }).verdict).toBe('match')
+    // Two common relatives stay half a fact, and one with his own name is none.
+    expect(j({ locations: ['Portland, OR'], relatives: ['Mary Smith', 'Robert Smith', 'John Smith'] }, { ...john, relatives: ['Mary Smith', 'Robert Smith', 'John Smith'] }).verdict).toBe('possible')
+    // Two past cities are one kind of fact: a namesake of one region shares both.
+    expect(j({ locations: ['Portland, OR', 'Salem, OR'] }, { ...john, pastCities: [{ city: 'Portland', region: 'OR' }, { city: 'Salem', region: 'OR' }] }).verdict).toBe('possible')
     const linked = { phones: ['510-555-0199'], relatives: [] }
-    expect(j({ phones: ['(510) 555-0199'] }, { ...john, linked }).verdict).toBe('match')
+    expect(j({ phones: ['(510) 555-0199'] }, { ...john, linked }).verdict).toBe('possible') // numbers are recycled
     expect(matchListing({ ...john, linked }, { name: 'John Smith', age: null, locations: [], relatives: [], phones: ['5105550199'] }, { now: NOW, commonName: true }).verdict).toBe('possible') // a link alone is not proof
     // The bundled list decides when the caller does not say.
     expect(matchListing(john, { name: 'John Smith', age: 38, locations: ['Oakland, CA'], relatives: [] }, { now: NOW }).verdict).toBe('possible')
@@ -195,10 +221,11 @@ describe('people-search matching', () => {
     const r = m({ locations: ['Oakland, CA'], relatives: ['Riley Testperson'], emails: [] }, { ...jordan, birthYear: null, legalName: 'Jordan Testperson Jr', notMine })
     expect(r.verdict).toBe('possible')
     // Their own listing, with their own age on it, is not held back by sharing the family's relatives.
-    expect(m({ age: 38, locations: ['Oakland, CA'], relatives: ['Riley Testperson'] }, { ...jordan, notMine }).verdict).toBe('match')
-    const jr = { ...jordan, birthYear: null, legalName: 'Jordan Testperson Jr' }
-    expect(m({ name: 'Jordan Testperson Jr', locations: ['Oakland, CA'], relatives: ['Riley Testperson'] }, jr).verdict).toBe('match')
-    expect(m({ name: 'Jordan Testperson Jr', locations: ['Oakland, CA'], relatives: ['Riley Testperson'] }, { ...jr, notMine }).verdict).toBe('possible')
+    const family = { phones: [], relatives: ['Dana Brock'] }
+    expect(b({ age: 38, locations: ['Oakland, CA'], relatives: ['Dana Brock'] }, { ...brock, notMine: family }).verdict).toBe('match')
+    const jr = { ...brock, birthYear: null, legalName: 'Jordan Brock Jr' }
+    expect(b({ name: 'Jordan Brock Jr', locations: ['Oakland, CA'], relatives: ['Dana Brock'] }, jr).verdict).toBe('match')
+    expect(b({ name: 'Jordan Brock Jr', locations: ['Oakland, CA'], relatives: ['Dana Brock'] }, { ...jr, notMine: family }).verdict).toBe('possible')
   })
 })
 
@@ -215,9 +242,9 @@ describe('the right person: household and namesake cases', () => {
   const noSuffix: MatchProfile = { ...junior, legalName: 'John Smith' }
   // A rare name, so only the household can confuse.
   const quill: MatchProfile = { legalName: 'Carl Quillfeather', birthYear: 1990, city: 'Columbus', region: 'OH', phones: [FAMILY_PHONE], relatives: ['Ruth Quillfeather'] }
-  const married: MatchProfile = { legalName: 'Mary Jones', otherNames: ['Mary Quillfeather'], birthYear: 1985, city: 'Austin', region: 'TX', pastCities: [{ city: 'Columbus', region: 'OH' }], relatives: ['Ruth Quillfeather'] }
+  const married: MatchProfile = { legalName: 'Mary Jones', otherNames: ['Mary Quillfeather'], birthYear: 1985, city: 'Austin', region: 'TX', pastCities: [{ city: 'Columbus', region: 'OH' }], relatives: ['Ruth Lindsey'] }
   const hyphen: MatchProfile = { legalName: 'Mary Smith-Jones', birthYear: 1985, city: 'Columbus', region: 'OH' }
-  const minh: MatchProfile = { legalName: 'Minh Van Nguyen', birthYear: 1990, city: 'Columbus', region: 'OH', relatives: ['Lan Nguyen'] }
+  const minh: MatchProfile = { legalName: 'Minh Van Nguyen', birthYear: 1990, city: 'Columbus', region: 'OH', phones: ['614-555-0144'], relatives: ['Lan Nguyen'] }
   const bill: MatchProfile = { legalName: 'William Quillfeather', birthYear: 1960, city: 'Columbus', region: 'OH' }
 
   type Row = [what: string, profile: MatchProfile, listing: Partial<MatchCandidate> & { name: string }, allowed: MatchVerdictKind[]]
@@ -232,9 +259,10 @@ describe('the right person: household and namesake cases', () => {
     ['father, customer gave no birth year', noYear, { name: 'John Smith', age: 71, locations: HOME, relatives: [MOTHER], phones: [FAMILY_PHONE] }, ['possible']],
     ['father, customer never said he is a Jr', noSuffix, { name: 'John Smith Sr', age: 71, locations: HOME, relatives: [MOTHER], phones: [FAMILY_PHONE] }, ['possible', 'no']],
     ['grandfather, the third against a junior', junior, { name: 'John Smith III', age: 12, locations: HOME }, ['no']],
-    ['the customer himself, Jr shown', noYear, { name: 'John M Smith Jr', locations: HOME, relatives: [MOTHER] }, ['match']],
-    ['the customer himself, age fits, rare-enough evidence', junior, { name: 'John Smith', age: 36, locations: HOME, relatives: [MOTHER] }, ['match']],
-    ['the customer himself, his own email', junior, { name: 'John Smith', emails: ['JR@example.com'] }, ['match']],
+    ['the customer himself, Jr shown, a common mother is half a fact', noYear, { name: 'John M Smith Jr', locations: HOME, relatives: [MOTHER] }, ['possible']],
+    ['the customer himself, age fits, a common mother is half a fact', junior, { name: 'John Smith', age: 36, locations: HOME, relatives: [MOTHER] }, ['possible']],
+    ['the customer himself, age and the phone he gave', junior, { name: 'John Smith', age: 36, locations: HOME, phones: [FAMILY_PHONE] }, ['match']],
+    ['his own email and no age', junior, { name: 'John Smith', emails: ['JR@example.com'] }, ['possible']],
     // Spouse, siblings, twins: same home, phone, relatives, and for twins the same age.
     ['wife', quill, { name: 'Carla Quillfeather', age: 36, locations: HOME, phones: [FAMILY_PHONE], relatives: ['Ruth Quillfeather'] }, ['no']],
     ['twin brother', quill, { name: 'Craig Quillfeather', age: 36, locations: HOME, phones: [FAMILY_PHONE], relatives: ['Ruth Quillfeather'] }, ['no']],
@@ -242,25 +270,26 @@ describe('the right person: household and namesake cases', () => {
     ['sister Danielle against Daniel', { ...quill, legalName: 'Daniel Quillfeather' }, { name: 'Danielle Quillfeather', age: 36, locations: HOME, phones: [FAMILY_PHONE] }, ['no']],
     ['a different middle initial in the same home', { ...quill, legalName: 'Carl A Quillfeather' }, { name: 'Carl B Quillfeather', age: 36, locations: HOME }, ['no']],
     ['a different middle initial, but the family phone', { ...quill, legalName: 'Carl A Quillfeather' }, { name: 'Carl B Quillfeather', age: 36, locations: HOME, phones: [FAMILY_PHONE] }, ['possible', 'no']],
-    ['the customer, rare name, age and city', quill, { name: 'Carl Quillfeather', age: 36, locations: HOME }, ['match']],
+    ['the customer, a name the list does not have, age and city', quill, { name: 'Carl Quillfeather', age: 36, locations: HOME }, ['possible']],
+    ['the customer, an uncommon name, age and city', { ...quill, legalName: 'Carl Lindsey' }, { name: 'Carl Lindsey', age: 36, locations: HOME }, ['match']],
     // A first name plus a middle initial that spells another first name.
     ['wife Carla against Carl A', { ...quill, legalName: 'Carl A Quillfeather' }, { name: 'Carla Quillfeather', age: 36, locations: HOME, phones: [FAMILY_PHONE], relatives: ['Ruth Quillfeather'] }, ['no']],
     ['husband Paul A against Paula', { ...quill, legalName: 'Paula Quillfeather' }, { name: 'Paul A Quillfeather', age: 36, locations: HOME, phones: [FAMILY_PHONE], relatives: ['Ruth Quillfeather'] }, ['no']],
     ['daughter Roberta against Robert A', { ...quill, legalName: 'Robert A Quillfeather' }, { name: 'Roberta Quillfeather', age: 36, locations: HOME, phones: [FAMILY_PHONE], relatives: ['Ruth Quillfeather'] }, ['no']],
     // "Van" and "Le": a middle name on one side, left out or cut to an initial on the other.
-    ['the customer, middle name Van left out by the site', minh, { name: 'Minh Nguyen', age: 36, locations: HOME, relatives: ['Lan Nguyen'] }, ['match']],
-    ['the customer, middle name Van as an initial', minh, { name: 'Minh V Nguyen', age: 36, locations: HOME, relatives: ['Lan Nguyen'] }, ['match']],
+    ['the customer, middle name Van left out by the site', minh, { name: 'Minh Nguyen', age: 36, locations: HOME, phones: ['614-555-0144'] }, ['match']],
+    ['the customer, middle name Van as an initial', minh, { name: 'Minh V Nguyen', age: 36, locations: HOME, phones: ['614-555-0144'] }, ['match']],
     ['a brother with another middle name', minh, { name: 'Minh T Nguyen', age: 36, locations: HOME, relatives: ['Lan Nguyen'] }, ['no']],
-    ['the customer, middle name Le left out by the site', { ...minh, legalName: 'Anna Le Tran', relatives: ['Lan Tran'] }, { name: 'Anna Tran', age: 36, locations: HOME, relatives: ['Lan Tran'] }, ['match']],
+    ['the customer, middle name Le left out by the site', { ...minh, legalName: 'Anna Le Tran', relatives: ['Lan Tran'] }, { name: 'Anna Tran', age: 36, locations: HOME, relatives: ['Lan Tran'], phones: ['614-555-0144'] }, ['match']],
     ['a surname shown without its particles', { ...quill, legalName: 'Maria de la Cruz' }, { name: 'Maria Cruz', age: 36, locations: HOME }, ['possible']],
     // Common names: strangers in the same city.
     ['namesake, same city and age', noSuffix, { name: 'John Smith', age: 36, locations: HOME }, ['possible']],
     ['namesake, same city, age and middle name', { ...noSuffix, legalName: 'John Michael Smith' }, { name: 'John Michael Smith', age: 36, locations: HOME }, ['possible']],
     ['namesake elsewhere', noSuffix, { name: 'John Smith', age: 52, locations: ['Tampa, FL'] }, ['no']],
     ['common double surname and the city', { legalName: 'Maria Garcia Lopez', city: 'Columbus', region: 'OH' }, { name: 'Maria Garcia Lopez', locations: HOME }, ['possible']],
-    ['the customer, common name, mother listed', noSuffix, { name: 'John Smith', age: 36, locations: HOME, relatives: [MOTHER] }, ['match']],
+    ['the customer, common name, common mother listed', noSuffix, { name: 'John Smith', age: 36, locations: HOME, relatives: [MOTHER] }, ['possible']],
     // Married, maiden and hyphenated names; people who moved.
-    ['maiden-name listing at the old address', married, { name: 'Mary Quillfeather', age: 41, locations: HOME, relatives: ['Ruth Quillfeather'] }, ['match']],
+    ['maiden-name listing at the old address', married, { name: 'Mary Quillfeather', age: 41, locations: HOME, relatives: ['Ruth Lindsey'] }, ['match']],
     ['maiden name never given', { ...married, otherNames: [] }, { name: 'Mary Quillfeather', age: 41, locations: HOME }, ['no']],
     ['old address never given', { ...married, pastCities: [] }, { name: 'Mary Jones', age: 41, locations: HOME }, ['possible']],
     ['mother-in-law with the same married name', married, { name: 'Mary Jones', age: 68, locations: ['Austin, TX'] }, ['no']],
@@ -270,7 +299,7 @@ describe('the right person: household and namesake cases', () => {
     ['last name first', hyphen, { name: 'SMITH-JONES, MARY', age: 41, locations: HOME }, ['match']],
     // Nicknames.
     ['Bill for William, not listed by the customer', bill, { name: 'Bill Quillfeather', age: 66, locations: HOME }, ['possible']],
-    ['Bill for William, listed by the customer', { ...bill, otherNames: ['Bill Quillfeather'] }, { name: 'Bill Quillfeather', age: 66, locations: HOME }, ['match']],
+    ['Gene for Eugene, listed by the customer', { ...bill, legalName: 'Eugene Lancaster', otherNames: ['Gene Lancaster'] }, { name: 'Gene Lancaster', age: 66, locations: HOME }, ['match']],
     ['son who goes by Bill', bill, { name: 'Bill Quillfeather', age: 34, locations: HOME }, ['no']],
   ]
 
@@ -282,6 +311,97 @@ describe('the right person: household and namesake cases', () => {
   it('never calls anyone but the customer a sure match', () => {
     const sure = rows.filter(([, profile, listing]) => matchListing(profile, { age: null, locations: [], relatives: [], ...listing }, { now: NOW }).verdict === 'match')
     expect(sure.map(([what]) => what).every((what) => /customer|maiden-name listing|hyphenated name written|last name first|listed by the customer/.test(what))).toBe(true)
+  })
+})
+
+describe('the rules of 2026-12: what each answer needs', () => {
+  const john: MatchProfile = { legalName: 'John A Smith', birthYear: 1988, city: 'Oakland', region: 'CA', pastCities: [{ city: 'Portland', region: 'OR' }], phones: ['510-555-0142'], emails: ['john@example.com'], relatives: ['Mary Smith', 'Riley Testperson'] }
+  const j = (c: Partial<MatchCandidate>, p: MatchProfile = john) => m({ name: 'John Smith', ...c }, p)
+
+  it.each<[string, Partial<MatchCandidate>, MatchProfile, MatchVerdictKind]>([
+    ['right age, one past city', { age: 38, locations: ['Portland, OR'] }, john, 'possible'],
+    ['right age and city, relative "Mary Smith"', { age: 38, locations: ['Oakland, CA'], relatives: ['Mary Smith'] }, john, 'possible'],
+    ['right age and city, phone known only from another listing', { age: 38, locations: ['Oakland, CA'], phones: ['510-555-0199'] }, { ...john, linked: { phones: ['510-555-0199'], relatives: [] } }, 'possible'],
+    ['right city and email, no age', { locations: ['Oakland, CA'], emails: ['john@example.com'] }, john, 'possible'],
+    ['right age, two cities and a relative, wrong middle initial', { name: 'John B Smith', age: 38, locations: ['Oakland, CA', 'Portland, OR'], relatives: ['Riley Testperson'] }, john, 'possible'],
+  ])('John Smith: %s', (_what, listing, profile, verdict) => {
+    expect(j(listing, profile).verdict).toBe(verdict)
+  })
+
+  it('says as data which facts it used and what is missing', () => {
+    const r = j({ locations: ['Oakland, CA'], relatives: ['Mary Smith'] })
+    expect(r.facts).toEqual([
+      { kind: 'name', effect: 'agrees', telling: 0, ours: 'John A Smith', shown: 'John Smith' },
+      { kind: 'current_city', effect: 'agrees', telling: 0, ours: 'Oakland, CA', shown: 'Oakland, CA' },
+      { kind: 'relative', effect: 'agrees', telling: 0.5, ours: 'Mary Smith', shown: 'Mary Smith' },
+    ])
+    expect(r.missing).toEqual([{ kind: 'age', from: 'page' }, { kind: 'telling_fact', from: 'page' }])
+    // What a model may read names kinds only: no value of the person's or the listing's.
+    expect(listingGaps(r)).toEqual({ agrees: ['name', 'current_city', 'relative'], conflicts: [], hints: [], missing: ['age', 'telling_fact'] })
+    expect(j({ age: 38, phones: ['510-555-0142'] }).missing).toEqual([])
+    expect(j({ age: 71 }).missing).toEqual([])
+  })
+
+  it('a page is only worth reading when it could show something we can compare', () => {
+    // No past city, relative or phone given: no page can tell this John Smith from another one of his age.
+    const bare: MatchProfile = { legalName: 'John Smith', birthYear: 1988, city: 'Oakland', region: 'CA' }
+    expect(j({ age: 38, locations: ['Oakland, CA'] }, bare).missing).toEqual([{ kind: 'telling_fact', from: 'person' }])
+    expect(j({ locations: ['Oakland, CA'] }, { ...john, birthYear: null }).missing.map((x) => x.kind)).toEqual(['birth_year', 'age', 'telling_fact'])
+    expect(j({ age: 40, locations: ['Portland, OR'], phones: ['510-555-0142'] }).missing).toEqual([{ kind: 'age', from: 'person' }])
+  })
+
+  it('a wrong age or one wrong letter in the surname is asked with two telling facts, and ruled out with fewer', () => {
+    const two = { locations: ['Portland, OR'], relatives: ['Riley Testperson'] }
+    expect(j({ age: 60, ...two }).verdict).toBe('possible')
+    expect(j({ age: 60, locations: ['Portland, OR'] }).verdict).toBe('no')
+    for (const name of ['John Smyth', 'John Smit', 'John Smiht', 'John Smithe']) {
+      expect(j({ name, age: 38, ...two }).verdict, name).toBe('possible')
+      expect(j({ name, age: 38, locations: ['Oakland, CA'] }).verdict, name).toBe('no')
+    }
+    expect(j({ name: 'John Smythe', age: 38, ...two }).verdict).toBe('no') // two letters
+    expect(j({ name: 'Joan Smyth', age: 38, ...two }).verdict).toBe('no') // another first name
+    expect(j({ name: 'John Smith Sr', age: 38, ...two, phones: ['510-555-0142'] }, { ...john, legalName: 'John A Smith Jr' }).verdict).toBe('no') // never asked
+  })
+
+  it('what a search engine shows is asked about, however much of it fits', () => {
+    const c = { name: 'John Smith', age: 38, locations: ['Oakland, CA', 'Portland, OR'], relatives: [], phones: ['510-555-0142'] }
+    expect(matchListing(john, c, { now: NOW }).verdict).toBe('match')
+    const lead = matchListing(john, c, { now: NOW, searchResultOnly: true })
+    expect(lead.verdict).toBe('possible')
+    expect(lead.missing).toEqual([{ kind: 'page', from: 'page' }])
+  })
+
+  it('a city without its state proves nothing, and the current city given again is no past city', () => {
+    const c = { age: 38, phones: [], relatives: [] }
+    expect(b({ ...c, locations: ['Springfield, MO'] }, { ...brock, city: null, region: null, pastCities: [{ city: 'Springfield' }] }).verdict).toBe('possible')
+    const twice = { ...john, relatives: ['Dana Brock'], pastCities: [{ city: 'Oakland', region: 'CA' }] }
+    expect(j({ age: 38, locations: ['Oakland, CA'], relatives: ['Dana Brock'] }, twice).verdict).toBe('possible')
+  })
+
+  it('a caller can raise what a match needs and never lower it', () => {
+    const c = { name: 'Jordan Brock', age: 38, locations: ['Oakland, CA'], relatives: [] }
+    expect(matchListing(brock, c, { now: NOW }).verdict).toBe('match')
+    expect(matchListing(brock, c, { now: NOW, commonName: true }).verdict).toBe('possible')
+    expect(matchListing(john, { ...c, name: 'John Smith' }, { now: NOW, commonName: false }).verdict).toBe('possible')
+  })
+
+  it('a confirmed listing is found again among one site\'s records by its age and one more fact', () => {
+    const record: MatchProfile = { legalName: 'John Smith', birthYear: 1988, city: 'Columbus', region: 'OH', pastCities: [{ city: 'Dayton', region: 'OH' }], relatives: ['Mary Smith'] }
+    const again = (c: Partial<MatchCandidate>) => matchRecord(record, { name: 'John Smith', age: null, locations: [], relatives: [], ...c }, { now: NOW }).verdict
+    expect(again({ age: 38, locations: ['Dayton, OH'], relatives: ['Mary Smith'] })).toBe('match')
+    expect(again({ age: 38, locations: ['Columbus, OH'] })).toBe('possible')
+    expect(again({ age: 71, locations: ['Columbus, OH'], relatives: ['Mary Smith'] })).toBe('no')
+    expect(again({ locations: ['Columbus, OH'] })).toBe('possible')
+  })
+
+  it('sites with one owner are one source, and a found fact proves nothing until it is confirmed', () => {
+    const [a, sameOwner, other] = [{ siteId: 'a', owner: 'Example Data, Inc.' }, { siteId: 'b', owner: 'example data inc' }, { siteId: 'c', owner: null }]
+    expect(independentSources([a, sameOwner])).toBe(1)
+    expect(independentSources([a, sameOwner, other])).toBe(2)
+    expect(factProves({ confirmedByPerson: false, provenOn: [a, sameOwner] })).toBe(false)
+    expect(factProves({ confirmedByPerson: false, provenOn: [a, other] })).toBe(true)
+    expect(factProves({ confirmedByPerson: true, provenOn: [] })).toBe(true)
+    expect(factProves({ confirmedByPerson: false, rejectedByPerson: true, provenOn: [a, other] })).toBe(false)
   })
 })
 
@@ -330,5 +450,31 @@ describe('another name of the same person', () => {
     expect(relatedName('Alice Lee', 'A Stranger')).toBe(false)
     expect(relatedName('Alice Lee', 'Stranger')).toBe(false)
     expect(relatedName('Alice Lee', '')).toBe(false)
+  })
+})
+
+describe('a relative with the same name', () => {
+  const now = Date.UTC(2026, 5, 1)
+  const me: MatchProfile = { legalName: 'Quill Tarrowby', birthYear: 1980, city: 'Reno', region: 'NV', pastCities: [{ city: 'Salem', region: 'OR' }], relatives: ['Orla Tarrowby'], phones: ['(775) 555-0142'] }
+  const listed = (age: number | null) => ({ name: 'Quill Tarrowby', age, locations: ['Reno, NV', 'Salem, OR'], relatives: ['Orla Tarrowby'], phones: ['(775) 555-0142'] })
+  const verdict = (p: Partial<MatchProfile>, age: number | null) => matchListing({ ...me, ...p }, listed(age), { now })
+
+  it('their age rules a listing out, also when the shared home and relatives fit', () => {
+    // Without knowing of them, two agreeing facts make it a question.
+    expect(verdict({}, 71).verdict).toBe('possible')
+    const r = verdict({ sameNameRelative: { birthYear: 1955 } }, 71)
+    expect(r).toMatchObject({ verdict: 'no', facts: expect.arrayContaining([expect.objectContaining({ kind: 'age', effect: 'conflicts' })]) })
+    expect(r.reasons.at(-1)).toBe('Age 71 fits your relative with the same name, not you.')
+    // An age that fits neither is still a question.
+    expect(verdict({ sameNameRelative: { birthYear: 1955 } }, 60).verdict).toBe('possible')
+  })
+  it("the person's own age still settles it, unless the two are nearly the same age", () => {
+    expect(verdict({ sameNameRelative: { birthYear: 1955 } }, 46).verdict).toBe('match')
+    expect(verdict({ sameNameRelative: { birthYear: null } }, 46).verdict).toBe('match')
+    expect(verdict({ sameNameRelative: { birthYear: 1981 } }, 46).verdict).toBe('possible')
+  })
+  it('without an age it says that there are two of them', () => {
+    expect(verdict({ sameNameRelative: { birthYear: null } }, null).reasons.at(-1)).toBe('You have a relative with the same name, and nothing here tells the two of you apart.')
+    expect(verdict({ birthYear: null, sameNameRelative: { birthYear: 1955 } }, 71)).toMatchObject({ verdict: 'possible' })
   })
 })

@@ -23,7 +23,7 @@ describe('aboutThem', () => {
   it("a follow-up card for a child never sends the parent to the parent's own record or birth date", () => {
     // PeopleFinders and CheckPeople are named in the texts about the birth year and the birth date.
     const site = { name: 'Spokeo', domains: ['spokeo.com'], optOutUrl: 'https://www.spokeo.com/optout' }
-    const cards = [...(['phone', 'account', 'birthYear', 'birthDate', 'pick'] as const).map((r) => handoffTask(r, site)), handoffTask('pick', site, { sent: true })]
+    const cards = [...(['phone', 'account', 'birthYear', 'birthDate', 'pick', 'site'] as const).map((r) => handoffTask(r, site)), handoffTask('pick', site, { sent: true })]
     for (const c of cards) for (const text of [c.title, c.body]) expect(aboutThem(text, 'Maya')).not.toMatch(/\byour (own |full )?(record|listing|age|birth year|date of birth)\b/i)
     const [, , year, date, pick] = cards.map((c) => aboutThem(c.body, 'Maya'))
     expect(year).toMatch(/gets? Maya's age, not the year/)

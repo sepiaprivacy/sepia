@@ -34,7 +34,7 @@ const WHY: Record<SearchWhy, string> = {
 }
 
 /** A site's result in a list. `searching`: a scan is running, so a site that waits is about to be searched. */
-export function siteResult(s: Pick<PeopleSearchSiteRow, 'status' | 'outcome' | 'ours'>, name: string | null, searching = false): { label: string; tone: Tone } {
+export function siteResult(s: Pick<PeopleSearchSiteRow, 'status' | 'outcome' | 'ours' | 'unanswered'>, name: string | null, searching = false): { label: string; tone: Tone } {
   const you = name ?? 'you'
   switch (s.status) {
     case 'found':
@@ -46,6 +46,8 @@ export function siteResult(s: Pick<PeopleSearchSiteRow, 'status' | 'outcome' | '
     case 'skipped':
       return { label: 'Not searched', tone: 'neutral' }
     case 'not_found':
+      // One search that was answered does not speak for one that was not. The note names both.
+      if (s.unanswered?.length) return { label: 'Partly searched', tone: 'neutral' }
       return { label: s.outcome === 'none' ? OUTCOME.none : s.outcome === 'found' ? `None clearly ${you}` : 'No clear match', tone: 'neutral' }
     case 'error':
       if (s.ours) return { label: OURS, tone: 'neutral' }
@@ -55,9 +57,12 @@ export function siteResult(s: Pick<PeopleSearchSiteRow, 'status' | 'outcome' | '
 }
 
 /** The result is from an earlier search: a newer one could not be read, or did not show the people listed here. */
-export function sinceThen(s: Pick<PeopleSearchSiteRow, 'status' | 'outcome' | 'ours' | 'latest'> & Partial<Pick<PeopleSearchSiteRow, 'searchedAt'>>): string | null {
+export function sinceThen(s: Pick<PeopleSearchSiteRow, 'status' | 'outcome' | 'ours' | 'latest'> & Partial<Pick<PeopleSearchSiteRow, 'searchedAt' | 'listings'>>): string | null {
   if (s.latest) return `Latest search on ${shortDate(s.latest.at)}: ${s.latest.ours ? 'Sepia could not search' : OUTCOME[s.latest.outcome].toLowerCase()}. This result is from ${s.searchedAt ? shortDate(s.searchedAt) : 'an earlier one'}.`
   if ((s.status !== 'found' && s.status !== 'possible') || !s.outcome || s.outcome === 'found') return null
+  // Found without the site: a search engine showed it, or the person gave its address.
+  const up = (s.listings ?? []).filter((l) => l.status !== 'removed' && l.status !== 'rejected')
+  if (up.length && up.every((l) => l.shownBy || l.givenByYou)) return `The site itself: ${s.ours ? 'Sepia could not search' : OUTCOME[s.outcome].toLowerCase()}. What is listed here comes from ${up.every((l) => l.givenByYou) ? 'you' : 'a search engine'}.`
   return `Latest search: ${s.ours ? 'Sepia could not search' : OUTCOME[s.outcome].toLowerCase()}. What is listed here is from an earlier one.`
 }
 

@@ -22,9 +22,10 @@
 // What this cannot see is the server being down altogether. That needs a monitor outside it (docs/deploy.md).
 
 import { statfs } from 'node:fs/promises'
-import { PUSH_CHANNEL, type BrowserClient, type MailDriver, type SearchRequest } from '@sepia/contracts'
+import { PUSH_CHANNEL, type BrowserClient, type MailDriver } from '@sepia/contracts'
 import { heartbeatKey } from '@sepia/db'
 import { QUEUES } from './jobs.ts'
+import { looks } from './audit-only.ts'
 import { errorsSince } from './log.ts'
 import { mailRefused, mailRoom, MAIL_SHARE } from './mail-watch.ts'
 import { PUSH_TEXT } from './push.ts'
@@ -150,11 +151,16 @@ export function holdLetters(mail: MailDriver, hold: OutboundHold, notifyDomain: 
 /** The browser client with the hold switch in front of every form. Searching (a scan) submits nothing and is not held. */
 export function holdForms(browser: BrowserClient, hold: OutboundHold): BrowserClient {
   return {
-    async fill(req) {
-      if (await hold.paused()) throw new OutboundPausedError()
-      return browser.fill(req)
+    async fill(req, o = {}) {
+      const open = async () => {
+        if (await hold.paused()) throw new OutboundPausedError()
+        return true
+      }
+      await open()
+      // Asked again after the wait for the site: the hold may have come on meanwhile.
+      return browser.fill(req, { ready: async () => (await open()) && (!o.ready || (await o.ready())) })
     },
-    ...(browser.search ? { search: (req: SearchRequest) => browser.search!(req) } : {}),
+    ...looks(browser),
   }
 }
 

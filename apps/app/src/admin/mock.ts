@@ -139,7 +139,22 @@ export const mockAdmin: AdminApi = {
   async sites() {
     await wait()
     const counts = Object.fromEntries(ORDER.map((s) => [s, SITES.filter((x) => x.state === s).length])) as Record<AdminSiteState, number>
-    return { counts, checksOn: true, sites: SITES.map((s) => ({ ...s })) }
+    return { counts, checksOn: true, sites: SITES.map((s) => ({ ...s })), unknown: [{ domain: 'find-folks.example', seen: 3, firstSeenAt: Date.now() - 6 * 86_400_000, lastSeenAt: Date.now() - 3_600_000 }] }
+  },
+  async cases() {
+    await wait()
+    return {
+      mode: 'on', allowed: 0, webSearch: true, days: 30,
+      jobs: [
+        { kind: 'search_site', n: 400, worked: 300, waiting: 6, usd: 10, outcomes: [{ outcome: 'none', worked: true, n: 200 }, { outcome: 'found', worked: true, n: 100 }, { outcome: 'human_check', worked: false, n: 60 }, { outcome: 'refused', worked: false, n: 34 }] },
+        { kind: 'opt_out', n: 40, worked: 30, waiting: 2, usd: 2, outcomes: [{ outcome: 'sent', worked: true, n: 26 }, { outcome: 'covered', worked: true, n: 4 }, { outcome: 'human_check', worked: false, n: 6 }, { outcome: 'unconfirmed', worked: false, n: 2 }] },
+        { kind: 'recheck', n: 30, worked: 24, waiting: 4, usd: 0, outcomes: [{ outcome: 'not_found_again', worked: true, n: 14 }, { outcome: 'still_there', worked: true, n: 10 }, { outcome: 'unreadable', worked: false, n: 2 }] },
+      ],
+      refused: [{ why: 'already_done', n: 12 }, { why: 'too_wide', n: 5 }, { why: 'look_first', n: 3 }],
+      handOvers: [{ kind: 'removal', waiting: 4, oldestAt: ago(3 * DAY) }, { kind: 'search', waiting: 2, oldestAt: ago(DAY) }],
+      unsettled: { n: 2, oldestAt: ago(20 * HOUR) },
+      cost: { cases: 20, usd: 12, leadUsd: 3, perCaseUsd: 0.6 },
+    }
   },
   async site(key) {
     await wait()

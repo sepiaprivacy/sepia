@@ -1,12 +1,12 @@
-import { useEffect, useState } from 'react'
+import { useContext, useEffect, useState } from 'react'
 import { View } from 'react-native'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import type { SearchHintsInput } from '@sepia/contracts'
 import { validBirthDate } from '@sepia/core'
-import { api, queryKeys, useAuditOnly } from '../api'
+import { api, queryKeys, useAuditOnly, usePeopleSearch } from '../api'
 import { Disclosure } from '../components/Disclosure'
 import { Text } from '../components/Text'
-import { Actions, Button, Field } from '../components/ui'
+import { Actions, Button, Field, RuledFields, Segmented } from '../components/ui'
 import { drafts } from '../lib/drafts'
 import { haptics } from '../lib/haptics'
 import { hasDetails, shortPhones } from '../lib/words'
@@ -29,6 +29,8 @@ export function parseBirthDate(input: string): string | null {
   const iso = us ? `${us[3]}-${us[1]!.padStart(2, '0')}-${us[2]!.padStart(2, '0')}` : s
   return validBirthDate(iso) ? iso : null
 }
+/** The answer about a relative with the same name, as typed. '': not answered. */
+type Twin = '' | 'yes' | 'no'
 const showDate = (iso: string | null | undefined) => (iso ? `${iso.slice(5, 7)}/${iso.slice(8, 10)}/${iso.slice(0, 4)}` : '')
 
 /**
@@ -41,20 +43,25 @@ export function DetailsForm({ focus, onDone, setup = false }: { focus?: 'birthYe
   const qc = useQueryClient()
   const { wide } = useLayout()
   const auditOnly = useAuditOnly()
+  // The lines under the fields speak of brokers and people-search sites. Search engines are asked only here and there, so they are named where they are.
+  const web = usePeopleSearch().data?.case?.web
   const saved = useQuery({ queryKey: queryKeys.hints, queryFn: () => api.searchHints() })
-  const [kept] = useState(() => drafts.get<Record<'birthYear' | 'birthDate' | 'pastCities' | 'relatives' | 'otherNames' | 'phones', string>>(DRAFT))
+  const [kept] = useState(() => drafts.get<Record<'birthYear' | 'birthDate' | 'pastCities' | 'relatives' | 'otherNames' | 'phones' | 'twinYear', string> & { twin: Twin }>(DRAFT))
   const [birthYear, setBirthYear] = useState(kept?.birthYear ?? '')
   const [birthDate, setBirthDate] = useState(kept?.birthDate ?? '')
   const [pastCities, setPastCities] = useState(kept?.pastCities ?? '')
   const [relatives, setRelatives] = useState(kept?.relatives ?? '')
   const [otherNames, setOtherNames] = useState(kept?.otherNames ?? '')
   const [phones, setPhones] = useState(kept?.phones ?? '')
+  const [twin, setTwin] = useState<Twin>(kept?.twin ?? '')
+  const [twinYear, setTwinYear] = useState(kept?.twinYear ?? '')
+  const ruled = useContext(RuledFields)
   const [loaded, setLoaded] = useState(!!kept)
   const [typed, setTyped] = useState(!!kept)
   const typing = (set: (v: string) => void) => (v: string) => (setTyped(true), set(v))
   useEffect(() => {
-    if (typed) drafts.set(DRAFT, { birthYear, birthDate, pastCities, relatives, otherNames, phones })
-  }, [typed, birthYear, birthDate, pastCities, relatives, otherNames, phones])
+    if (typed) drafts.set(DRAFT, { birthYear, birthDate, pastCities, relatives, otherNames, phones, twin, twinYear })
+  }, [typed, birthYear, birthDate, pastCities, relatives, otherNames, phones, twin, twinYear])
 
   useEffect(() => {
     if (!saved.data || loaded) return
@@ -65,10 +72,13 @@ export function DetailsForm({ focus, onDone, setup = false }: { focus?: 'birthYe
     setRelatives((h.relatives ?? []).join(', '))
     setOtherNames((h.otherNames ?? []).join(', '))
     setPhones((h.phones ?? []).join(', '))
+    setTwin(h.sameNameRelative ? (h.sameNameRelative.has ? 'yes' : 'no') : '')
+    setTwinYear(h.sameNameRelative?.birthYear ? String(h.sameNameRelative.birthYear) : '')
     setLoaded(true)
   }, [saved.data, loaded])
 
   const yearOk = birthYear.trim() === '' || /^(19|20)\d{2}$/.test(birthYear.trim())
+  const twinYearOk = twin !== 'yes' || twinYear.trim() === '' || /^(18[5-9]|19\d|20[0-2])\d$/.test(twinYear.trim())
   const dateIso = birthDate.trim() ? parseBirthDate(birthDate) : null
   const dateOk = birthDate.trim() === '' || !!dateIso
   const clash = !!dateIso && /^\d{4}$/.test(birthYear.trim()) && dateIso.slice(0, 4) !== birthYear.trim()
@@ -85,6 +95,7 @@ export function DetailsForm({ focus, onDone, setup = false }: { focus?: 'birthYe
         relatives: split(relatives, ',').filter((r) => r.length >= 2),
         otherNames: split(otherNames, ',').filter((r) => r.length >= 2),
         phones: split(phones, ',').filter((p) => p.replace(/\D/g, '').length >= 7),
+        sameNameRelative: twin === '' ? null : { has: twin === 'yes', ...(twin === 'yes' && twinYear.trim() ? { birthYear: Number(twinYear.trim()) } : {}) },
       }
       return api.saveSearchHints(input)
     },
@@ -102,7 +113,7 @@ export function DetailsForm({ focus, onDone, setup = false }: { focus?: 'birthYe
   const short = shortPhones(phones)
   // Clearing everything that was saved is a change to save. Skipping it would keep what the person just took out.
   const cleared = hasDetails(saved.data)
-  const empty = !cleared && ![birthYear, birthDate, pastCities, relatives, otherNames, phones].some((v) => v.trim())
+  const empty = !cleared && !twin && ![birthYear, birthDate, pastCities, relatives, otherNames, phones].some((v) => v.trim())
 
   const birthYearField = (
     <View key="birthYear" style={{ gap: space.sm }}>
@@ -119,6 +130,11 @@ export function DetailsForm({ focus, onDone, setup = false }: { focus?: 'birthYe
 
   return (
     <View style={{ gap: space.xxl }}>
+      {web && web.answer !== false ? (
+        <Text variant="callout" tone="muted">
+          {web.engines.join(' and ')} may also see places, relatives’ names and an age, when we search the web for this person. You can turn that off under “Search engines” on the People search page.
+        </Text>
+      ) : null}
       {/* A full date of birth is only for a site's opt-out form, and an audit submits none. */}
       {setup || auditOnly ? birthYearField : focus === 'birthDate' ? [birthDateField, birthYearField] : [birthYearField, birthDateField]}
       <View style={{ gap: space.sm }}>
@@ -130,6 +146,18 @@ export function DetailsForm({ focus, onDone, setup = false }: { focus?: 'birthYe
         <Disclosure field="relatives" />
       </View>
       <View style={{ gap: space.sm }}>
+        <Text variant={ruled ? 'callout' : 'micro'} tone={ruled ? 'ink' : 'muted'} style={ruled ? { fontWeight: '500' } : undefined}>
+          Does a relative have the same first and last name?
+        </Text>
+        <Segmented label="Does a relative have the same first and last name?" value={twin} options={[{ id: 'no' as Twin, label: 'No' }, { id: 'yes' as Twin, label: 'Yes' }]} onChange={(v) => (setTyped(true), setTwin(v))} />
+        {twin === 'yes' ? (
+          <View style={{ paddingTop: space.sm }}>
+            <Field label="Their birth year, if you know it" value={twinYear} onChangeText={typing(setTwinYear)} keyboardType="number-pad" placeholder="1955" maxLength={4} help="It rules out the listings that are theirs. If a Jr. or Sr. tells you apart, add your name with it under Other names." error={twinYearOk ? null : 'Four digits, like 1955.'} />
+          </View>
+        ) : null}
+        <Disclosure field="sameNameRelative" />
+      </View>
+      <View style={{ gap: space.sm }}>
         <Field label="Other names" value={otherNames} onChangeText={typing(setOtherNames)} placeholder="Jordan Example-Smith" help="A maiden name, nickname or earlier name of the same person, separated by commas. Each must share the first name or the surname." autoCapitalize="words" />
         <Disclosure field="otherNames" />
       </View>
@@ -138,10 +166,10 @@ export function DetailsForm({ focus, onDone, setup = false }: { focus?: 'birthYe
         <Disclosure field="phones" />
       </View>
       {setup ? (
-        <Button size="lg" label={empty ? 'Skip for now' : 'Save and continue'} variant={empty ? 'secondary' : 'primary'} loading={save.isPending} disabled={!yearOk || !!short.length || (!empty && !loaded)} onPress={() => (empty ? onDone?.() : save.mutate())} style={wide ? { alignSelf: 'center' } : undefined} />
+        <Button size="lg" label={empty ? 'Skip for now' : 'Save and continue'} variant={empty ? 'secondary' : 'primary'} loading={save.isPending} disabled={!yearOk || !twinYearOk || !!short.length || (!empty && !loaded)} onPress={() => (empty ? onDone?.() : save.mutate())} style={wide ? { alignSelf: 'center' } : undefined} />
       ) : (
         <Actions>
-          <Button label={save.isSuccess && !save.isPending ? 'Saved' : 'Save details'} loading={save.isPending} disabled={!yearOk || !dateOk || clash || !!short.length} onPress={() => save.mutate()} />
+          <Button label={save.isSuccess && !save.isPending ? 'Saved' : 'Save details'} loading={save.isPending} disabled={!yearOk || !twinYearOk || !dateOk || clash || !!short.length} onPress={() => save.mutate()} />
           {onDone ? <Button label="Close" variant="ghost" onPress={onDone} /> : null}
         </Actions>
       )}

@@ -6,10 +6,9 @@
 // Census Bureau's 1990 name files and the Social Security Administration's baby-name counts (all public domain).
 //
 // NOT YET CHECKED AGAINST THE SOURCE FILES: the lists were written by hand from those rankings as remembered, and
-// cover only the most frequent names. A name may sit one band too high or too low, or be missing. A common name
-// taken for an uncommon one would let a namesake of the same age in the same city count as a sure match, so: the
-// caller also counts the namesakes the sites' own result pages showed, the customer is still asked in `approve`
-// mode, and the lists must be regenerated from the Census and SSA files before `auto` mode is relied on.
+// cover only the most frequent names. A name may sit one band too high or too low, or be missing. A missing name is
+// therefore "unknown", never "uncommon": matching asks for as much proof as for a common name, until the lists are
+// regenerated from the Census and SSA files.
 
 const band = (perHundredThousand: number, names: string): [number, string[]] => [perHundredThousand, names.split(/\s+/).filter(Boolean)]
 
@@ -135,3 +134,14 @@ export function estimatedNamesakes(first: string, lastParts: readonly string[]):
  * (300 x 1M/330M x 3/80), which is too often to remove someone's listing without asking.
  */
 export const COMMON_NAME_AT = 300
+
+export type NameFrequency = 'common' | 'uncommon' | 'unknown'
+
+/**
+ * Common, uncommon, or not known. Uncommon needs every part in the lists: a name that is missing may be rare, or may be
+ * one the lists forgot, and nothing here tells the two apart.
+ */
+export function nameFrequency(first: string, lastParts: readonly string[]): NameFrequency {
+  if (estimatedNamesakes(first, lastParts) >= COMMON_NAME_AT) return 'common'
+  return lastParts.length > 0 && FIRST_NAMES.has(first) && lastParts.every((p) => SURNAMES.has(p)) ? 'uncommon' : 'unknown'
+}
