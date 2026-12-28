@@ -205,10 +205,10 @@ describe('the listing', () => {
   })
 
   it('says of the plans what is true', () => {
-    expect(PLANS.find((p) => p.id === 'sepia')!.people).toBe('1 to 5 people')
+    expect(PLANS.find((p) => p.id === 'sepia')!.people).toBe('1 to 10 people')
     for (const text of [en.description!, google.full]) {
       expect(text).toMatch(/The audit is free\. Removal needs a yearly plan/)
-      expect(text).toMatch(/for one person or for up to 5/)
+      expect(text).toMatch(/for one person or for up to 10/)
       expect(text).toMatch(/nothing is charged per removal/)
       expect(text).not.toMatch(/Sepia Family/)
       // 3.1.2 and Schedule 2: what renews, how to cancel, and working links to the terms and the privacy policy.
