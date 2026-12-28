@@ -255,7 +255,7 @@ export function createMemoryStore(options: { brokerFor: (brokerId: string) => Br
     async formAttempts(userId) {
       return store.formRuns
         .filter((f) => f.userId === userId)
-        .map((f) => ({ ref: f.ref, outcome: f.result.outcome, at: f.at, kind: f.result.kind ?? 'form', startUrl: f.url ?? null, finalUrl: f.result.finalUrl, submitPressed: f.result.submitPressed ?? false, missing: f.result.missing ?? [], reason: f.result.reason ?? null }))
+        .map((f) => ({ id: f.id, ref: f.ref, outcome: f.result.outcome, at: f.at, kind: f.result.kind ?? 'form', startUrl: f.url ?? null, finalUrl: f.result.finalUrl, submitPressed: f.result.submitPressed ?? false, missing: f.result.missing ?? [], reason: f.result.reason ?? null }))
     },
     async browserOutages(userId) {
       const runs = [...store.formRuns.filter((f) => f.userId === userId).map((f) => ({ outcome: f.result.outcome, reason: f.result.reason ?? null, at: f.at })), ...store.optOutRuns.filter((o) => o.userId === userId && !o.dryRun).map((o) => ({ outcome: o.result.outcome, reason: null, at: o.at }))]

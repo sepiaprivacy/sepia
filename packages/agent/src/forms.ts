@@ -13,7 +13,8 @@ import type { FillRequest, FillResult, InboundMail, Task } from '@sepia/contract
 import type { AgentTrigger } from '@sepia/contracts'
 import { DAY, deliveredByForm, formValues, formVoice, letterRecipient, linkAllowed, STUCK_FOR_GOOD, transition, type Broker, type Profile, type Request, type StuckReason } from '@sepia/core'
 import { applyEffects, applyTransition, describeOutcomes, isHeld, LETTER_LABEL, tellOutcomes, type EffectContext } from './effects.ts'
-import { addressesWithoutForm, formLadder, linkLadder, OUTAGE_ALERT_AFTER, outageWakeAt, type FormAttempt } from './form-ladder.ts'
+import { addressesWithoutForm, firstForm, formLadder, linkLadder, OUTAGE_ALERT_AFTER, outageWakeAt, type FormAttempt } from './form-ladder.ts'
+import { formKnowledge, noteBegan } from './playbook.ts'
 import type { ToolRun } from './tools.ts'
 import { browserGate, effectContext, gateRefusal, iso, ledger, stopped, STOPPED, type SpendEntry, type Turn } from './turn.ts'
 
@@ -70,8 +71,9 @@ export function cleanPageText(text: string, limit = 600): string {
  */
 export async function fillOnce(turn: Turn, req: Omit<FillRequest, 'timeoutSeconds'> & { timeoutSeconds?: number }, meter: { kind: SpendEntry['kind']; ref: string; target: string }, ready: (() => Promise<boolean>) | undefined = turn.stillAllowed): Promise<FillResult> {
   let result: FillResult
+  const known = await formKnowledge(turn, req, meter.target)
   try {
-    result = await turn.browser.fill({ timeoutSeconds: FORM_TIMEOUT_S, ...req }, ready ? { ready } : {})
+    result = await turn.browser.fill({ timeoutSeconds: FORM_TIMEOUT_S, ...req, ...known }, ready ? { ready } : {})
   } catch (err) {
     if (isHeld(err)) throw err
     result = { outcome: 'unavailable', finalUrl: null, screenshot: null, notes: err instanceof Error ? err.message : String(err), steps: 0, model: '', seconds: 0, reason: 'client_error', costUsd: null }
@@ -132,12 +134,12 @@ export const openableLinks = (mail: Pick<InboundMail, 'text'> & { html?: string 
   linksIn(mail).filter((u) => u.length <= 2000 && linkAllowed(u, broker) && !UNDOES.test(pathOf(u)) && !NOT_A_STEP.test(u))
 
 /**
- * Where a broker's form may be: the address the broker itself gave first, then the registry's privacy page, then its
- * home page. Not `deleteUrl`: those are account pages that need the person's own login, and Sepia never logs in.
+ * Where a broker's form may be: the address the broker itself gave first, then the one the playbook knows, then the
+ * registry's privacy page, then its home page. Not `deleteUrl`: those are account pages that need the person's own login, and Sepia never logs in.
  */
 export function formAddresses(broker: Broker, request: Pick<Request, 'links'>): string[] {
   const given = (request.links ?? []).filter((u) => linkAllowed(u, broker))
-  return [...new Set([...given, broker.privacyUrl, broker.website].filter((u): u is string => !!u))]
+  return [...new Set([...given, broker.formUrl, broker.privacyUrl, broker.website].filter((u): u is string => !!u))]
 }
 
 /** A confirmation page may ask again for what the form was given: the mailbox and the reference, nothing else. */
@@ -198,6 +200,13 @@ async function reminderUndelivered(turn: Turn, ctx: EffectContext, reason: Stuck
 export async function markStuck(turn: Turn, ctx: EffectContext, reason: StuckReason, last?: FillResult, announce = false): Promise<ToolRun> {
   const { broker, request } = ctx
   if (request.state === 'form_needed' && deliveredByForm(request)) return reminderUndelivered(turn, ctx, reason, last)
+  // The form was only the way to try first. The company takes mail, so the request goes out as a letter.
+  if (request.state === 'draft' && letterRecipient(broker, request)) {
+    await turn.store.saveRequest(turn.userId, { ...request, channel: 'email' })
+    const summary = `${broker.name}'s web form did not go through, so your request goes to them by letter.`
+    if (announce) await turn.store.addEvent(turn.userId, { actor: 'system', kind: 'form_by_letter', ref: request.ref, summary, data: { reason, outcome: last?.outcome ?? null, why: last?.reason ?? null } })
+    return fail(`${request.ref} (${broker.name}): ${reason}. Its first request goes by letter instead, on code's next run. Nothing more to do for it.`, summary, request.ref)
+  }
   const t = transition(request, { type: 'stuck', at: turn.now, reason, canEmail: !!letterRecipient(broker, request) })
   const done = await applyTransition({ ...ctx, request }, t)
   if (t.request.state !== 'stuck') {
@@ -276,6 +285,7 @@ export async function runForm(turn: Turn, request: Request, ctx: EffectContext):
       const t = transition(request, { type: 'form_submitted', at: turn.now })
       await turn.store.saveRequest(turn.userId, t.request)
       const out = describeOutcomes(await applyEffects(t.effects, { ...ctx, request: t.request }))
+      if (request.state === 'draft') await noteBegan(turn, request)
       return { ok: true, result: `Submitted ${broker.name}'s form for ${ref}; its page confirmed it. ${out}.`, summary: `Submitted ${broker.name}'s web form. Their page confirmed it.`, ref }
     }
     // A form can take minutes. The person stopped Sepia meanwhile (paused, withdrew, deleted): no second try, no
@@ -296,7 +306,12 @@ export async function runForm(turn: Turn, request: Request, ctx: EffectContext):
     const when = waitWords(at - turn.now)
     return fail(`Sepia's browser was not available (${last.reason ?? 'outage'}), so ${broker.name}'s form was not tried. This is not the broker's failure and does not count. Code tries again ${when}. Do not call browser tools again in this turn.`, `Sepia's browser was not available, so ${broker.name}'s web form was not tried. Trying again ${when}.`, ref)
   }
-  if (ladder.stop) return markStuck(turn, ctx, ladder.stop, last)
+  if (ladder.stop) {
+    // Its letter, where there is one to send, waits as long as the form that may have arrived.
+    const { until } = firstForm(await attemptsOf(turn), request)
+    if (request.state === 'draft' && until > turn.now) await wakeAt(turn, until)
+    return markStuck(turn, ctx, ladder.stop, last)
+  }
   const retryAt = ladder.retryAt ?? turn.now + DAY
   await wakeAt(turn, retryAt)
   if (last.outcome === 'unconfirmed')
@@ -315,7 +330,8 @@ export async function runForm(turn: Turn, request: Request, ctx: EffectContext):
  */
 async function refuseIdOnForm(turn: Turn, request: Request, ctx: EffectContext, result: FillResult): Promise<ToolRun> {
   const { broker } = ctx
-  if (!letterRecipient(broker, request)) return markStuck(turn, ctx, 'id_demanded', result)
+  // A first request has nothing on file yet that a refusal could answer: it goes out as a letter instead.
+  if (request.state === 'draft' || !letterRecipient(broker, request)) return markStuck(turn, ctx, 'id_demanded', result)
   // The letter goes first: the refusal is recorded only once it has really been sent.
   const done = await applyTransition({ ...ctx, request }, transition(request, { type: 'reply', at: turn.now, kind: 'wants_id' }))
   if (!done.outcomes.some((o) => o.effect === 'send' && o.ok)) return markStuck(turn, { ...ctx, request: done.request }, 'id_demanded', result)

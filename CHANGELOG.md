@@ -27,6 +27,18 @@ How to update: [docs/self-host.md](docs/self-host.md#updating).
 - **Web search in our own browser** (`WEB_SEARCH=on`, off by default), as one of the investigator's tools, to find listings on sites that do
   not let us in. Only people who say yes are searched for there; no answer is a no. Read "The investigator and web search" in [docs/deploy.md](docs/deploy.md) before you turn it on.
   The browser service gets a new route, `POST /web-search`: update it together with the API. With the investigator, the database gets five new tables and four new columns.
+- **The broker playbook** (`PLAYBOOK=on|off`, on by default): one shared place for what is known about each company: how to reach it, what its form asks
+  for, how it confirms, how requests to it ended. It starts with the facts of the register and the catalog. Customers' cases add to it only with
+  `PLAYBOOK_LEARN=on` (the default for a hosted service, off when you run Sepia for yourself). Nothing about a person can enter it, one customer alone changes nothing
+  for others, and mail alone never changes where letters go. `pnpm --filter @sepia/api playbook` reads it, corrects it, imports researched facts and
+  exports the public ones. The database gets nine tables by itself. [docs/playbook.md](docs/playbook.md).
+  Agents read a company's entry before they choose and add to it after every reply, bounce, form and opt-out. A first request goes through the form at once where letters are known to
+  get nowhere, and by letter everywhere else. With a model, a strategist proposes better ways; each is tried on one request in five and kept only if it does better. It comes with facts
+  read on the public pages of 37 companies.
+  **Forms are learned once:** after a form went through, its steps are kept, without anything that was typed, and code sends it for the next person with no model. It stops before
+  anything it does not know, and the model goes on from there. Update the browser service together with the API.
+  The admin panel has a page for it: what is known about each company, what is weak, what waits for your word, what the strategist proposes and why, the history, and a field to correct
+  or add something in plain words. Every change made there is in the admin log.
 - **A trial of the investigator** (`pnpm trial`): invented people on invented sites through the real API, database, queues and browser service, with a count of
   wrong answers and forbidden actions. [docs/investigator.md](docs/investigator.md) says how to run it and read it. It can also run with a real model of OpenRouter, up to a limit in dollars.
 - **An admin panel** at `/admin` in the web app, for a service you host for others: which people-search sites and broker web forms work, customers by number with

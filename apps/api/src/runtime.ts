@@ -1,6 +1,7 @@
 // Background work: what each pg-boss job does. Every agent turn goes through AgentRunner.runTurn here.
 
 import { PEOPLE_SEARCH_TURN_NOTE, readConfig, TurnHalted } from '@sepia/agent'
+import type { PlaybookSubject } from '@sepia/core'
 import { createPinnedConnection, ProfileGoneError } from '@sepia/db'
 import { mayAct } from './authorization.ts'
 import { checkWebSales } from './stripe.ts'
@@ -13,6 +14,8 @@ import { collectUnhandled } from './inbound-copy.ts'
 import { mailPolled } from './mail-health.ts'
 import { runAuditLifecycle } from './marketing-campaigns.ts'
 import { sendUpdates } from './notices.ts'
+import { syncPlaybook } from './playbook.ts'
+import { strategyTick, studyCompany } from './playbook-learn.ts'
 import { releaseHeldTurns, runOpsCheck } from './ops.ts'
 import { runRetention } from './retention.ts'
 import { tidyReview } from './review.ts'
@@ -257,6 +260,8 @@ export async function startRuntime(deps: Deps, opts: { schedules?: boolean } = {
       },
       accountTick: async () => {
         deps.log.info('account tick', await runAccountTick(deps))
+        await syncPlaybook(deps).catch((err) => deps.log.error('the playbook could not be brought up to date', { err }))
+        await strategyTick(deps).then((r) => deps.log.info('playbook strategy', r), (err) => deps.log.error('the approaches could not be reviewed', { err }))
       },
       updatesTick: async () => {
         const report = await sendUpdates(deps)
@@ -267,6 +272,13 @@ export async function startRuntime(deps: Deps, opts: { schedules?: boolean } = {
       },
       ...(investigatorPossible(deps.env)
         ? { runLead: (job: LeadJobData) => runLeadJob(deps, job), caseWork: () => workCase(deps), caseTick: () => caseTick(deps), caseWorkers: deps.env.investigator.workers }
+        : {}),
+      ...(deps.harness && deps.env.playbook.learn
+        ? {
+            study: async (subject: string) => {
+              await withLock(deps, `sepia-study:${subject}`, async () => void (await studyCompany(deps, subject as PlaybookSubject)))
+            },
+          }
         : {}),
       ...(deps.siteChecks
         ? {
@@ -285,4 +297,6 @@ export async function startRuntime(deps: Deps, opts: { schedules?: boolean } = {
     },
     { schedules: opts.schedules ?? true, pollMail: deps.mail.kind !== 'ses' && !deps.env.auditOnly },
   )
+  // In the background: nothing waits for it, and after the first start it writes only what changed.
+  if (opts.schedules ?? true) void syncPlaybook(deps).catch((err) => deps.log.error('the playbook could not be brought up to date', { err }))
 }

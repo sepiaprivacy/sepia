@@ -4,7 +4,7 @@
 
 import { appliesTo, brokers } from '@sepia/broker-data'
 import { coveredWith, getSite as catalogSite, peopleSearchSites, registryBrokerFor, siteForHost, siteNeeds, type PeopleSearchSite } from '@sepia/broker-data/people-search'
-import { formHandedOver, isPeopleSearchRef, listingIdOfRef, OPT_OUT_ROUNDS, searchVariants, type CaseView, type SearchVariant } from '@sepia/agent'
+import { firstForm, formDoor, formHandedOver, isPeopleSearchRef, listingIdOfRef, OPT_OUT_ROUNDS, searchVariants, type CaseView, type SearchVariant } from '@sepia/agent'
 import { LOOK_ANSWERS, WEB_ENGINE_NAMES, type RoundState, type SearchHintsInput, type WebEngine } from '@sepia/contracts'
 import {
   composeWebQuery, ENGINE_REST_MS, FRONTIER_LIMITS, factProves, frontier, isCommonName, isRelativeName, listingGaps, matchListing, nameCommonness, nameParts, plainWebQueries, recheckDueAt, RECHECK_DAYS, relatedName, sameRecord, webAddsNothing, webDirection, webQueryKey,
@@ -15,6 +15,7 @@ import { removalStanding, type RemovalStanding } from './case-removal.ts'
 import { pagesShowManyNamesakes, searchesForGone } from './people-search-proof.ts'
 import { CONFIRMATION_DEADLINE_MS, extraSearches, namesakeOf, notMineCheck, OTHER_PERSON_REASON, SENT } from './people-search.ts'
 import { webStanding, type WebStanding } from './investigator.ts'
+import { takesLetters } from './playbook.ts'
 import { getSite } from './sites.ts'
 import type { Deps } from './wiring.ts'
 
@@ -353,7 +354,7 @@ export function listingState(l: ListingRecord, c: CaseFile): FrontierListing {
     retryAt: removal === 'unclear' ? null : l.retryAt,
     // Given up earlier: another way is due, not the same form again.
     removalFailures: l.status === 'failed' ? Math.max(l.attempts, OPT_OUT_ROUNDS) : l.attempts,
-    removalTurnedAway: l.formClosedAt !== null || tried.some((j) => j.outcome === 'human_check' || j.outcome === 'refused' || (j.outcome === 'form_wants_more' && l.attempts >= 2)),
+    removalTurnedAway: formDoor(l, c.listings, c.now) !== 'open' || tried.some((j) => j.outcome === 'human_check' || j.outcome === 'refused' || (j.outcome === 'form_wants_more' && l.attempts >= 2)),
     confirmLink: c.mail.has(l.id) && SENT.includes(l.status) && !open.some((x) => x.kind === 'confirm_link'),
     recheckedAt: last?.at ?? null,
     rechecks: checks.length,
@@ -552,20 +553,24 @@ export async function loadCase(deps: Deps, userId: string, scanId: string, open:
 /** The spend ledger's name for the lead's work between rounds: one a month, with the money and wakings of one round. */
 export const betweenRounds = (now: number): string => `case-${new Date(now).toISOString().slice(0, 7)}`
 
-/** The broker whose address takes letters for a site, under the person's law. */
-export const letterBrokerFor = (site: PeopleSearchSite, jurisdiction: string) => registryBrokerFor(site, brokers.filter((b) => !b.excluded && !!b.email && appliesTo(b, jurisdiction as Parameters<typeof appliesTo>[1])))
+/** The broker whose address takes letters for a site, under the person's law. `takes`: with what the playbook knows (`takesLetters`). */
+export const letterBrokerFor = (site: PeopleSearchSite, jurisdiction: string, takes: (b: (typeof brokers)[number]) => boolean = (b) => !!b.email) => registryBrokerFor(site, brokers.filter((b) => !b.excluded && takes(b) && appliesTo(b, jurisdiction as Parameters<typeof appliesTo>[1])))
 
 async function lettersTo(deps: Deps, userId: string, customer: { jurisdiction: string | null; firstLettersApprovedAt: number | null }, siteIds: ReadonlySet<string>): Promise<Pick<CaseFile, 'letters' | 'lettersSentAt'>> {
   const requests = await deps.store.listRequests(userId)
   const wait = customer.firstLettersApprovedAt === null || (await deps.outbound.lettersWait())
   const letters = new Map<string, 'available' | 'sent' | 'none'>()
   const lettersSentAt = new Map<string, number>()
+  if (!siteIds.size) return { letters, lettersSentAt }
+  const [takes, forms] = await Promise.all([takesLetters(deps), deps.store.formAttempts(userId)])
   for (const id of siteIds) {
     const site = getSite(id)
-    const broker = site && customer.jurisdiction ? letterBrokerFor(site, customer.jurisdiction) : undefined
+    const broker = site && customer.jurisdiction ? letterBrokerFor(site, customer.jurisdiction, takes) : undefined
     if (!broker) continue
     const sent = requests.filter((r) => r.brokerId === broker.id && r.state !== 'draft')
-    letters.set(id, sent.length ? 'sent' : wait ? 'none' : 'available')
+    // Asked through its form, and that may have arrived: it is waited for, and no letter goes beside it.
+    const asked = requests.some((r) => r.brokerId === broker.id && firstForm(forms, r).until > Date.now())
+    letters.set(id, sent.length ? 'sent' : wait || asked ? 'none' : 'available')
     const at = Math.max(0, ...sent.map((r) => r.sentAt ?? 0))
     if (at) lettersSentAt.set(id, at)
   }

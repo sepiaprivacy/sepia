@@ -37,6 +37,7 @@ export const ENCRYPTED: Record<string, { file: string; proof: RegExp; page: RegE
   'messages.replyTo': { file: 'packages/db/src/store.ts', proof: /replyTo: enc\(inbound\?\.replyTo\)/, page: /address a broker asked us to reply to/ },
   'messages.attachments': { file: 'packages/db/src/store.ts', proof: /inbound\.attachments\.map\(\(a\) => cipher\.encrypt\(a\)\)/, page: /names of attached files/ },
   'requests.replyTo': { file: 'packages/db/src/store.ts', proof: /replyTo: enc\(r\.replyTo\)/, page: /address a broker asked us to reply to/ },
+  'requests.deadAddress': { file: 'packages/db/src/store.ts', proof: /deadAddress: enc\(r\.deadAddress\)/, page: /mailbox of a broker that bounced/ },
   'requests.links': { file: 'packages/db/src/store.ts', proof: /r\.links\.map\(\(l\) => cipher\.encrypt\(l\)\)/, page: /confirmation links a broker sent/ },
   'form_runs.notes': { file: 'packages/db/src/store.ts', proof: /notes: cipher\.encrypt\(result\.notes\)/, page: /web-form attempts: the notes/ },
   'form_runs.finalUrl': { file: 'packages/db/src/store.ts', proof: /finalUrl: enc\(result\.finalUrl\)/, page: /address the form started and ended on/ },
@@ -202,6 +203,19 @@ export const OTHER: Record<string, string> = {
   case_fact_links: 'factId listingId relation userId attemptId pageHash',
   case_intents: 'id userId parentId listingId nameId cityId directionKey repeatKey chosenBy status claimToken worker evidenceKind evidenceId',
   case_submissions: 'key userId intentId listingId targetKey evidenceKind evidenceId',
+  // The broker playbook: about companies. A customer is only a keyed hash made for one company, emptied with the account; `who` and
+  // `reason` are staff's, encrypted. packages/db/test/playbook.test.ts looks for a customer in all of it and finds none.
+  playbook_facts: 'id subject kind slot valueKey value standing learnedFrom page decided',
+  playbook_sightings: 'factId subject source witness proofKey',
+  // An address one case alone has brought, as a keyed hash until a second customer's case brings it too.
+  playbook_pending: 'subject kind valueHash source witness proofKey',
+  playbook_outcomes: 'id subject channel law letter result witness requestKey approach',
+  playbook_approaches: 'id subject plan status reason evidence ended who',
+  playbook_uses: 'requestKey subject approach witness',
+  playbook_studies: 'subject said reason',
+  // The steps of forms, by the names of our values and never a value. `lastRun` is a keyed hash of a run, emptied with the account.
+  playbook_recipes: 'id subject address provider asker body bodyKey status ended why misfits lastRun',
+  playbook_history: 'subject factId kind value what before after source who reason',
   // Domains of sites, about nobody.
   unknown_sites: 'domain',
   people_search_results: 'id userId scanId screenshotKey',

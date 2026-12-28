@@ -1,7 +1,7 @@
 // Builds everything the API runs on from the environment. The only place that chooses implementations.
 
 import type { AgentRunner, BrowserClient, MailDriver } from '@sepia/contracts'
-import { closeDb, createCipher, createDb, createSiteCheckStore, createStore, type AppStore, type Db, type FileStore } from '@sepia/db'
+import { closeDb, createCipher, createDb, createSiteCheckStore, createStore, type AppStore, type Db, type FileStore, type PlaybookStore } from '@sepia/db'
 import { createAuth, type Auth } from './auth.ts'
 import { noMail, searchOnly } from './audit-only.ts'
 import { mayAct } from './authorization.ts'
@@ -18,6 +18,8 @@ import { watchMail } from './mail-watch.ts'
 import { createOutboundHold, holdForms, holdLetters, type OutboundHold } from './ops.ts'
 import { investigatorFor, investigatorPossible } from './investigator.ts'
 import { noticeSignIn } from './notices.ts'
+import { createPlaybook } from './playbook.ts'
+import { teach } from './playbook-learn.ts'
 import { checkWhenFree, oneVisitPerSite, readyFirst } from './one-visit.ts'
 import { createPush, type Push } from './push.ts'
 import { createReviewSignIn, noReviewForms, noReviewMail, noReviewTurns, type ReviewSignIn } from './review.ts'
@@ -64,6 +66,8 @@ export interface Deps {
   stripe: StripeClient | null
   /** The scheduled look at each people-search site's own page (site-checks.ts). null without SITE_CHECKS. */
   siteChecks?: SiteChecks | null
+  /** What all agents know about each company (docs/playbook.md). Reads nothing and writes nothing with PLAYBOOK=off. */
+  playbook: PlaybookStore
   close(): Promise<void>
 }
 
@@ -128,6 +132,18 @@ export function createDeps(rawEnv: NodeJS.ProcessEnv = process.env, overrides: D
     signatureNeeded: env.mode !== 'self',
     payerOf: async (profileId) => (await shared(profileId))?.payerId ?? null,
   })
+  const playbook = createPlaybook(env, db)
+  // Replies, bounces, form runs, opt-outs and the ends of requests teach the playbook, whoever records them.
+  if (env.playbook.learn) {
+    store = teach(store, {
+      playbook,
+      log: log.child({ component: 'playbook' }),
+      // Looked at soon where a model is there to do it. A lost waking is made up for by the daily run.
+      ended: async (subject) => {
+        if (deps?.harness && (await playbook.toStudy(1000)).includes(subject)) await jobs.enqueueStudy(subject)
+      },
+    })
+  }
 
   const mailEvents = overrides.mailEvents !== undefined ? overrides.mailEvents : createMailEvents(env.raw)
   const marketingMail = overrides.marketingMail !== undefined ? overrides.marketingMail : env.mode === 'self' ? null : marketingSenderFrom(env, log)
@@ -155,7 +171,7 @@ export function createDeps(rawEnv: NodeJS.ProcessEnv = process.env, overrides: D
   const agent: AgentRunner = noReviewTurns(
     overrides.agent
       ? overrides.agent({ store, mail, browser, env: env.raw, removal, plan, shared, held, lettersWait, active })
-      : createAgentRunner({ store, mail, browser, env: env.raw, removal, plan, shared, held, lettersWait, active, caseWork, log: log.child({ component: 'agent' }) }),
+      : createAgentRunner({ store, mail, browser, env: env.raw, removal, plan, shared, held, lettersWait, active, caseWork, ...(env.playbook.on ? { playbook } : {}), log: log.child({ component: 'agent' }) }),
   )
   const harness = env.auditOnly ? null : overrides.harness !== undefined ? overrides.harness : modelConfigured(env.raw) ? createPiHarness({ ...modelSettings(env.raw), routing: providerPreferences(env.raw) }) : null
   const revenuecat = env.revenuecatSecretKey && env.mode !== 'self' ? createRevenueCatClient(env.revenuecatSecretKey, overrides.fetch) : null
@@ -192,7 +208,7 @@ export function createDeps(rawEnv: NodeJS.ProcessEnv = process.env, overrides: D
     marketingMail,
     browser,
     agent,
-    removal: createRemovalWork({ store, mail, browser, env: env.raw, plan, shared, held, lettersWait, active, harness, log: log.child({ component: 'removal' }) }),
+    removal: createRemovalWork({ store, mail, browser, env: env.raw, plan, shared, held, lettersWait, active, harness, ...(env.playbook.on ? { playbook } : {}), log: log.child({ component: 'removal' }) }),
     harness,
     jobs,
     push,
@@ -203,6 +219,7 @@ export function createDeps(rawEnv: NodeJS.ProcessEnv = process.env, overrides: D
     revenuecat,
     stripe,
     siteChecks: env.siteChecks ? createSiteChecks({ db, env, log: log.child({ component: 'site-checks' }) }, createSiteCheckStore(db, createCipher(env.encryptionKey), files), oneByOne ? checkWhenFree(visitSite, () => ({ db, env, log })) : visitSite) : null,
+    playbook,
     async close() {
       await jobs.stop().catch((err) => log.warn('jobs stop failed', { err }))
       await closeDb(db).catch((err) => log.warn('db close failed', { err }))

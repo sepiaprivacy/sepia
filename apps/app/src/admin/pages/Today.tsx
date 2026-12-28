@@ -4,6 +4,7 @@ import { LettersSwitch } from '../Letters'
 import { aiStop, checkedSaid, limitsSaid, needsOf, type Need } from '../needs'
 import { A, Copy, Out, Page, Section, Trouble, useAdmin, useOverview } from '../parts'
 import { didToday, lettersSaid, todaySaid } from '../say'
+import { count } from '../words'
 
 /** Is anything broken, and do I have to do something? */
 export function Today() {
@@ -49,6 +50,11 @@ export function Today() {
             {l.text} {l.to ? <A to={l.to}>See who</A> : null}
           </p>
         ))}
+        {o.playbook.waiting ? (
+          <p className="text">
+            When you have time: {count(o.playbook.waiting, 'thing')} we learned about companies {o.playbook.waiting === 1 ? 'waits' : 'wait'} for your word. <A to="/admin/playbook">Have a look</A>
+          </p>
+        ) : null}
         {!held && letters ? <p className="text">{letters}</p> : null}
         <p className="text quiet">{checkedSaid(o)}</p>
       </div>

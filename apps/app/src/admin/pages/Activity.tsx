@@ -8,7 +8,7 @@ import { activityLines, lookUp, SUGGESTED } from '../timeline'
 import { count, date, startOfDay } from '../words'
 
 /** Who is signed in on made-up data (mock.ts). */
-const MOCK_ADMIN = 'staff@example.com'
+export const MOCK_ADMIN = 'staff@example.com'
 const DAY = 86_400_000
 /** The start and the end of a day written "2026-12-24", where the reader is. */
 function dayOf(v: string | undefined): { from: string; until: string } | null {

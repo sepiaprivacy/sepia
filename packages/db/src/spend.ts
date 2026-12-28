@@ -7,8 +7,8 @@ import { biggerInWindow, type PlanSize } from '@sepia/core'
 import type { Db } from './client.ts'
 import { peopleSearchScans, spend } from './schema.ts'
 
-/** `lead`: choosing the next step of a case, and checking a page for it. */
-export type SpendKind = 'turn' | 'form' | 'scan' | 'research' | 'opt_out' | 'lead'
+/** `lead`: choosing the next step of a case, and checking a page for it. `strategy`: the strategist's look at a company, for no customer. */
+export type SpendKind = 'turn' | 'form' | 'scan' | 'research' | 'opt_out' | 'lead' | 'strategy'
 
 export interface SpendEntry {
   kind: SpendKind

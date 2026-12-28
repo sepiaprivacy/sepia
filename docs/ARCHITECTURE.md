@@ -89,6 +89,8 @@ customers fit on one server.
 | `people_search_opt_out(listing)` | Submits a people-search site's own opt-out form for one approved listing | Never in `dry_run`; only approved listings; values from code; two tries (second on the stronger model), then again after 1, 3 and 7 days, then `failed` for the operator, with no card; a form that asks for a human check or refuses the browser is not gone back to, that day or later (`form_closed_at` on the listing, `formDoor`): the person gets it on a card for their own browser, once (`form_card_at`), after the wait for the site's email when something had been pressed; still up after that, it is `failed` for the operator; a submit the page did not confirm waits five days for the site's email and is tried once more; every run that may have been sent is checked for the right record; phone/account steps become resumable blockers; ID demands are refused through the letters |
 | `open_people_search_link(message, url)` | Opens the confirmation link in a people-search site's email and finishes the removal | Only `https` links on that site's own domains, only in mail tagged to a pending opt-out on that site |
 | `ask_customer(question)` | Puts a card in the customer's "Needs you" queue | For decisions only they can make; their answer is shown to the agent at its next turn. A form or link that does not work is never the customer's job |
+| `read_playbook(ref)` | What all agents know about the company of one request ([playbook.md](playbook.md)) | Trusted facts and counts only; nothing of any customer |
+| `note_playbook(ref, from, kind, value)` | Writes down one thing about how a company works | The store opens the message or form run behind it and checks that it shows this; others see it once a second customer's case does too |
 | `schedule_wake(at, reason)` | Wakes the agent later | — |
 
 Each browser run records its outcome, the reason, the model, the steps and what it cost. The browser service
@@ -468,6 +470,13 @@ money that removal does not need ([spend-limits.md](spend-limits.md#how-often-a-
     hands out a key, which goes to the browser service as `jobKey`. If nobody saw how it ended, it counts as `unclear`,
     and nothing more is sent for that listing until a look settles it.
   - Withdrawing the authorization, "Stop", or deleting the profile calls the jobs off in the same transaction.
+- **The playbook** (`PLAYBOOK`, `PLAYBOOK_LEARN`; [playbook.md](playbook.md)) holds what all agents know about each site and broker: how to reach it, what its form
+  asks, how requests ended. One gate in `packages/db/src/playbook.ts` writes it: it opens the stored record a note names, lets nothing about a person in, and
+  passes a fact on once two customers' cases, a public page or staff bear it out. `teach` (`apps/api/src/playbook-learn.ts`) wraps the store, so whoever records a
+  reply, form run, bounce or end of a request teaches it. `chooseWays` (`packages/agent/src/playbook.ts`) sets the way of each first request from it. The strategist
+  (`packages/agent/src/strategist.ts`) proposes approaches; the rules, the draw and the comparison are in `packages/core/src/approach.ts`.
+  - *Forms learned once:* `fillOnce` sends the known steps of a form along (`FillRequest.recipes`), the browser service takes them without a model or hands over midway
+    (`services/browser/app/replay.py`), and a proven run brings new ones back (`FillResult.recipe`). `packages/db/src/playbook-recipes.ts` keeps, counts and retires them.
 - **The investigator** (`INVESTIGATOR=off|shadow|on`, `INVESTIGATOR_ALLOW`; how to run it, read a case and repeat its trial: [investigator.md](investigator.md)). On, a scan is a
   *round* that a model, the lead, works step by step (`apps/api/src/case-work.ts`). Off, the scan job below runs as before.
   - *The loop:* a scan that is due opens a round and wakes the lead. It reads the case, hands out a few jobs (six at most),

@@ -6,10 +6,11 @@ import { CLOSED, CLOSING_KINDS, DAY, domainOf, linkAllowed, REMOVAL_WORK_USD, se
 import { createBrokerDirectory, letterQueue, type BrokerDirectory } from './brokers.ts'
 import { readConfig, type AgentConfig } from './config.ts'
 import { applyEffects, applyTransition, describeOutcomes, tellOutcomes, type AgentProfile, type EffectContext } from './effects.ts'
-import { formLadder, holdUntil, linkLadder, type BrowserOutages, type FormAttempt } from './form-ladder.ts'
+import { firstForm, formLadder, holdUntil, linkLadder, type BrowserOutages, type FormAttempt } from './form-ladder.ts'
 import { linksIn, pickLinks } from './forms.ts'
 import { AWAITING_MAIL, isPeopleSearchRef, listingIdOfRef, OPT_OUT_DUE, type AgentListing, type PeopleSearchAgentStore } from './people-search.ts'
-import type { PeopleSearchMode } from '@sepia/contracts'
+import type { PeopleSearchMode, PlaybookRoute } from '@sepia/contracts'
+import { noteBegan, type AgentPlaybook } from './playbook.ts'
 
 export type { FormAttempt } from './form-ladder.ts'
 
@@ -120,6 +121,10 @@ export interface Turn {
    * none is counted as due here, and no tool for them is offered. Letters, replies and broker forms stay with the turn.
    */
   caseWork?: boolean
+  /** What all agents know about each company. Absent with PLAYBOOK=off: everything works without it. */
+  playbook?: AgentPlaybook
+  /** The way to each broker, read once at the start of the turn. */
+  routes?: ReadonlyMap<string, PlaybookRoute>
   /** Reports an error that must not stop the turn (see `ledger`). */
   logError?: (msg: string, err: unknown) => void
   /** True when this profile, or the whole service today, is over its spend cap: no browser run is started. */
@@ -283,7 +288,7 @@ export const filedOnHold = (turn: Pick<Turn, 'removal'>, m: { classifiedAs?: Rep
 
 function hasFormUrl(turn: Pick<Turn, 'brokers'>, r: Request): boolean {
   const b = turn.brokers.get(r.brokerId)
-  return !!(b?.privacyUrl ?? b?.website)
+  return !!(b?.formUrl ?? b?.privacyUrl ?? b?.website)
 }
 
 /** What `computeDue` reads of a turn: enough to ask what is due without running one (`removalWaitingUsd`). */
@@ -327,7 +332,7 @@ export async function computeDue(turn: DueTurn): Promise<Due> {
   const open = !gate.heldUntil && !gate.overBudget
   const ps = open ? found : { ...found, optOuts: [], psMail: 0 }
   // Biggest first (people-search sites, then by delete requests on record), not the order the rows were written.
-  const queue = letterQueue(turn.brokers, requests, turn.profile.jurisdiction)
+  const queue = letterQueue(turn.brokers, requests, turn.profile.jurisdiction).filter((q) => !q.draft || firstForm(attempts, q.draft).until <= turn.now)
   const counts: Partial<Record<RequestState, number>> = {}
   for (const r of requests) counts[r.state] = (counts[r.state] ?? 0) + 1
   const sent = sentToday(requests, turn.now)
@@ -607,6 +612,7 @@ async function confirmFormByMail(turn: Turn, request: Request, ctx: EffectContex
   const t = transition(request, { type: 'form_submitted', at: turn.now })
   await turn.store.saveRequest(turn.userId, t.request)
   await applyEffects(t.effects, { ...ctx, request: t.request })
+  if (request.state === 'draft') await noteBegan(turn, request)
   await turn.store.addEvent(turn.userId, { actor: 'system', kind: 'form_confirmed_by_mail', ref: request.ref, summary: `${ctx.broker.name}'s email shows they received the web form. It now counts as submitted.` })
   return t.request
 }

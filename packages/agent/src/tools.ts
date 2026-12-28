@@ -5,13 +5,14 @@ import type { FillResult, ListingNeeds, SearchHintsInput } from '@sepia/contract
 import { CLOSED, CLOSING_KINDS, DAY, law, linkAllowed, missingBirthDetail, newRef, newRequest, REPLY_KINDS, REPLY_WORDS, STATE_WORDS, transition, type ReplyKind, type Request } from '@sepia/core'
 import { z } from 'zod/v4'
 import { appliesTo, brokers as letterBrokers } from '@sepia/broker-data'
-import { getSite, optOutTarget, registryBrokerFor, siteAsBroker, siteNeeds, urlOnSite, type PeopleSearchSite } from '@sepia/broker-data/people-search'
+import { getSite, registryBrokerFor, siteAsBroker, siteNeeds, urlOnSite, type PeopleSearchSite } from '@sepia/broker-data/people-search'
 import { letterQueue } from './brokers.ts'
 import { applyEffects, applyTransition, bounceRequest, describeOutcomes, isDeadRecipient, isHeld, isLettersWait, sendLetter } from './effects.ts'
-import { linkLadder, UNCONFIRMED_WAIT_DAYS } from './form-ladder.ts'
+import { firstForm, linkLadder, UNCONFIRMED_WAIT_DAYS } from './form-ladder.ts'
 import { afterOutage, fillOnce, linksIn, markStuck, pickLinks, runConfirm, runForm, waitWords } from './forms.ts'
-import { AWAITING_MAIL, checkPick, formDoor, handoffTask, identifyFacts, isPeopleSearchRef, mayHaveGoneOut, NEEDS_LABEL, listingIdOfRef, OPT_OUT_BACKOFF_MS, OPT_OUT_CONFIRM_GOAL, OPT_OUT_DUE, OPT_OUT_GOAL, OPT_OUT_ROUNDS, optOutValues, PEOPLE_SEARCH_TURN_NOTE, type AgentListing, type PickCheck } from './people-search.ts'
-import { applyReply, browserGate, computeDue, describeDue, effectContext, filedOnHold, fileReply, formatInbox, formatPeopleSearchMail, gateRefusal, iso, optOutDue, optOutsHeld, quoteProblem, stopped, STOPPED, type InboxItem, type Turn, underWay } from './turn.ts'
+import { type AgentListing, AWAITING_MAIL, checkPick, formDoor, handoffTask, identifyFacts, isPeopleSearchRef, listingIdOfRef, mayHaveGoneOut, NEEDS_LABEL, OPT_OUT_BACKOFF_MS, OPT_OUT_CONFIRM_GOAL, OPT_OUT_DUE, OPT_OUT_GOAL, OPT_OUT_ROUNDS, optOutValues, PEOPLE_SEARCH_TURN_NOTE, type PickCheck } from './people-search.ts'
+import { noteBegan, siteForCard, siteFormUrl } from './playbook.ts'
+import { applyReply, browserGate, computeDue, describeDue, effectContext, filedOnHold, fileReply, formatInbox, formatPeopleSearchMail, gateRefusal, type InboxItem, iso, optOutDue, optOutsHeld, quoteProblem, stopped, STOPPED, type Turn, underWay } from './turn.ts'
 
 export { FORM_GOAL, VERIFY_GOAL, linksIn } from './forms.ts'
 export { STOPPED } from './turn.ts'
@@ -103,7 +104,10 @@ const sendLetters = removalTool({
     if (n <= 0) return fail(`Today's letter budget (${turn.config.lettersPerDay}) is used up. Nothing was sent.`, "Today's letter budget is used up.")
 
     // One queue, biggest first: drafts written at sign-up and brokers added to the list since, by the same order.
+    // One whose form may have been sent a moment ago waits (`firstForm`).
+    const attempts = (await turn.store.formAttempts?.(turn.userId)) ?? []
     const queue: Request[] = letterQueue(turn.brokers, requests, turn.profile.jurisdiction)
+      .filter((q) => !q.draft || firstForm(attempts, q.draft).until <= turn.now)
       .slice(0, n)
       .map((q) => q.draft ?? newRequest(newRef(), q.broker.id, turn.profile.jurisdiction, 'email'))
 
@@ -141,6 +145,7 @@ const sendLetters = removalTool({
       await turn.store.saveRequest(turn.userId, t.request)
       await applyEffects(t.effects, { ...ctx, request: t.request })
       await turn.store.addEvent(turn.userId, { actor: 'agent', kind: 'letter_sent', ref: draft.ref, summary: `Sent a deletion request to ${ctx.broker.name}.` })
+      await noteBegan(turn, draft)
       sent.push(`${ctx.broker.name} (${draft.ref})`)
     }
     const left = turn.lettersWait ? 0 : due.lettersLeftToday - sent.length
@@ -349,7 +354,7 @@ export async function refuseIdDemand(turn: Turn, site: PeopleSearchSite, listing
   const s = turn.store
   await s.setListingStatus!(turn.userId, listingId, 'id_refused', { retryAt: null, needs: null })
   const lawful = law(turn.profile.jurisdiction).short !== 'request'
-  const record = registryBrokerFor(site, letterBrokers.filter((b) => !!b.email && appliesTo(b, turn.profile.jurisdiction)))
+  const record = registryBrokerFor(site, letterBrokers.filter((b) => !!turn.brokers.get(b.id)?.email && appliesTo(b, turn.profile.jurisdiction)))
   const broker = record ? turn.brokers.get(record.id) : undefined
   if (!lawful || !broker?.email) {
     await s.addEvent(turn.userId, { actor: 'agent', kind: 'ps_id_refused', ref: null, summary: `${site.name} wants an ID document to remove your listing. Sepia never sends one; no privacy law gives a way to press it here, so it is recorded.`, data: { listingId, siteId: site.id, escalated: false } })
@@ -359,6 +364,11 @@ export async function refuseIdDemand(turn: Turn, site: PeopleSearchSite, listing
   if (request && CLOSED.has(request.state)) {
     await s.addEvent(turn.userId, { actor: 'agent', kind: 'ps_id_refused', ref: request.ref, summary: `${site.name} wants an ID document to remove your listing; refused. The written request to ${broker.name} is already closed.`, data: { listingId, siteId: site.id, escalated: false } })
     return 'Recorded; the written request is already closed.'
+  }
+  if (request?.state === 'draft' && firstForm((await s.formAttempts?.(turn.userId)) ?? [], request).until > turn.now) {
+    // The company may have the same request through its own form: no letter goes beside it. It goes on by itself once that wait is over.
+    await s.addEvent(turn.userId, { actor: 'agent', kind: 'ps_id_refused', ref: request.ref, summary: `${site.name} wants an ID document to remove your listing. Sepia never sends one. ${broker.name} may have your request through its web form already, so no letter goes out beside it now.`, data: { listingId, siteId: site.id, escalated: false } })
+    return 'Recorded; the company may have the request through its form already, so no letter goes beside it now.'
   }
   if (!request || request.state === 'draft') {
     // No letter yet: send the deletion request first, so the refusal answers something on file.
@@ -426,7 +436,7 @@ export function knownAs(listing: AgentListing, details: SearchHintsInput, now: n
 export async function stopOnPick(turn: Turn, site: PeopleSearchSite, listingId: string, pick: Extract<PickCheck, { ok: false }>, submitted: boolean): Promise<ToolRun> {
   const s = turn.store
   await s.setListingStatus!(turn.userId, listingId, 'manual', { needs: 'pick', retryAt: null, ...(submitted ? { submittedAt: turn.now, confirmMailAt: null } : {}) })
-  const taskId = await s.addTask(turn.userId, { ref: null, ...handoffTask('pick', site, { sent: submitted }) })
+  const taskId = await s.addTask(turn.userId, { ref: null, ...handoffTask('pick', await siteForCard(turn, site), { sent: submitted }) })
   await s.setListingTask!(turn.userId, listingId, taskId)
   const what = { ambiguous: `more than one record on ${site.name} could be you`, mismatch: `the record chosen on ${site.name} could not be confirmed as yours`, not_reported: `nothing shows which record ${site.name}'s form acted on` }[pick.reason]
   await s.addEvent(turn.userId, {
@@ -468,7 +478,7 @@ const peopleSearchOptOut = browserTool({
 
     /** One clear task, one action, linked to the listing (its answer is applied by the API). */
     const handOff = async (reason: ListingNeeds) => {
-      const taskId = await turn.store.addTask(turn.userId, { ref: null, ...handoffTask(reason, site, { sent: mayHaveGoneOut(listing) || secondTry }) })
+      const taskId = await turn.store.addTask(turn.userId, { ref: null, ...handoffTask(reason, await siteForCard(turn, site), { sent: mayHaveGoneOut(listing) || secondTry }) })
       await s.setListingTask!(turn.userId, listingId, taskId)
       await turn.store.addEvent(turn.userId, { actor: 'agent', kind: 'ps_handoff', ref: null, summary: `${site.name}'s opt-out needs you (it needs ${NEEDS_LABEL[reason]}).`, data: { listingId, siteId: site.id, reason } })
     }
@@ -511,7 +521,7 @@ const peopleSearchOptOut = browserTool({
     const values = optOutValues(turn.profile, listing.listingUrl, site, hints)
     // What the approved listing showed, so the right record is recognised where the form lists several. Never typed.
     const identify = identifyFacts(listing)
-    const url = optOutTarget(site)
+    const url = await siteFormUrl(turn, site)
     const tries: FillResult[] = []
     /** The check of the last run that may have been sent: what the page behind the site's link must show later. */
     let lastPick: PickCheck | null = null

@@ -25,6 +25,7 @@ import { createOpsStore, type OpsStore } from './ops.ts'
 import { createCaseStore, lockCase, stopForConsent, type CaseStore } from './cases.ts'
 import { createRetentionStore, type RetentionStore } from './retention.ts'
 import { createBackfillStore, type BackfillStore } from './backfill.ts'
+import { forgetPlaybookWitness } from './playbook.ts'
 
 /** Where raw mail and screenshots go: a local folder in dev/self, S3 in cloud. Contents arrive already encrypted. */
 export interface FileStore {
@@ -251,10 +252,12 @@ export interface AppStore extends Store, HouseholdStore, PeopleSearchStore, Bill
   /** The id of the newest stored mail that came in for a request (or a `ps-…` ref). Reads no message text. */
   latestInboundId(userId: string, ref: string): Promise<string | null>
   lastOutbound(userId: string, ref: string): Promise<StoredMessage | null>
+  /** The addresses the letters of one request went to, by Message-ID (without its angle brackets), the first letter first. */
+  letterAddresses(userId: string, ref: string): Promise<Map<string, string>>
   // form runs, tasks, events
   listFormRuns(userId: string, ref: string): Promise<StoredFormRun[]>
   /** Every web form run for a customer, oldest first (the agent's retry ladder). */
-  formAttempts(userId: string): Promise<{ ref: string; outcome: FillResult['outcome']; at: number; kind: 'form' | 'confirm'; startUrl: string | null; finalUrl: string | null; submitPressed: boolean; missing: string[]; reason: string | null }[]>
+  formAttempts(userId: string): Promise<{ id: string; ref: string; outcome: FillResult['outcome']; at: number; kind: 'form' | 'confirm'; startUrl: string | null; finalUrl: string | null; submitPressed: boolean; missing: string[]; reason: string | null }[]>
   /**
    * This profile's latest browser runs in a row (forms, confirmation links, people-search opt-outs) that our own side
    * could not run. A job that merely hung (`abandoned`, `timeout_before_start`) is passed over: that is one page.
@@ -400,6 +403,7 @@ export function createStore(db: Db, options: StoreOptions): AppStore {
     if (row.extendedUntil != null) r.extendedUntil = row.extendedUntil
     if (row.heldAt != null) r.heldAt = row.heldAt
     if (row.emailDead) r.emailDead = true
+    if (row.deadAddress) r.deadAddress = cipher.decrypt(row.deadAddress)
     if (row.verify) r.verify = row.verify
     if (row.stuckReason != null) r.stuckReason = row.stuckReason as StuckReason
     if (row.retryFrom != null) r.retryFrom = row.retryFrom
@@ -427,6 +431,7 @@ export function createStore(db: Db, options: StoreOptions): AppStore {
     extendedUntil: r.extendedUntil ?? null,
     heldAt: r.heldAt ?? null,
     emailDead: r.emailDead ?? false,
+    deadAddress: enc(r.deadAddress),
     verify: r.verify ?? null,
     stuckReason: r.stuckReason ?? null,
     retryFrom: r.retryFrom ?? null,
@@ -986,6 +991,11 @@ export function createStore(db: Db, options: StoreOptions): AppStore {
       return row ? toMessage(row) : null
     },
 
+    async letterAddresses(userId, ref) {
+      const rows = await db.select({ messageId: messages.messageId, to: messages.toAddr }).from(messages).where(and(eq(messages.userId, userId), eq(messages.ref, ref), eq(messages.direction, 'out'))).orderBy(asc(messages.at), asc(messages.id))
+      return new Map(rows.map((r) => [bare(r.messageId), cipher.decrypt(r.to)]))
+    },
+
     async listFormRuns(userId, ref) {
       const rows = await db.select().from(formRuns).where(and(eq(formRuns.userId, userId), eq(formRuns.ref, ref))).orderBy(asc(formRuns.at))
       return rows.map(toFormRun)
@@ -993,7 +1003,7 @@ export function createStore(db: Db, options: StoreOptions): AppStore {
 
     async formAttempts(userId) {
       const rows = await db.select().from(formRuns).where(eq(formRuns.userId, userId)).orderBy(asc(formRuns.at))
-      return rows.map(toFormRun).map((r) => ({ ref: r.ref, outcome: r.outcome, at: r.at, kind: r.kind, startUrl: r.startUrl, finalUrl: r.finalUrl, submitPressed: r.submitPressed, missing: r.missing, reason: r.reason }))
+      return rows.map(toFormRun).map((r) => ({ id: r.id, ref: r.ref, outcome: r.outcome, at: r.at, kind: r.kind, startUrl: r.startUrl, finalUrl: r.finalUrl, submitPressed: r.submitPressed, missing: r.missing, reason: r.reason }))
     },
 
     async browserOutages(userId) {
@@ -1247,6 +1257,9 @@ export function createStore(db: Db, options: StoreOptions): AppStore {
         // What the work cost stays as totals, under no one's id. The key of whoever paid for it stays: the household's
         // shared limit still counts it.
         counts.spendKept = (await tx.update(spend).set({ userId: DELETED_PROFILE, ref: null }).where(eq(spend.userId, userId)).returning({ k: spend.id })).length
+
+        // The playbook is about companies and stays. The hashes that stood for this person in its counts are emptied.
+        counts.playbookKeys = await forgetPlaybookWitness(tx, cipher, userId)
 
         counts.requests = (await tx.delete(requests).where(eq(requests.userId, userId)).returning({ k: requests.ref })).length
         counts.messages = (await tx.delete(messages).where(eq(messages.userId, userId)).returning({ k: messages.id })).length

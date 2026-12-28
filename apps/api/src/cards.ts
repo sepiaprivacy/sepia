@@ -19,6 +19,7 @@ import { COMPLAINT_OPTIONS, SNOOZE_DAYS } from './complaints.ts'
 import { presentHandover } from './case-removal.ts'
 import { isWebQuestion, WEB_ANSWERS } from './investigator.ts'
 import { awaitsApproval, optOutsAwaitingApproval } from './people-search.ts'
+import { siteFormLink } from './playbook.ts'
 import { getSite } from './sites.ts'
 import type { Vars } from './tenancy.ts'
 import { BROKERS } from './views.ts'
@@ -103,11 +104,12 @@ async function present(deps: Deps, profileId: string, task: Task, ctx: CardConte
       say(hand.outcomes)
       return out
     }
-    const optOut = site && site.optOutUrl !== 'unknown' ? httpsOnly(site.optOutUrl) : null
     if (task.kind === 'verify_email') {
       out.messageId = await ctx.latestInbound(`${PS_REF_PREFIX}${listing.id}`)
       say({ [LISTING_ANSWERS.done]: `Sepia records that you confirmed the removal with ${name}. A later scan checks whether the listing is gone.` })
     } else {
+      const form = site && (await siteFormLink(deps, site))
+      const optOut = form ? httpsOnly(form) : null
       out.link = optOut ? { label: `Open ${name}'s opt-out page`, url: optOut } : null
       say({ [LISTING_ANSWERS.done]: `Sepia records that you sent ${name}'s opt-out yourself. A later scan checks whether the listing is gone.` })
     }

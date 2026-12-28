@@ -26,6 +26,7 @@ import { investigatorFor, investigatorStop } from './investigator.ts'
 import { listingPageLine, listingPageState, pageIsAway, samePage, type PageState } from './people-search-proof.ts'
 import { ANSWERED, awaitsApproval, MAX_LISTINGS, scanMayUseAi, searchWithRetry, SENT, stillUp } from './people-search.ts'
 import { TURN_EXPIRE_SECONDS } from './jobs.ts'
+import { siteAsKnown, takesLetters } from './playbook.ts'
 import { withLock } from './runtime.ts'
 import { getSite } from './sites.ts'
 import type { Deps } from './wiring.ts'
@@ -170,7 +171,7 @@ export async function letterJob(deps: Deps, job: ClaimedIntent): Promise<IntentR
   if (no) return no
   const site = getSite(job.siteId!)!
   const customer = await store.getCustomer(userId)
-  const broker = customer?.jurisdiction ? letterBrokerFor(site, customer.jurisdiction) : undefined
+  const broker = customer?.jurisdiction ? letterBrokerFor(site, customer.jurisdiction, await takesLetters(deps)) : undefined
   if (!broker) return ended('no_address', 'the company has no address for letters')
   let r: RemovalEnd | undefined
   let approved = false
@@ -321,7 +322,7 @@ export async function handOverRemovalJob(deps: Deps, job: ClaimedIntent, c: Case
   if ((await removalStanding(deps, userId)).state !== 'on') return { status: 'put_back', outcome: 'removal_waits', retryAt: Date.now() + 15 * MINUTE }
   const blocker = siteNeeds(site)
   const needs = blocker === 'phone' || blocker === 'account' ? blocker : 'site'
-  const card = handoffTask(needs, site, { sent: mayHaveGoneOut(listing) })
+  const card = handoffTask(needs, await siteAsKnown(deps, site), { sent: mayHaveGoneOut(listing) })
   const also = coveredWith(site).filter((s) => c.listings.some((l) => l.siteId === s.id && l.approved && l.status !== 'removed')).map((s) => s.name)
   const id = await store.addTask(userId, { ref: null, ...card, body: also.length ? `${card.body} The company says one request there also covers ${also.join(' and ')}.` : card.body })
   await store.setListingStatus(userId, listing.id, 'manual', { needs, retryAt: null })
@@ -424,7 +425,7 @@ export async function presentHandover(deps: Deps, userId: string, task: Task, li
     if (!site || !profile) return null
     const values = optOutValues(profile, listing.listingUrl, site, site.formRequires ? await deps.store.getSearchHints(userId) : {})
     return {
-      link: { label: `Open ${site.name}'s removal form`, url: optOutTarget(site) },
+      link: { label: `Open ${site.name}'s removal form`, url: optOutTarget(await siteAsKnown(deps, site)) },
       handover: { links: [{ label: 'See the listing', url: listing.listingUrl }], values: VALUE_LABELS.flatMap(([k, label]) => (values[k] ? [{ label, value: values[k] }] : [])), paste: null },
       outcomes: {
         [LISTING_ANSWERS.done]: `We note that you sent it, watch for ${site.name}'s email and check the listing in a few days.`,

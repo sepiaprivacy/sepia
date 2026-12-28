@@ -70,6 +70,26 @@ describe('the opt-out form', () => {
     }
   })
 
+  it('known steps of a form open no closed door: it turned us away for another of their listings, or for this one', async () => {
+    const recipesFor = async () => ({ recipes: [{ id: 'pbr_1', recipe: {} as never }], company: [] })
+    const playbook = { read: async () => null, note: async () => ({ ok: false as const, why: 'learning_off' as const, say: '' }), routes: async () => new Map(), began: async () => {}, planOf: async () => null, recipesFor }
+    const s = setup(undefined, {})
+    const work = createRemovalWork({ store: s.store, mail: s.mail, browser: s.browser, env: s.env, harness: s.model.harness, brokers: s.brokers, now: s.now, playbook })
+    const other = s.store.addListing(USER, { siteId: 'usphonebook', listingUrl: `${URL}2`, name: 'Jordan Lee', status: 'confirmed', approved: true })
+    let keys = 0
+    const send = () => work.optOut({ userId: USER, listingId: s.id, begin: async () => (keys++, { ok: true, key: 'k' }) })
+    await s.store.noteForm!(USER, other, { closedAt: s.now() })
+    expect(await send()).toMatchObject({ status: 'failed', outcome: 'form_shut' })
+    await s.store.noteForm!(USER, s.id, { closedAt: s.now() })
+    s.advance(400 * 86_400_000)
+    expect(await send()).toMatchObject({ outcome: 'form_shut' })
+    expect([keys, s.browser.calls.length]).toEqual([0, 0])
+    // With the door open they go along.
+    s.listing().formClosedAt = null
+    await send()
+    expect(s.browser.calls[0]!.recipes).toHaveLength(1)
+  })
+
   it('a run on another record is stopped, not counted, and the person is asked which one is theirs', async () => {
     const s = setup(() => ({ outcome: 'submitted', fitting: 2 }))
     expect(await s.work.optOut({ userId: USER, listingId: s.id, begin })).toMatchObject({ status: 'failed', outcome: 'record_unclear', submission: 'sent' })

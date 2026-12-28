@@ -4,7 +4,7 @@ import { CHECK_REASON, count, FAILED, nf, plain, startOfDay } from './words'
 // What happened, as lines a person can read: on a site, for a customer, and everywhere.
 
 /** Text with the links in it. */
-export type Piece = string | { customer: number; /** Only the number: the word stands before it. */ bare?: true } | { site: string; name: string }
+export type Piece = string | { customer: number; /** Only the number: the word stands before it. */ bare?: true } | { site: string; name: string } | { company: string; name: string }
 export interface Line {
   at: number
   say: Piece[]
@@ -152,13 +152,16 @@ const ACTION: Record<AdminAction, [string, string, string]> = {
   letters_held: ['put all letters on hold', 'tried to put all letters on hold', ', which was refused'],
   letters_resumed: ['let the letters go again', 'tried to let the letters go again', ', which was refused'],
   site_check: ['checked', 'asked for a check of', ', which could not run then'],
+  playbook_told: ['wrote something down about', 'tried to write something down about', ', which was not taken'],
+  playbook_approved: ['approved something about', 'tried to approve something about', ', which was not possible'],
+  playbook_declined: ['said no to something about', 'tried to say no to something about', ', which was not possible'],
 }
 const END: Record<Exclude<AdminActionRow['outcome'], 'done' | 'refused'>, string> = { asked: ', and how it ended is not on record', not_found: ', which was not found', failed: ', and it went wrong' }
 
 /** `me`: the address of whoever looks at it. */
 export function actionLine(r: AdminActionRow, siteName: (key: string) => string, me?: string | null): Line {
   const [done, not, refused] = ACTION[r.action]
-  const about: Piece[] = r.customer !== null ? [' ', { customer: r.customer }] : r.site ? [' ', { site: r.site, name: siteName(r.site) }] : r.action.startsWith('letters') ? [] : [' nobody we know']
+  const about: Piece[] = r.customer !== null ? [' ', { customer: r.customer }] : r.site ? [' ', r.action.startsWith('playbook_') ? { company: r.site, name: r.siteName ?? siteName(r.site) } : { site: r.site, name: siteName(r.site) }] : r.action.startsWith('letters') ? [] : [' nobody we know']
   return { at: r.at, say: [`${r.who.toLowerCase() === me?.toLowerCase() ? 'You' : r.who} ${r.outcome === 'done' ? done : not}`, ...about, ...(r.outcome === 'done' ? [] : [r.outcome === 'refused' ? refused : END[r.outcome]]), '.'], ...(r.reason ? { note: `“${r.reason}”` } : {}) }
 }
 
@@ -200,6 +203,7 @@ export const TOPICS: { word: string; also?: string[]; kinds: string[] }[] = [
   { word: 'stuck', kinds: ['request_stuck'] },
   { word: 'checks', kinds: ['site_check'] },
   { word: 'addresses', kinds: ['email_revealed', 'reply_address_dead'] },
+  { word: 'playbook', kinds: RE(ADMIN_ACTIONS, /^playbook/) },
   { word: 'done here', also: ['admin', 'opened', 'what we did'], kinds: [...ADMIN_ACTIONS] },
 ]
 /** Those worth a link under the search field. */

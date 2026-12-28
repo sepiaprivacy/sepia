@@ -43,6 +43,7 @@ import { removalAccess, sharedLimitOf } from './billing.ts'
 import { pictureCache } from './app-version.ts'
 import { allowOtherNames, allowRemoval, allowSearch, type Refusal } from './identity.ts'
 import { listingPageLine, listingPageState, pagesShowManyNamesakes, samePage } from './people-search-proof.ts'
+import { siteAsKnown, siteFormLink } from './playbook.ts'
 import { isReviewProfile } from './review-ids.ts'
 import { applyLookAnswer, wakeCase } from './case-removal.ts'
 import { caseChanged, openRound, roomForRound } from './case-work.ts'
@@ -1027,7 +1028,7 @@ async function approveForRemoval(deps: Deps, userId: string, listing: ListingRec
   }
   if (blocker) {
     await store.setListingStatus(userId, listing.id, 'manual', { needs: blocker, retryAt: null })
-    const taskId = await store.addTask(userId, { ref: null, ...handoffTask(blocker, site) })
+    const taskId = await store.addTask(userId, { ref: null, ...handoffTask(blocker, await siteAsKnown(deps, site)) })
     await store.setListingTask(userId, listing.id, taskId)
     await store.addEvent(userId, { actor: 'system', kind: 'ps_handoff', ref: null, summary: `${site.name}'s opt-out needs ${NEEDS_LABEL[blocker]}, which Sepia cannot do for you yet.`, data: { listingId: listing.id, siteId: site.id, reason: blocker } })
     return
@@ -1037,7 +1038,7 @@ async function approveForRemoval(deps: Deps, userId: string, listing: ListingRec
   const missing = mode === 'dry_run' || deps.env.auditOnly ? null : missingBirthDetail(site, await store.getSearchHints(userId))
   if (missing) {
     await store.setListingStatus(userId, listing.id, 'manual', { needs: missing, retryAt: null })
-    const taskId = await store.addTask(userId, { ref: null, ...handoffTask(missing, site) })
+    const taskId = await store.addTask(userId, { ref: null, ...handoffTask(missing, await siteAsKnown(deps, site)) })
     await store.setListingTask(userId, listing.id, taskId)
     await store.addEvent(userId, { actor: 'system', kind: 'ps_handoff', ref: null, summary: `${site.name} won't remove your listing without ${NEEDS_LABEL[missing]}. Add it and your agent finishes the removal${(await removalAccess(deps, userId)).removal ? '' : ' once you have a plan'}.`, data: { listingId: listing.id, siteId: site.id, reason: missing } })
     return
@@ -1416,7 +1417,7 @@ async function recordDryRunPlan(deps: Deps, userId: string, listing: ListingReco
     outcome: 'blocked',
     finalUrl: null,
     screenshot: null,
-    notes: `Dry run: would open ${optOutTarget(site)} and submit its opt-out for this listing with your name, location and your Sepia mailbox${site.confirmation === 'email_link' ? ', then open the confirmation link it emails' : ''}. Nothing was submitted.`,
+    notes: `Dry run: would open ${optOutTarget(await siteAsKnown(deps, site))} and submit its opt-out for this listing with your name, location and your Sepia mailbox${site.confirmation === 'email_link' ? ', then open the confirmation link it emails' : ''}. Nothing was submitted.`,
     steps: 0,
     model: 'dry-run',
     seconds: 0,
@@ -1598,6 +1599,9 @@ export async function buildPeopleSearchReport(deps: Deps, userId: string): Promi
 
   // The last scan was the free audit, and a plan has started since: the full scan comes with the next daily run.
   const fullScanComes = scan?.trigger === 'audit' && (await removalAccess(deps, userId)).removal && (await scanMayUseAi(deps, userId, { quiet: true }))
+  // Where the app offers the person the site's form themselves, it is the one that works now, as on a card.
+  const offered = new Set(listings.flatMap((l) => (['confirmed', 'manual', 'failed', 'id_refused'].includes(l.status) ? [l.siteId] : [])))
+  const forms = new Map(await Promise.all(sitesOf(userId).filter((s) => offered.has(s.id)).map(async (s) => [s.id, await siteFormLink(deps, s)] as const)))
   const sites: PeopleSearchSiteRow[] = sitesOf(userId)
     .filter((s) => s.active)
     .map((site) => {
@@ -1662,7 +1666,7 @@ export async function buildPeopleSearchReport(deps: Deps, userId: string): Promi
         ours: isOurs(r?.reason),
         latest,
         manualOptOut: !optOutAutomatable(site),
-        optOutUrl: site.optOutUrl === 'unknown' ? null : site.optOutUrl,
+        optOutUrl: forms.has(site.id) ? forms.get(site.id)! : site.optOutUrl === 'unknown' ? null : site.optOutUrl,
         listings: mine.map(toListing),
       }
     })

@@ -5,15 +5,16 @@
 //   restarting ends access, whatever sessions there are.
 // - Everybody else gets the answer of a path that does not exist, so nobody can tell from it whether there is a panel or who
 //   is on the list. One exception: somebody on the list with an older sign-in is asked to sign in again.
-// - It only reads, except for two things: the hold on letters and "check this site now".
-// - Opening a customer, asking for an address and both actions are written to the permanent admin log. For the first two the
+// - It only reads, except for three things: the hold on letters, "check this site now", and what counts in the playbook.
+// - Opening a customer, asking for an address and all three actions are written to the permanent admin log. For the first two the
 //   line is written before the answer leaves; when it cannot be written there is no answer.
 
-import { ADMIN_ACTIONS, ADMIN_LOG_KINDS, ADMIN_SESSION_HOURS, ADMIN_SIGN_IN_AGAIN, AdminActivityQuery, AdminCustomerNumber, AdminCustomersQuery, AdminLettersInput, AdminOverviewQuery, AdminReasonInput, AdminSitesQuery, type AdminAccess, type AdminAction, type AdminActionRow, type AdminActivity, type AdminCustomerEmail, type AdminLetters, type AdminOverview, type AdminSiteCheckStarted } from '@sepia/contracts'
+import { ADMIN_ACTIONS, ADMIN_LOG_KINDS, ADMIN_SESSION_HOURS, ADMIN_SIGN_IN_AGAIN, AdminActivityQuery, AdminCustomerNumber, AdminCustomersQuery, AdminLettersInput, AdminOverviewQuery, AdminPlaybookDecideInput, AdminPlaybookTellInput, AdminReasonInput, AdminSitesQuery, type AdminAccess, type AdminAction, type AdminActionRow, type AdminActivity, type AdminCustomerEmail, type AdminLetters, type AdminOverview, type AdminPlaybookTold, type AdminSiteCheckStarted } from '@sepia/contracts'
 import { readConfig } from '@sepia/agent'
 import { createAdminStore, createCipher, heartbeatKey, type AdminStore } from '@sepia/db'
 import type { Context, Hono, MiddlewareHandler } from 'hono'
 import { adminCustomer, adminCustomers, adminMoney, toLogRow } from './admin-customers.ts'
+import { adminPlaybook, adminPlaybookCompany, companyName, decidePlaybook, isCompanyKey } from './admin-playbook.ts'
 import { adminSite, adminSites, isSiteKey } from './admin-sites.ts'
 import { errorsSince } from './log.ts'
 import { mailRefused } from './mail-watch.ts'
@@ -122,7 +123,7 @@ export function adminRoutes(app: Hono<Vars>, deps: Deps, opts: { originAllowed: 
     const start = now - (now % DAY)
     // The reader's own day, wherever they are. Older than that is no "today".
     const since = q.data.since !== undefined && q.data.since <= now && q.data.since > now - 26 * HOUR ? q.data.since : start
-    const [state, today, mailed, list, backup, todayUsd, waits] = await Promise.all([letters(), admin.today(since), store.mailSent(), alerts(now), store.getOpsState(heartbeatKey(HEARTBEAT.backup)), store.spentByAllSince(start), store.waitingOnOperator()])
+    const [state, today, mailed, list, backup, todayUsd, waits, waiting] = await Promise.all([letters(), admin.today(since), store.mailSent(), alerts(now), store.getOpsState(heartbeatKey(HEARTBEAT.backup)), store.spentByAllSince(start), store.waitingOnOperator(), deps.playbook.waiting()])
     const { letters: sent, lettersFailed, lastLetterAt, ...counts } = today
     const stop = readConfig(env.raw).caps.globalDayUsd
     return c.json({
@@ -133,6 +134,7 @@ export function adminRoutes(app: Hono<Vars>, deps: Deps, opts: { originAllowed: 
       backup: { lastGoodAt: typeof backup?.value.okAt === 'number' ? backup.value.okAt : null, failed: backup?.value.ok === false },
       waits: { stuck: waits.stuck, gaveUp: waits.failedListings },
       today: counts,
+      playbook: { waiting },
       ai: { todayUsd, stopUsd: stop > 0 ? stop : null },
     } satisfies AdminOverview)
   })
@@ -167,6 +169,54 @@ export function adminRoutes(app: Hono<Vars>, deps: Deps, opts: { originAllowed: 
     if (how === 'busy') return c.json({ error: 'site_check_busy', message: 'Another site is being checked. Try again in a minute.' }, 409)
     if (how === 'browsers_busy') return c.json({ error: 'browsers_busy', message: 'The browsers are at work for customers, so the site was not visited. Try again in a few minutes.' }, 409)
     return how === 'started' ? c.json({ started: true } satisfies AdminSiteCheckStarted, 202) : notFound(c)
+  })
+
+  // ── the playbook: what is known about companies ──
+  app.get('/api/admin/playbook', async (c) => c.json(await adminPlaybook(deps)))
+  app.get('/api/admin/playbook/:key', async (c) => {
+    const company = await adminPlaybookCompany(deps, c.req.param('key'))
+    return company ? c.json(company) : notFound(c)
+  })
+  const CONFIRM = { error: 'confirm_needed', message: 'Every new letter to this company would go there. Say that you are sure.' }
+  // The words themselves are in the playbook's own history, where they can be erased. This log is for good, so it names the company only.
+  app.post('/api/admin/playbook/:key/facts', async (c) => {
+    const key = c.req.param('key')
+    if (!isCompanyKey(key) || !env.playbook.on) return notFound(c)
+    const about = { site: key }
+    const r = read(c, AdminPlaybookTellInput, await body(c))
+    const sure = r.ok && (r.data.confirm || !r.data.facts.some((f) => f.kind === 'contact_email'))
+    if (!r.ok || !sure) {
+      await note(c, 'playbook_told', 'refused', about)
+      return r.ok ? c.json(CONFIRM, 409) : r.res
+    }
+    await note(c, 'playbook_told', 'asked', about)
+    const refused = await noted(c, 'playbook_told', about, async () => {
+      const value: AdminPlaybookTold['refused'] = []
+      for (const [index, fact] of r.data.facts.entries()) {
+        const told = await deps.playbook.add({ subject: key, ...fact }, { who: c.get('admin')!.email })
+        if (!told.ok) value.push({ index, say: told.say })
+      }
+      return { value, outcome: value.length === r.data.facts.length ? 'refused' : 'done' }
+    })
+    return c.json({ company: (await adminPlaybookCompany(deps, key))!, refused } satisfies AdminPlaybookTold)
+  })
+  app.post('/api/admin/playbook/:key/decisions', async (c) => {
+    const key = c.req.param('key')
+    if (!isCompanyKey(key) || !env.playbook.on) return notFound(c)
+    const given = await body(c)
+    const action = (given as { decision?: unknown } | null)?.decision === 'approve' ? 'playbook_approved' : 'playbook_declined'
+    const about = { site: key }
+    const r = read(c, AdminPlaybookDecideInput, given)
+    if (!r.ok) {
+      await note(c, action, 'refused', about)
+      return r.res
+    }
+    await note(c, action, 'asked', about)
+    const how = await noted(c, action, about, async () => {
+      const value = await decidePlaybook(deps, key, r.data, c.get('admin')!.email)
+      return { value, outcome: value === 'confirm' ? 'refused' : value }
+    })
+    return how === 'done' ? c.json(await adminPlaybookCompany(deps, key)) : how === 'confirm' ? c.json(CONFIRM, 409) : c.json({ error: 'gone', message: 'That is not there any more. Load the page again.' }, 409)
   })
 
   // ── customers ──
@@ -223,7 +273,10 @@ export function adminRoutes(app: Hono<Vars>, deps: Deps, opts: { originAllowed: 
     let [t, a] = [0, 0]
     while (rows.length < LINES && (t < trouble.length || a < own.length)) {
       if (a >= own.length || (t < trouble.length && trouble[t]!.at >= own[a]!.at)) rows.push({ log: 'trouble', ...toLogRow(trouble[t++]!) })
-      else rows.push({ log: 'admin', ...(own[a++] as AdminActionRow) })
+      else {
+        const row = own[a++] as AdminActionRow
+        rows.push({ log: 'admin', ...row, ...(row.site && row.action.startsWith('playbook_') ? { siteName: companyName(row.site) } : {}) })
+      }
     }
     const more = t < trouble.length || a < own.length
     const [lastTrouble, lastOwn] = [trouble[t - 1], own[a - 1]]

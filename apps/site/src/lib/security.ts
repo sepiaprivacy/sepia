@@ -12,7 +12,7 @@ export const encrypted: { what: string; where: string }[] = [
   { what: 'The name you signed your authorization with, the exact text you signed, and the IP address and browser recorded with the signature', where: 'packages/db/src/store.ts (authorization), packages/db/src/account.ts (authorization_records)' },
   { what: 'If you act for someone else: the statement you agreed to, and the IP address recorded with it', where: 'packages/db/src/people-search.ts (dependent_attestations)' },
   { what: 'Optional matching details: birth year or date, other names, past cities, relatives’ names, whether a relative has the same name (and their birth year), phone numbers', where: 'packages/db/src/people-search.ts (hints)' },
-  { what: 'The subject and text of every letter and every reply, the from and to addresses of each message, the address a broker asked us to reply to, the names of attached files, and the line the agent quoted from a reply', where: 'packages/db/src/store.ts (messages, requests)' },
+  { what: 'The subject and text of every letter and every reply, the from and to addresses of each message, the address a broker asked us to reply to, the mailbox of a broker that bounced, the names of attached files, and the line the agent quoted from a reply', where: 'packages/db/src/store.ts (messages, requests)' },
   { what: 'Confirmation links a broker sent', where: 'packages/db/src/store.ts (requests.links)' },
   { what: '“Needs you” cards and your answers', where: 'packages/db/src/store.ts (tasks)' },
   { what: 'The activity log: each line and the detail kept with it', where: 'packages/db/src/store.ts (events)' },

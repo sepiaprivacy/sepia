@@ -3,6 +3,7 @@ import type { FillResult } from '@sepia/contracts'
 import { brokers as registry } from '@sepia/broker-data'
 import { checkPick, envPeopleSearchMode, effectiveMode, identifyFacts, OPT_OUT_BACKOFF_MS, OPT_OUT_ROUNDS, optOutValues, searchFor, searchVariants, splitName } from '../src/people-search.ts'
 import { getSite, peopleSearchSites } from '@sepia/broker-data/people-search'
+import { newRequest } from '@sepia/core'
 import { createAgentRunner } from '../src/index.ts'
 import { createBrokerDirectory } from '../src/brokers.ts'
 import { linksIn } from '../src/tools.ts'
@@ -367,6 +368,21 @@ describe('people_search_opt_out', () => {
     expect(toSpokeo.length).toBe(2) // the deletion request, then the refusal to send ID
     expect(request.dueAt).toBeGreaterThan(s.now())
     expect(s.store.events.some((e) => e.kind === 'ps_id_refused' && (e.data as { escalated: boolean }).escalated)).toBe(true)
+  })
+
+  it('an ID demand brings no letter while the company may have got the same request through its own form', async () => {
+    const spokeo = registry.find((b) => b.domains.includes('spokeo.com'))!
+    const s = setup({ fill: () => ({ outcome: 'needs_id' }) })
+    const runner = createAgentRunner({ store: s.store, mail: s.mail, browser: s.browser, env: s.env, harness: s.model.harness, brokers: createBrokerDirectory([...BROKERS, spokeo]), now: s.now })
+    s.store.modes.set(USER, 'auto')
+    await s.store.saveRequest(USER, newRequest('req-aaaa0001', spokeo.id, 'us-ca', 'form'))
+    await s.store.addFormRun(USER, 'req-aaaa0001', { outcome: 'unconfirmed', submitPressed: true, finalUrl: null, screenshot: null, notes: '', steps: 1, model: 'm', seconds: 1 }, { url: 'https://www.spokeo.com/form', jobKey: 'k' })
+    s.model.queue(call('people_search_opt_out', { listingId: withListing(s) }))
+    await runner.runTurn(USER, { type: 'tick' })
+    expect(s.store.listings[0]).toMatchObject({ status: 'id_refused' })
+    expect(s.mail.sent).toEqual([])
+    expect((await s.store.listRequests(USER)).find((r) => r.brokerId === spokeo.id)).toMatchObject({ state: 'draft', channel: 'form' })
+    expect(s.store.events.filter((e) => e.kind === 'ps_id_refused')).toMatchObject([{ data: { escalated: false } }])
   })
 
   it('an ID demand with no law to press is recorded and dropped, silently for the customer', async () => {

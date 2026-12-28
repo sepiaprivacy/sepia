@@ -97,6 +97,8 @@ export interface Env {
   updates: { on: boolean; allow: string[] }
   /** INVESTIGATOR and WEB_SEARCH: the lead that works a case step by step, and its searches on the web (investigator.ts). */
   investigator: InvestigatorEnv
+  /** PLAYBOOK: agents read what is known about each company. PLAYBOOK_LEARN: customers' cases add to it (playbook.ts). */
+  playbook: { on: boolean; learn: boolean }
   /** OUTBOUND_PAUSED=1: hold every outgoing letter and form while inbound mail keeps arriving (ops.ts). */
   outboundPaused: boolean
   /** Retention periods in days (retention.ts, docs/retention.md). */
@@ -199,6 +201,17 @@ export function investigatorEnv(raw: NodeJS.ProcessEnv): InvestigatorEnv {
       gapSeconds: whole(raw.WEB_SEARCH_GAP_SECONDS, 45, 0, 3600),
     },
   }
+}
+
+/** PLAYBOOK and PLAYBOOK_LEARN. A word that is not known is refused: learning must not start, or stop, by a typo. */
+export function playbookEnv(raw: NodeJS.ProcessEnv, mode: Env['mode']): Env['playbook'] {
+  const word = (name: string, value: string | undefined, fallback: boolean) => {
+    const v = value?.trim().toLowerCase()
+    if (v && v !== 'on' && v !== 'off') throw new Error(`${name} must be on or off (got ${value})`)
+    return v ? v === 'on' : fallback
+  }
+  const on = word('PLAYBOOK', raw.PLAYBOOK, true)
+  return { on, learn: word('PLAYBOOK_LEARN', raw.PLAYBOOK_LEARN, mode === 'cloud') && on }
 }
 
 export function loadEnv(raw: NodeJS.ProcessEnv = process.env): Env {
@@ -367,6 +380,7 @@ export function loadEnv(raw: NodeJS.ProcessEnv = process.env): Env {
     mailPlanPerMonth: Math.max(0, Math.floor(Number(raw.MAIL_PLAN_PER_MONTH?.trim()) || 0)),
     updates: { on: raw.CUSTOMER_UPDATES?.trim() ? on(raw.CUSTOMER_UPDATES) : mode !== 'cloud', allow: list(raw.UPDATES_ALLOW) },
     investigator: investigatorEnv(raw),
+    playbook: playbookEnv(raw, mode),
     outboundPaused: /^(on|1|true|yes)$/i.test(raw.OUTBOUND_PAUSED?.trim() ?? ''),
     retention: { rejectedListingDays: days(raw.RETENTION_REJECTED_LISTING_DAYS, 7), resultsScreenshotDays: days(raw.RETENTION_RESULTS_SCREENSHOT_DAYS, 30) },
     review: reviewEmail ? { email: reviewEmail, key: reviewKey } : null,

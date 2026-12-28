@@ -5,7 +5,7 @@
 // the request as it was, so the next run tries again and a later letter never says "I sent a reminder" when none went.
 
 import type { MailDriver, Store, Task } from '@sepia/contracts'
-import { law, letter, letterRecipient, regulatorIn, transition, type Broker, type Effect, type LetterKind, type Request, type Transition } from '@sepia/core'
+import { law, letter, letterRecipient, regulatorIn, transition, type Broker, type Effect, type LetterKind, type Request, type SayLine, type Transition } from '@sepia/core'
 
 export type AgentProfile = NonNullable<Awaited<ReturnType<Store['getProfile']>>>
 
@@ -32,6 +32,8 @@ export interface EffectContext {
    */
   before?: Request
   now: number
+  /** One more sentence for a reminder or final notice to this company, from the fixed list (core letters.ts). */
+  say?: SayLine | null
   /**
    * True while the model is running this turn: a `form` effect is left for the model's `fill_form` call. When false
    * (deadline handling, API-side transitions), a wake-up is scheduled so an agent turn picks the form up.
@@ -96,7 +98,7 @@ async function threadOf(ctx: EffectContext): Promise<string | undefined> {
 export async function sendLetter(ctx: EffectContext, kind: LetterKind): Promise<{ messageId: string; request: Request }> {
   const first = kind === 'request' ? undefined : await threadOf(ctx)
   const post = async (request: Request) => {
-    const l = letter({ kind, profile: ctx.profile, broker: ctx.broker, request, now: ctx.now })
+    const l = letter({ kind, profile: ctx.profile, broker: ctx.broker, request, now: ctx.now, ...(ctx.say && (kind === 'reminder' || kind === 'final_notice') ? { say: ctx.say } : {}) })
     const replyingTo = kind === 'request' ? undefined : request.replyMessageId ?? first
     const references = [first, request.replyMessageId].filter((id): id is string => !!id)
     const mail = { from: l.from, to: l.to, subject: l.subject, text: l.body, ...(replyingTo ? { inReplyTo: replyingTo, references: [...new Set(references)] } : {}) }
@@ -144,7 +146,7 @@ export function isLettersWait(err: unknown): boolean {
 
 /** The broker's address does not accept mail: its web form next, or nothing left to try. */
 export function brokerHasForm(broker: Broker): boolean {
-  return !!(broker.privacyUrl ?? broker.website)
+  return !!(broker.formUrl ?? broker.privacyUrl ?? broker.website)
 }
 
 /**
@@ -168,7 +170,8 @@ export async function bounceRequest(ctx: EffectContext, detail: string, recipien
   // The listed address bounced, but the broker answers from another one that works: nothing to change.
   if (recipient && request.replyTo && !sameAddress(recipient, request.replyTo)) return null
   if (request.state === 'form_needed') return null
-  const t = transition(request, { type: 'bounced', at: ctx.now, hasForm: brokerHasForm(broker) })
+  const address = recipient ?? (request.emailDead ? undefined : broker.email) ?? request.replyTo
+  const t = transition(request, { type: 'bounced', at: ctx.now, hasForm: brokerHasForm(broker), ...(address ? { address } : {}) })
   if (t.request === request) return null
   await store.saveRequest(userId, t.request)
   const next = t.request.state === 'form_needed' ? 'Trying their web form instead.' : 'There is no other way to reach them, so the request is closed.'

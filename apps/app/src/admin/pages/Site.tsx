@@ -4,7 +4,7 @@ import type { AdminSiteDetail } from '@sepia/contracts'
 import { ApiImage } from '../../components/ApiImage'
 import { config } from '../../lib/config'
 import { address, admin } from '../client'
-import { A, Button, Out, Page, Section, Timeline, Trouble, useAdmin } from '../parts'
+import { A, Button, companyAt, Out, Page, Section, Timeline, Trouble, useAdmin } from '../parts'
 import { removalSaid, siteSaid } from '../say'
 import { SiteProof } from '../SiteProof'
 import { isGood, siteLines } from '../timeline'
@@ -78,6 +78,9 @@ export function Site({ id }: { id: string }) {
           </p>
         ) : null}
       </Section>
+      <p className="quiet">
+        <A to={companyAt(s.key)}>What we know about {s.name}</A>
+      </p>
       {failed ? (
         <p className="quiet">
           <A to={`/admin/activity?q=${encodeURIComponent(s.name)}`}>All problems with {s.name}</A>

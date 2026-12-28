@@ -4,7 +4,7 @@
 // draft request for every broker and puts the "approve your first letters" card in the person's queue.
 
 import { randomBytes } from 'node:crypto'
-import { createBrokerDirectory, letterQueue, readConfig } from '@sepia/agent'
+import { createBrokerDirectory, letterQueue, readConfig, withPlaybook } from '@sepia/agent'
 import { brokers, lettersFor, type BrokerRecord } from '@sepia/broker-data'
 import type { LetterPreview } from '@sepia/contracts'
 import { letter, newRef, newRequest, type Request } from '@sepia/core'
@@ -92,7 +92,10 @@ export async function letterPreview(deps: Deps, userId: string): Promise<LetterP
   const perDay = (await removalAccess(deps, userId)).period === 'monthly' ? config.lettersPerDayMonthly : config.lettersPerDay
   const [profile, requests] = await Promise.all([deps.store.getProfile(userId), deps.store.listRequests(userId)])
   if (!profile) return { letter: null, first: [], perDay, total: 0 }
-  const queue = letterQueue(DIRECTORY, requests, profile.jurisdiction)
+  // With what the playbook knows, as the agent sends: a company whose letters get nowhere is asked through its form.
+  const directory = deps.env.playbook.on ? withPlaybook(DIRECTORY, await deps.playbook.routes().catch((err) => (deps.log.error('the playbook could not be read', { err }), undefined))) : DIRECTORY
+  const byForm = new Set((directory.formFirst?.(profile.jurisdiction) ?? []).map((b) => b.id))
+  const queue = letterQueue(directory, requests, profile.jurisdiction).filter((q) => !byForm.has(q.broker.id))
   const row = (id: string, name: string) => ({ id, name, site: brokerSite(BROKERS.get(id)) })
   const head = queue[0]
   // Before the mailbox step there are no drafts yet: the same letter under a reference that only stands in for one.

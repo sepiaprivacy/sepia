@@ -272,6 +272,8 @@ class GuardedTools(Tools):
 		self._sent: list[tuple[str, frozenset[str]]] = []
 		# A search: what its pages printed, link by link, to hold the model's report against (app/printed.py).
 		self.printed: list[Any] = []
+		# A form job: writes down the steps that worked, for the next person (app/record.py).
+		self.recorder: Any = None
 		if own_mode:
 			self.registry.action(
 				'Wait while the person at the computer passes a human check (CAPTCHA) in the visible window. Call this as soon '
@@ -354,6 +356,7 @@ class GuardedTools(Tools):
 		typing = [str(params.get('text', '')) for name, params in action.model_dump(exclude_unset=True).items() if name == 'input' and params]
 		# Which record a click is in has to be read before the click changes the page.
 		blocks = [await self._block_of(params, browser_session) for name, params in action.model_dump(exclude_unset=True).items() if name == 'click' and params] if self._surname else []
+		noted = [await self.recorder.before(name, params, await self._clicked_node(params, browser_session), browser_session) for name, params in action.model_dump(exclude_unset=True).items() if params is not None] if self.recorder else []
 		if self._url_guard is None:
 			result = await super().act(action, browser_session, *args, **kwargs)
 		else:
@@ -365,6 +368,9 @@ class GuardedTools(Tools):
 			for text in typing:
 				self.typed_keys.update(self._keys_of(text))
 			self.clicked.extend(b for b in blocks if b is not None and b not in self.clicked)
+			for write in noted:
+				if write is not None:
+					write()
 		if self._watch:
 			await self.remember_page(browser_session)
 		return result

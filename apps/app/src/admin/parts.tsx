@@ -36,6 +36,8 @@ export const Out = ({ href, children }: { href: string; children?: ReactNode }) 
   )
 
 export const siteAt = (key: string) => `/admin/sites/${encodeURIComponent(key)}`
+/** What is known about a company, whether it is a site we search or a broker we write to. */
+export const companyAt = (key: string) => `/admin/playbook/${encodeURIComponent(key)}`
 export const customerAt = (n: number) => `/admin/customers/${n}`
 
 export function Button({ children, onPress, kind = 'plain', busy, disabled, type = 'button' }: { children: ReactNode; onPress?: () => void; /** `main`: filled. `plain`: outlined. `text`: a quiet one among text. */ kind?: 'main' | 'plain' | 'text'; busy?: boolean; disabled?: boolean; type?: 'button' | 'submit' }) {
@@ -106,7 +108,7 @@ export const Fold = ({ title, open, children }: { title: string; open?: boolean;
 
 /** Text with its links in it. */
 export const Say = ({ of }: { of: readonly Piece[] }) => (
-  <>{of.map((p, i) => (typeof p === 'string' ? p : 'customer' in p ? <A key={i} to={customerAt(p.customer)}>{p.bare ? p.customer : `customer ${p.customer}`}</A> : <A key={i} to={siteAt(p.site)}>{p.name}</A>))}</>
+  <>{of.map((p, i) => (typeof p === 'string' ? p : 'customer' in p ? <A key={i} to={customerAt(p.customer)}>{p.bare ? p.customer : `customer ${p.customer}`}</A> : 'company' in p ? <A key={i} to={companyAt(p.company)}>{p.name}</A> : <A key={i} to={siteAt(p.site)}>{p.name}</A>))}</>
 )
 
 /** What happened, by day in the reader's own time, the newest first. */

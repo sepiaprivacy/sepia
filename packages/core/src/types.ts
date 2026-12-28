@@ -43,6 +43,8 @@ export interface Broker {
   website?: string
   email?: string
   privacyUrl?: string
+  /** The address of its request form, where the playbook knows one that works. It is opened before `privacyUrl`. */
+  formUrl?: string
   /** Domains whose mail we accept as coming from this broker. */
   domains: string[]
   sources: string[]
@@ -175,6 +177,8 @@ export interface Request {
   heldAt?: number
   /** The broker's listed email address bounced for good: nothing more is sent to it. */
   emailDead?: boolean
+  /** The mailbox that bounced: the listed one, or a better one the playbook knew when the letter went out. */
+  deadAddress?: string
   verify?: PendingVerification
   /** Set while `state` is `stuck`. */
   stuckReason?: StuckReason
@@ -214,7 +218,7 @@ export type Event =
    * reply's Message-ID. The caller checks the address; a provisional reply never sets it.
    */
   | { type: 'reply'; at: number; kind: ReplyKind; provisional?: boolean; links?: string[]; replyTo?: string; messageId?: string }
-  | { type: 'bounced'; at: number; hasForm: boolean }
+  | { type: 'bounced'; at: number; hasForm: boolean; address?: string }
   | { type: 'form_submitted'; at: number }
   | { type: 'verified'; at: number }
   /** `canEmail`: the broker has an address we can write to (listed, or one it answered from). Default: the request's channel. */

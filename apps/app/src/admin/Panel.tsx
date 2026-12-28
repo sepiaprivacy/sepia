@@ -9,7 +9,9 @@ import { A, Page } from './parts'
 import { Activity } from './pages/Activity'
 import { Customer } from './pages/Customer'
 import { Customers } from './pages/Customers'
+import { Company } from './pages/Company'
 import { Money } from './pages/Money'
+import { Playbook } from './pages/Playbook'
 import { Site } from './pages/Site'
 import { Sites } from './pages/Sites'
 import { Today } from './pages/Today'
@@ -19,6 +21,7 @@ import { clock, count } from './words'
 const PAGES = [
   ['', 'Today'],
   ['sites', 'Sites'],
+  ['playbook', 'Playbook'],
   ['customers', 'Customers'],
   ['money', 'Money'],
   ['activity', 'Activity'],
@@ -28,10 +31,12 @@ function pageFor([first = '', second, ...more]: string[]): ReactNode {
   if (!more.length) {
     if (second) {
       if (first === 'sites') return <Site key={second} id={second} />
+      if (first === 'playbook') return <Company key={second} id={second} />
       if (first === 'customers') return <Customer key={second} number={second} />
     } else {
       if (first === '') return <Today />
       if (first === 'sites') return <Sites />
+      if (first === 'playbook') return <Playbook />
       if (first === 'customers') return <Customers />
       if (first === 'money') return <Money />
       if (first === 'activity') return <Activity />

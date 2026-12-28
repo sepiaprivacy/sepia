@@ -350,6 +350,7 @@ describe('what it may change', () => {
     'POST /api/people-search/hints', 'POST /api/people-search/scan', 'POST /api/tasks/:id/listing', 'POST /api/profile', 'POST /api/profile/name',
     // The admin panel has a check of its own, before this one: the demo account gets a 404 there (admin.test.ts).
     'POST /api/admin/sites/:key/check', 'POST /api/admin/customers/:number/email', 'POST /api/admin/letters',
+    'POST /api/admin/playbook/:key/facts', 'POST /api/admin/playbook/:key/decisions',
   ]
   const PUBLIC = ['POST /api/auth/sign-in/magic-link', 'POST /api/auth/sign-out', 'POST /api/billing/revenuecat', 'POST /api/inbound/ses', 'POST /api/mail/postmark', 'POST /api/marketing/unsubscribe', 'POST /api/shared', 'POST /api/shared/start', 'POST /api/shared/stop', 'POST /api/updates/stop', 'POST /api/waitlist']
 

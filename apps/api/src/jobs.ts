@@ -27,13 +27,14 @@
 //                       and one waits per person, so ten changes at once are one waking that sees all ten
 //   case-work           a nudge: claim the case jobs that may run now (packages/db cases.ts) and work until there are none
 //   case-tick           every minute: jobs whose worker died, jobs whose time came, rounds nobody woke
+//   playbook-study      the strategist looks at one company after enough requests to it ended (playbook-learn.ts). One at a time
 //   orphan-sweep        delayed, after a deletion: rows a still-running job wrote under a deleted profile (account.ts)
 
 import { PgBoss } from 'pg-boss'
 import type { AgentTrigger } from '@sepia/contracts'
 import type { Logger } from './log.ts'
 
-export const QUEUES = { turn: 'agent-turn', tick: 'agent-tick', wake: 'agent-wake', poll: 'mail-poll', scan: 'people-search-scan', psTick: 'people-search-tick', billing: 'billing-reconcile', billingTick: 'billing-tick', marketing: 'marketing-tick', ops: 'ops-check', siteCheck: 'site-check', retention: 'retention', accountTick: 'account-tick', updates: 'updates-tick', lead: 'case-lead', caseWork: 'case-work', caseTick: 'case-tick', sweep: 'orphan-sweep' } as const
+export const QUEUES = { turn: 'agent-turn', tick: 'agent-tick', wake: 'agent-wake', poll: 'mail-poll', scan: 'people-search-scan', psTick: 'people-search-tick', billing: 'billing-reconcile', billingTick: 'billing-tick', marketing: 'marketing-tick', ops: 'ops-check', siteCheck: 'site-check', retention: 'retention', accountTick: 'account-tick', updates: 'updates-tick', lead: 'case-lead', caseWork: 'case-work', caseTick: 'case-tick', study: 'playbook-study', sweep: 'orphan-sweep' } as const
 export const TICK_CRON = '0 15 * * *' // daily, 15:00 UTC (morning in the US)
 export const PS_TICK_CRON = '0 9 * * *' // daily, 09:00 UTC (night in the US: quiet hours for the sites)
 export const POLL_CRON = '* * * * *'
@@ -98,6 +99,8 @@ export interface JobHandlers {
   caseTick?(): Promise<void>
   /** Case jobs at once. */
   caseWorkers?: number
+  /** Let the strategist look at one company. Given only with a model and PLAYBOOK_LEARN. */
+  study?(subject: string): Promise<void>
   /** Delete rows and files left under profiles that no longer exist. */
   sweepOrphans?(): Promise<void>
   /** User ids the daily tick wakes. */
@@ -118,6 +121,8 @@ export interface Jobs {
   /** Tell idle workers that there are case jobs. */
   nudgeCaseWork(n?: number): Promise<void>
   enqueueReconcile(userId: string): Promise<string | null>
+  /** Wake the strategist for a company. The job names no customer. */
+  enqueueStudy(subject: string): Promise<string | null>
   scheduleWake(userId: string, at: number, trigger: AgentTrigger): Promise<void>
   /** Run the orphan sweep after `delaySeconds`. The job names no profile. */
   scheduleSweep(delaySeconds: number): Promise<void>
@@ -178,6 +183,8 @@ export function createJobs(databaseUrl: string, log: Logger): Jobs {
       // Only nudges: what is to be done, and by whom, is in the case. A lost one is made up for by the tick.
       await ensureQueue(QUEUES.caseWork, { policy: 'standard', retryLimit: 0, retryDelay: 1, expireInSeconds: 3 * 3600, heartbeatSeconds: HEARTBEAT_SECONDS })
       await boss.createQueue(QUEUES.caseTick, { policy: 'singleton', retryLimit: 0, expireInSeconds: 10 * 60 })
+      // Not retried: a company that still has a reason to be looked at is found again by the daily run.
+      await boss.createQueue(QUEUES.study, { policy: 'short', retryLimit: 0, expireInSeconds: 10 * 60 })
       await boss.createQueue(QUEUES.sweep, { policy: 'standard', retryLimit: 2, retryDelay: 300 })
     },
 
@@ -252,6 +259,12 @@ export function createJobs(databaseUrl: string, log: Logger): Jobs {
         const tick = handlers.caseTick
         await boss.work(QUEUES.caseTick, { pollingIntervalSeconds: 10 }, async () => tick())
       }
+      if (handlers.study) {
+        const study = handlers.study
+        await boss.work<{ subject: string }>(QUEUES.study, { batchSize: 1, localConcurrency: 1, pollingIntervalSeconds: 30 }, async ([job]) => {
+          if (job) await study(job.data.subject)
+        })
+      }
       if (handlers.sweepOrphans) {
         const sweep = handlers.sweepOrphans
         await boss.work(QUEUES.sweep, { pollingIntervalSeconds: 30 }, async () => sweep())
@@ -302,6 +315,10 @@ export function createJobs(databaseUrl: string, log: Logger): Jobs {
 
     async enqueueReconcile(userId) {
       return boss.send(QUEUES.billing, { userId }, { singletonKey: userId })
+    },
+
+    async enqueueStudy(subject) {
+      return boss.send(QUEUES.study, { subject }, { singletonKey: subject })
     },
 
     async scheduleWake(userId, at, trigger) {

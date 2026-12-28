@@ -1,4 +1,4 @@
-import { ADMIN_ROUTES, type AdminActivity, type AdminCustomerDetail, type AdminCustomerEmail, type AdminCustomers, type AdminLetters, type AdminLettersInput, type AdminMoney, type AdminOverview, type AdminSiteCheckStarted, type AdminSiteDetail, type AdminSites } from '@sepia/contracts'
+import { ADMIN_ROUTES, type AdminActivity, type AdminCustomerDetail, type AdminCustomerEmail, type AdminCustomers, type AdminLetters, type AdminLettersInput, type AdminMoney, type AdminOverview, type AdminPlaybook, type AdminPlaybookCompany, type AdminPlaybookDecideInput, type AdminPlaybookTellInput, type AdminPlaybookTold, type AdminSiteCheckStarted, type AdminSiteDetail, type AdminSites } from '@sepia/contracts'
 import { ask } from '../api/http'
 import { config } from '../lib/config'
 
@@ -16,6 +16,11 @@ export interface AdminApi {
   /** The same, with the reason. */
   email(number: string, reason: string): Promise<AdminCustomerEmail>
   money(): Promise<AdminMoney>
+  playbook(): Promise<AdminPlaybook>
+  company(key: string): Promise<AdminPlaybookCompany>
+  /** Both are written to the admin log, and to the playbook's own history. */
+  tell(key: string, input: AdminPlaybookTellInput): Promise<AdminPlaybookTold>
+  decide(key: string, input: AdminPlaybookDecideInput): Promise<AdminPlaybookCompany>
   activity(q: Query): Promise<AdminActivity>
   letters(input: AdminLettersInput): Promise<AdminLetters>
 }
@@ -42,6 +47,10 @@ const live: AdminApi = {
   customer: (number) => go('customer', { number }),
   email: (number, reason) => go('customerEmail', { number }, {}, { reason }),
   money: () => go('money'),
+  playbook: () => go('playbook'),
+  company: (key) => go('playbookCompany', { key }),
+  tell: (key, input) => go('playbookTell', { key }, {}, input),
+  decide: (key, input) => go('playbookDecide', { key }, {}, input),
   activity: (q) => go('activity', {}, q),
   letters: (input) => go('letters', {}, {}, input),
 }

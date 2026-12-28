@@ -62,3 +62,6 @@ export { type AccountStore, type AuthorizationRecord, type AuthorizationRecordIn
 export { AccessCodeTaken, normalizeAccessCode, samePersonEmail, type AccessCodeRecord, type AccessCodeStore, type AccessGrantRecord, type AccessPlan, type RedeemResult } from './access-codes.ts'
 export { createAdminStore, type AdminCustomerRow, type AdminStore, type PageTries, type TriedPage, type TroubleRow } from './admin.ts'
 export { afterCheck, createSiteCheckStore, STOPPED_AFTER, type SiteCheckRow, type SiteCheckStore } from './site-checks.ts'
+export { type ApproachStore } from './playbook-approaches.ts'
+export { type RecipeStore } from './playbook-recipes.ts'
+export { createPlaybookStore, PLAYBOOK_SAY, type CatalogFact, type PlaybookOptions, type PlaybookStore } from './playbook.ts'

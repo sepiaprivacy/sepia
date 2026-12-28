@@ -6,7 +6,8 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
-    "./people-search": "./src/people-search.ts"
+    "./people-search": "./src/people-search.ts",
+    "./playbook": "./src/playbook.ts"
   },
   "scripts": {
     "sync": "node --experimental-strip-types src/sync.ts",

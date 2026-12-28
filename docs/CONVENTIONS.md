@@ -95,6 +95,7 @@ that need it.
 | `WEB_SEARCH_ENGINES` | api | The engines in the order they are asked (default `google,startpage`; also `duckduckgo`, `bing`, `brave`, `mojeek`) |
 | `WEB_SEARCHES_PER_ROUND`, `WEB_SEARCH_GAP_SECONDS` | api | Queries per person per round (default 8), and seconds between two queries to one engine over all customers (45). Nobody is searched for there without their own yes |
 | `PUBLIC_WEB_SEARCH_ENGINES` | site (build) | The engines the privacy policy and the security page name: `Google,Startpage`. Empty: none |
+| `PLAYBOOK`, `PLAYBOOK_LEARN` | api | The broker playbook ([playbook.md](playbook.md)). `PLAYBOOK` (default `on`): agents read what is known about each company. `PLAYBOOK_LEARN`: customers' cases add to it, about companies only. Default `on` in cloud, `off` in dev and self. Anything but `on` or `off` is refused at startup |
 | `FAMILY_BETA` | api | `1` gives new households as many seats as a plan can have (5) while `BILLING_MODE=beta`. On by default in dev, off in cloud and self |
 | `BILLING_MODE` | api | `beta` (default: every account behaves as paid, nothing charged) \| `live` (plans enforced: free accounts get the audit, not removal). Live without the RevenueCat keys: nobody can buy a plan, and an access code gives one. docs/billing.md |
 | `REVENUECAT_SECRET_KEY` | api | Secret. RevenueCat secret API key (v1) for the REST reconcile. In cloud with `BILLING_MODE=live`: set it together with the next one, or neither (no store yet) |
@@ -168,6 +169,11 @@ that need it.
 - `apps/api`: `pnpm --filter @sepia/api marketing preview|test|send|segments|status ...` (operator only, docs/marketing.md)
 - `@sepia/mail`: `export function createMarketingSender(env, deps?): MarketingSender` (opt-in product email on its own
   Postmark broadcast stream and domain; refuses the letters' or notify streams and domains)
+- `@sepia/db`: `export function createPlaybookStore(db, options): PlaybookStore` (the one gate to what is known about companies, [playbook.md](playbook.md));
+  the API has it as `deps.playbook`. `@sepia/contracts` `playbookText(entry)` is an entry as text for a prompt
+- `services/browser` `POST /fill` takes `recipes` and `company` and answers with `recipe` and `recipeRuns` (`packages/contracts/src/form-recipe.ts`, `app/recipe.py`; both sides
+  test with `services/browser/tests/recipe_example.json`)
+- `apps/api`: `pnpm --filter @sepia/api playbook sync|waiting|show|history|approve|decline|approaches|recipes|erase|add|import|export ...` (operator only)
 - `apps/api`: `pnpm --filter @sepia/api waitlist count|list [n]|export <file.csv>|invite <n>|remove <email>` (operator only)
 - `apps/api`: `pnpm --filter @sepia/api codes create --people N --uses N --days D [--label TEXT] [--code WORD] [--until DAY] | list | disable <code id> | revoke <code id>`
   (operator only: access codes, docs/billing.md "Access codes")
@@ -212,6 +218,9 @@ that need it.
   stealth, no fingerprint changes, no proxies.
 - No real personal data, names, mailboxes, IP addresses or cloud account ids in the repo. Tests use `example.com`,
   `example.org` and made-up people, and never call a real broker, mail provider or model provider.
+- What is learned about a company goes through `deps.playbook` and no other way. Nothing about a person may enter it: a new kind of fact
+  gets a fixed shape, a check in `packages/core/src/playbook.ts` and a test that attacks it.
+- A recipe of a form names values and never holds one. A replay acts only through `GuardedTools.act`, so a new guard there holds for it too.
 - Every environment variable the code reads is in `.env.example` with a one-line explanation.
 - Commit messages say what changed and why, in plain words.
 

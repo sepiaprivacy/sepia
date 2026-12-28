@@ -1,6 +1,7 @@
 import { ADMIN_ACTIONS, type AdminActionRow, type AdminActivity, type AdminAgent, type AdminAlert, type AdminCustomer, type AdminCustomerDetail, type AdminLetters, type AdminLogKind, type AdminLogRow, type AdminMoney, type AdminPageHealth, type AdminPlanKind, type AdminSite, type AdminSiteCheck, type AdminSiteDetail, type AdminSiteState, type AdminSpendKind, type AdminWorkState, type SiteCheckReason, type SiteCheckResult } from '@sepia/contracts'
 import { ApiError } from '../api/types'
 import type { AdminApi, Scene } from './client'
+import { mockPlaybook } from './mock-playbook'
 
 // Fixtures of the admin panel (EXPO_PUBLIC_API_MOCK=1), in three states (client.ts `SCENES`). Everything is made up: no site,
 // company, customer, price or cost here is a real one, and the amounts are round on purpose.
@@ -152,6 +153,8 @@ function make(scene: Scene): AdminApi {
   note('customer_opened', 'done', { customer: quiet ? 1 : 12 }, ago(quiet ? 5 * HOUR : 3 * DAY))
   for (const outcome of ['asked', 'done'] as const) note('site_check', outcome, { site: 'ps:findfolk' }, ago(quiet ? 20 * MIN : 3 * HOUR))
 
+  const { waiting, ...playbook } = mockPlaybook(scene, note, (key) => sites.some((s) => s.key === key))
+
   const sum = (f: (c: AdminCustomer) => number) => customers.reduce((n, c) => n + f(c), 0)
   const plans = (plan: AdminPlanKind) => customers.filter((c) => c.plan === plan).length
   const ai30 = cents(sum((c) => c.ai.days30Usd))
@@ -171,6 +174,7 @@ function make(scene: Scene): AdminApi {
   const alerts: AdminAlert[] = scene === 'today' ? [] : scene === 'trouble' ? failing : [failing[5]!, failing[4]!, { id: 'spend_stop', title: 'An AI spend cap was reached', detail: 'AI work was stopped for 3 profiles.' }]
 
   return {
+    ...playbook,
     async overview() {
       await wait()
       return {
@@ -181,6 +185,7 @@ function make(scene: Scene): AdminApi {
         waits: { stuck: { n: sum((c) => c.counts.requestsStuck), oldestAt: ago(5 * DAY) }, gaveUp: { n: sum((c) => c.counts.listingsFailed), oldestAt: ago(5 * HOUR) } },
         backup: { lastGoodAt: ago(11 * HOUR), failed: false },
         today: { today: { searches: 1, forms: 0, signUps: 0, audits: 0, requestsDone: 0, listingsGone: 0 }, trouble: { searches: 9, forms: 2, signUps: 1, audits: 1, requestsDone: 5, listingsGone: 2 }, busy: { searches: 412, forms: 96, signUps: 14, audits: 31, requestsDone: 530, listingsGone: 120 } }[scene],
+        playbook: { waiting: waiting() },
         ai: { todayUsd: { today: 0.4, trouble: 4, busy: 85 }[scene], stopUsd: scene === 'busy' ? 100 : 20 },
       }
     },
