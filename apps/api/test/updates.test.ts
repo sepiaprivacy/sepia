@@ -888,10 +888,12 @@ describe.skipIf(!DATABASE_URL)('updates', { timeout: 60_000 }, () => {
     const sent = h.mail.outbox.filter((m) => m.stream === 'updates')
     expect(sent.length).toBeGreaterThan(40)
     const names = new RegExp(list.map((b) => b.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|'))
+    // Ids and signed links are random: one can hold "1980" by chance. Only those are taken out before looking.
+    const said = (t: string) => t.replace(/msg_[0-9a-f]{32}/g, 'msg_').replace(/token=[\w.-]+/g, 'token=')
     for (const m of sent) {
       expect(m.subject).not.toMatch(PRIVATE)
-      expect(m.text).not.toMatch(PRIVATE)
-      expect(m.html ?? '').not.toMatch(PRIVATE)
+      expect(said(m.text)).not.toMatch(PRIVATE)
+      expect(said(m.html ?? '')).not.toMatch(PRIVATE)
       expect(m.text).not.toMatch(names)
       expect(m.subject.length).toBeLessThan(60)
       expect(m.from).toContain('no-reply@')
