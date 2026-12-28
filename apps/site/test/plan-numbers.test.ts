@@ -49,7 +49,7 @@ describe('the numbers of the plan in the docs', () => {
 
   it('call the price a starting price, and nothing calls it proposed or waiting for approval', () => {
     for (const path of ['docs/PRICING.md', 'docs/billing.md', 'packages/core/src/plan.ts']) expect(read(path), path).toMatch(/starting price/i)
-    expect(flat(pricing)).toContain('Nothing is on sale yet')
+    expect(flat(pricing)).toContain('On sale on the web since 2026-12-28')
     for (const path of ['docs/PRICING.md', 'docs/spend-limits.md', 'docs/billing.md', 'docs/ROADMAP.md', 'CHANGELOG.md', 'packages/core/src/plan.ts', 'packages/brand/src/plans.ts', 'apps/app/storekit/README.md']) expect(flat(read(path)), path).not.toMatch(/\(proposed\)|proposed, not approved|prices are proposed|do not merge/i)
   })
 

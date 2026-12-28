@@ -1,6 +1,6 @@
 # Pricing
 
-> **A starting price.** Nothing is on sale yet.
+> **A starting price.** On sale on the web since 2026-12-28. The phone apps are not out yet.
 
 ## The plans
 

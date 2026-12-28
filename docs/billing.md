@@ -3,7 +3,7 @@
 One plan on iOS, Android and the web, with **one entitlement per account** that the API enforces. Its price and what it
 includes: [PRICING.md](PRICING.md). The numbers in code: `packages/core/src/plan.ts`.
 
-**One plan, for 1 to 10 people, by the year only.** A starting price, not on sale yet: $69 a year for one person and $49 for each
+**One plan, for 1 to 10 people, by the year only.** A starting price, on sale on the web since 2026-12-28: $69 a year for one person and $49 for each
 person added ($118 for two, and so on to $510 for ten). The product that was bought says how many people it covers, and the API decides from that who
 is covered. A plan called Family, for four people, was planned once and never sold: its codes, product ids and entitlement are
 still read as "4 people" ([below](#names-from-before)). No monthly plan is sold for now

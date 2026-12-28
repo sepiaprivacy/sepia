@@ -1,7 +1,7 @@
 // The one plan's numbers: its price, how many people it can cover, how much AI work it carries, and how that work is
 // shared out between removing and searching. Every price, size and limit in the code comes from here.
 //
-// A STARTING PRICE. Nothing is on sale yet. Changing a number here is all the code needs; docs/PRICING.md, docs/billing.md and
+// A STARTING PRICE, on sale on the web since 2026-12-28. Changing a number here is all the code needs; docs/PRICING.md, docs/billing.md and
 // docs/spend-limits.md name the prices and the limits too, and apps/site/test/plan-numbers.test.ts holds them to this file.
 //
 // One plan, sold by the year. It covers one person, and people are added to it. No charge per removal, and the same
