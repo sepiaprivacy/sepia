@@ -117,7 +117,7 @@ What all agents share about each company ([playbook.md](playbook.md)). It is abo
 **What waits for you** are proposals that count only once you say so: a mailbox to send letters to, a note in words, and what another install learned. Today has a line about them, below
 what is broken. Anything else seen in one case counts by itself as soon as a second customer's case shows it. It is on the company's page, folded, and you can decide sooner.
 
-**A company is weak** when its mailbox is dead and no other way is known, when cases contradict a fact, or when fewer than three in ten of at least five ended requests ended well.
+**A company is weak** when its mailbox is dead and no other way is known, when cases contradict a fact, or when fewer than three in ten of at least five ended requests ended well (one household counts once).
 
 **A better way** is what the strategist proposed: the plan, its reason, on how many requests and facts it rests, and how it does beside the usual way. It goes on or stops by itself. You can take it into use at once, or stop it for good.
 

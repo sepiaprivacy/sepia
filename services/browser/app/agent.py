@@ -526,7 +526,7 @@ async def run_fill(req: FillRequest, settings: Settings, llm: Any | None = None)
 	steps = agent.history.number_of_steps() if agent is not None else 0
 	answered = _model_steps(agent)
 	# Ours, not the site's: the browser never started, or the model never answered (no key, no credit, provider down).
-	ours = 'browser_error' if not opened else 'model_error' if meter.provider_down else 'browser_error' if error and answered == 0 else 'no_model_key' if no_model and report is None and stopped is None else ''
+	ours = 'browser_error' if not opened else 'model_error' if meter.provider_down else 'browser_error' if error and answered == 0 else 'no_model_key' if no_model and report is None and stopped is None and tools.wall is None else ''
 	# Whatever broke on our side after a button was pressed, the form may have been sent: that is `unconfirmed`, and not tried again at once.
 	if tools.submit_pressed:
 		ours = ''

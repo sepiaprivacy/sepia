@@ -150,7 +150,7 @@ at fault and the caller must not count it against the broker.
 
 `POST /fill` can carry `recipes`: the steps of this form from a run that went through (`app/recipe.py`). Code takes them before any model is asked
 (`app/replay.py`), through the same guard as the model's own actions. It compares each page with what the recipe knows, field by field and word by word, and stops
-before it touches anything it does not know. The model then goes on from that page. `company` holds the names of the company, which are taken out of
+before it touches anything it does not know, and at a sign-up, a login or a payment (`app/walls.py`). The model then goes on from that page. Without a model such a wall is `blocked` with what is missing, not `unavailable`. `company` holds the names of the company, which are taken out of
 what is kept and compared.
 
 | Field of the result | |

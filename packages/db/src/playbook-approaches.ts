@@ -65,6 +65,9 @@ interface Inside {
   witnessOf(ref: string, subject: string): Promise<string | null>
 }
 
+/** Households whose requests ended. One of a deleted account stands for itself. */
+const households = (of = sql``) => sql`count(distinct coalesce(${of}witness, ${of}id))`
+
 export const requestKey = (cipher: Cipher, ref: string) => cipher.digest(`playbook:request:${ref}`)
 
 export function createApproachStore(db: Db, { cipher, now, on, learn, has, read, locked, witnessOf }: Inside): ApproachStore {
@@ -157,25 +160,28 @@ export function createApproachStore(db: Db, { cipher, now, on, learn, has, read,
         select o.subject from playbook_outcomes o left join playbook_studies s on s.subject = o.subject
         where o.subject like 'broker:%' and (s.at is null or s.at <= ${now() - STUDY_REST})
           and not exists (select 1 from playbook_approaches a where a.subject = o.subject and a.status = 'trial')
-        group by o.subject, s.outcomes having count(*) - coalesce(s.outcomes, 0) >= ${STUDY_AFTER}
-        order by count(*) - coalesce(s.outcomes, 0) desc, o.subject limit ${limit}`)
+        group by o.subject, s.outcomes having ${households(sql`o.`)} - coalesce(s.outcomes, 0) >= ${STUDY_AFTER}
+        order by ${households(sql`o.`)} - coalesce(s.outcomes, 0) desc, o.subject limit ${limit}`)
       return rows.map((r) => r.subject).filter((s) => has(s))
     },
 
     async study(subject) {
       const entry = on && subject.startsWith('broker:') && has(subject) ? await read(subject) : null
       if (!entry) return null
-      const [route, rows, all] = await Promise.all([routesOf(subject), db.select().from(playbookOutcomes).where(eq(playbookOutcomes.subject, subject)).orderBy(desc(playbookOutcomes.day), playbookOutcomes.id).limit(60), db.select().from(playbookApproaches).where(eq(playbookApproaches.subject, subject)).orderBy(desc(playbookApproaches.createdAt))])
+      const [route, rows, all] = await Promise.all([routesOf(subject), db.select().from(playbookOutcomes).where(eq(playbookOutcomes.subject, subject)).orderBy(desc(playbookOutcomes.day), playbookOutcomes.id), db.select().from(playbookApproaches).where(eq(playbookApproaches.subject, subject)).orderBy(desc(playbookApproaches.createdAt))])
+      // The latest of each household: ten people of one family are not ten answers.
+      const seen = new Set<string>()
+      const each = rows.filter((o) => o.witness === null || (!seen.has(o.witness) && seen.add(o.witness))).slice(0, 60)
       return {
         entry,
         route: route.get(subject.slice(7)) ?? NOTHING,
-        ended: rows.map((o): EndedRequest => ({ id: o.id, channel: o.channel, letter: o.letter, result: o.result, daysToAnswer: o.daysToAnswer, daysToEnd: o.daysToEnd, approach: o.approach })),
+        ended: each.map((o): EndedRequest => ({ id: o.id, channel: o.channel, letter: o.letter, result: o.result, daysToAnswer: o.daysToAnswer, daysToEnd: o.daysToEnd, approach: o.approach })),
         approaches: await shown(db, all),
       }
     },
 
     async studied(subject, said, reason) {
-      const [count] = await db.select({ n: sql<number>`count(*)::int` }).from(playbookOutcomes).where(eq(playbookOutcomes.subject, subject))
+      const [count] = await db.select({ n: sql<number>`${households()}::int` }).from(playbookOutcomes).where(eq(playbookOutcomes.subject, subject))
       const row = { at: now(), outcomes: count!.n, said, reason: reason?.slice(0, 400) ?? null }
       await db.insert(playbookStudies).values({ subject, ...row }).onConflictDoUpdate({ target: playbookStudies.subject, set: row })
     },

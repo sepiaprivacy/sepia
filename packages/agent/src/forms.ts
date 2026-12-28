@@ -13,7 +13,7 @@ import type { FillRequest, FillResult, InboundMail, Task } from '@sepia/contract
 import type { AgentTrigger } from '@sepia/contracts'
 import { DAY, deliveredByForm, formValues, formVoice, letterRecipient, linkAllowed, STUCK_FOR_GOOD, transition, type Broker, type Profile, type Request, type StuckReason } from '@sepia/core'
 import { applyEffects, applyTransition, describeOutcomes, isHeld, LETTER_LABEL, tellOutcomes, type EffectContext } from './effects.ts'
-import { addressesWithoutForm, formLadder, linkLadder, OUTAGE_ALERT_AFTER, outageWakeAt, type FormAttempt } from './form-ladder.ts'
+import { addressesWithoutForm, firstForm, formLadder, linkLadder, OUTAGE_ALERT_AFTER, outageWakeAt, type FormAttempt } from './form-ladder.ts'
 import { formKnowledge, noteBegan } from './playbook.ts'
 import type { ToolRun } from './tools.ts'
 import { browserGate, effectContext, gateRefusal, iso, ledger, stopped, STOPPED, type SpendEntry, type Turn } from './turn.ts'
@@ -306,7 +306,12 @@ export async function runForm(turn: Turn, request: Request, ctx: EffectContext):
     const when = waitWords(at - turn.now)
     return fail(`Sepia's browser was not available (${last.reason ?? 'outage'}), so ${broker.name}'s form was not tried. This is not the broker's failure and does not count. Code tries again ${when}. Do not call browser tools again in this turn.`, `Sepia's browser was not available, so ${broker.name}'s web form was not tried. Trying again ${when}.`, ref)
   }
-  if (ladder.stop) return markStuck(turn, ctx, ladder.stop, last)
+  if (ladder.stop) {
+    // Its letter, where there is one to send, waits as long as the form that may have arrived.
+    const { until } = firstForm(await attemptsOf(turn), request)
+    if (request.state === 'draft' && until > turn.now) await wakeAt(turn, until)
+    return markStuck(turn, ctx, ladder.stop, last)
+  }
   const retryAt = ladder.retryAt ?? turn.now + DAY
   await wakeAt(turn, retryAt)
   if (last.outcome === 'unconfirmed')

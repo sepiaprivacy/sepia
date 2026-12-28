@@ -47,5 +47,5 @@ export { checkedFacts, givesOrders, plainReport, verifyPage, type CheckedPage } 
 export { createRemovalWork, type BeginSubmission, type RemovalEnd, type RemovalWork } from './removal-work.ts'
 export { linksIn } from './tools.ts'
 export { cleanPageText, formAddresses, pickLinks, STUCK_TEXT } from './forms.ts'
-export { formLadder, linkLadder, stuckReasonFor, FORM_MAX_ROUNDS, FORM_RETRY_DAYS, OUTAGE_RETRY_MS, outageWakeAt, UNCONFIRMED_WAIT_DAYS, type FormAttempt, type FormLadder } from './form-ladder.ts'
+export { firstForm, formLadder, linkLadder, stuckReasonFor, FORM_MAX_ROUNDS, FORM_RETRY_DAYS, OUTAGE_RETRY_MS, outageWakeAt, UNCONFIRMED_WAIT_DAYS, type FormAttempt, type FormLadder } from './form-ladder.ts'
 export { formRequestFor, type FormMailMatch } from './form-mail.ts'

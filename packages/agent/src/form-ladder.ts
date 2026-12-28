@@ -2,7 +2,7 @@
 // between tries, and when to stop and hand the request to the operator. Pure: decided from the recorded runs alone.
 
 import type { FormMissing, FormOutcome } from '@sepia/contracts'
-import { DAY, type StuckReason } from '@sepia/core'
+import { DAY, type Request, type StuckReason } from '@sepia/core'
 
 export interface FormAttempt {
   /** The run's row. */
@@ -193,6 +193,19 @@ export function formLadder(attempts: readonly FormAttempt[], ref: string, since 
   if (rounds >= limit || unconfirmed >= FORM_MAX_UNCONFIRMED) return { rounds, outages, last, retryAt: null, stop: stuckReasonFor(last) }
   const wait = last.outcome === 'unconfirmed' ? UNCONFIRMED_WAIT_DAYS : FORM_RETRY_DAYS[Math.min(rounds, FORM_RETRY_DAYS.length) - 1]!
   return { rounds, outages, last, retryAt: Math.max(last.at + wait * DAY, outageRetry), stop: null }
+}
+
+/**
+ * The last try of the form for a request that has not gone out. `waits`: it may have been sent, and the form may be tried once more.
+ * `until`: no letter goes beside it before then, whoever would write one, also when it was the last try: nobody is asked twice for one thing.
+ */
+export function firstForm(attempts: readonly FormAttempt[], r: Pick<Request, 'ref' | 'retryFrom'>): { last: FormAttempt | null; waits: boolean; until: number } {
+  const ladder = formLadder(attempts, r.ref, r.retryFrom ?? 0)
+  // The ladder forgets a demand for an ID, because that has its own answer. A first request has none.
+  const last = ladder.last ?? attempts.filter((a) => a.ref === r.ref && isForm(a) && a.at >= (r.retryFrom ?? 0) && a.outcome !== 'unavailable').at(-1) ?? null
+  // A demand for an ID is an answer, whatever was pressed on the way to it: nothing is waited for, and the form is not sent again.
+  const maybe = last !== null && last.outcome !== 'needs_id' && (last.outcome === 'unconfirmed' || last.submitPressed === true)
+  return { last, waits: maybe && !ladder.stop, until: !maybe ? 0 : ladder.stop ? last.at + UNCONFIRMED_WAIT_DAYS * DAY : (ladder.retryAt ?? 0) }
 }
 
 /** Form addresses that already answered "no form here" since `since`: the next try starts somewhere else. */

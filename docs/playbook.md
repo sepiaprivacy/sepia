@@ -52,6 +52,11 @@ rules. **Times we measured** and **how a company answers** which law, letter and
 that ended, read from the request itself. One given up before anything could be sent, because the form never worked, counts too (`stuck`, `refused`); one where only our own side
 failed does not. "Deleted" there is the company's word. `proven` counts listings that our own look saw gone.
 
+On a people-search site they say how **our own browser** did with the site's form. A form that turned it away counts as "did not get through" from the moment the person gets it
+on a card, and stays that when they send it themselves or a letter takes the listing down. A listing that a sister site's request covered counts nowhere, also
+where a try of its own had failed before. "It is gone" from the
+person is their word and changes no count: only our own look at the page does.
+
 ## When a fact counts
 
 | Standing | Meaning |
@@ -62,7 +67,8 @@ failed does not. "Deleted" there is the company's word. `proven` counts listings
 | `retired` | Declined by staff, replaced, left the catalog, or forgotten after 180 days without support |
 
 A fact is trusted when the catalog has it, when we read it on a public page, when two different customers' cases show it, or when staff
-approve it. One household is one customer. The exceptions:
+approve it. One household is one customer, however many people its plan covers, also for what wakes the strategist, for a law that is shown (from two households on) and for
+"mostly ends badly" in the admin panel. The exceptions:
 
 - **An address nobody else knows** (`form_address`, `confirmation_domain`, a dead web address). A company may have made it for one person, and no rule can tell every such
   link by its looks. So the first case leaves only a keyed hash of it in `playbook_pending`, and nothing in the history or the panel. When a second customer's case brings the same
@@ -114,9 +120,16 @@ A fact from the repository's file comes back at the next sync: take it out of th
 - By letter wherever an address takes mail and nothing shows that letters get nowhere. That a company would like its form better is no reason.
 - Through the form, at the address that worked before, where two customers' cases showed that letters are turned away or the mailbox is dead.
 - By letter where another trusted mailbox is left: one that bounced says nothing about the others.
-- By letter all the same when that form does not go through. A form that may have been sent is waited for first, so nobody is asked twice at once.
+- By letter all the same when that form does not go through. A form that may have been sent is waited for first, so nobody is asked twice at once. That holds
+  whatever becomes known in the meantime, after the last try of a form as after the first, for the letters of a case (`send_letter`) and for the written refusal of an ID.
+  A form that asks for an ID has answered: it is not waited for, and the letter goes.
 
-On a people-search site the form is opened at the catalog's address, unless that one is known to be dead or staff corrected it.
+On a people-search site the form is opened at the catalog's address, unless that one is known to be dead or staff corrected it. A card that hands the form to the person, and the link to ask
+the site themselves, have the same address. The letters of a case go to the mailbox known here, and none is offered where every mailbox is dead.
+
+**Whether our browser may use a form is not decided here.** `human_check` and `channel` tell what cases saw. Whether the form is closed for one person's listing stands on that listing
+(`form_closed_at`, read by `formDoor` in `packages/agent/src/people-search.ts`): our browser was turned away there itself. No fact, no approach and no recipe opens such a form again, and
+no fact closes one for somebody whose listing was never tried.
 
 **Agents read before they choose.** The entries of the companies a turn is about, and of the sites with a listing to take down, are part of the prompt. Any other is
 one call away (`read_playbook`). They see trusted facts and counts, never a proposal.
@@ -129,8 +142,8 @@ If the playbook cannot be read or written, the case goes on without it and the l
 
 ## The strategist
 
-A model that looks at one broker after at least five more requests to it have ended, a week after its last look at the earliest. It sees the entry and one line of
-fixed words per request: the way, the letter it ended at, the result, the days. No customer, no day, no law, no text. It may propose one approach:
+A model that looks at one broker after requests of at least five more households to it have ended, a week after its last look at the earliest. It sees the entry and one line of
+fixed words per household, its latest request: the way, the letter it ended at, the result, the days. No customer, no day, no law, no text. It may propose one approach:
 
 | Part | What it can be |
 |---|---|
@@ -187,7 +200,8 @@ with what we hold about the household. The address has to be on record already: 
 
 **Using it.** Recipes go along with the first try of a form. The service opens the page and compares it with what the recipe knows: field by field, and every word. Before each
 step it reads the page again, and before it presses the button it looks once more at what nobody touched. At the first thing it does not know it stops, touches nothing more, and the model goes on from that page, told what was done.
-Every step passes the same guard as the model's: only the job's values are typed, a human check ends the job, one form is sent once, no other person's record is clicked. It counts as sent only when
+Every step passes the same guard as the model's: only the job's values are typed, a human check ends the job, nothing is typed or sent where an account is made or money is taken
+(`services/browser/app/walls.py`), one form is sent once, no other person's record is clicked. It counts as sent only when
 the line it knows is on the page and was not there before, with the same proof as any other run. Without a model a known form is still sent; one that has changed is not.
 
 **Giving up.** A recipe that does not get through twice in a row is retired, and the form is learned again. The new steps are in use from the day they

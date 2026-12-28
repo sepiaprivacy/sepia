@@ -1,9 +1,10 @@
 // The broker playbook in the API: making the store, and keeping what is public in it up to date (docs/playbook.md). The store
 // and every check are in packages/db/src/playbook.ts.
 
-import { createBrokerDirectory, withPlaybook } from '@sepia/agent'
+import { createBrokerDirectory, siteFormUrl, withPlaybook } from '@sepia/agent'
 import { catalogFacts, playbookCompany, researchedFile } from '@sepia/broker-data/playbook'
 import type { BrokerRecord } from '@sepia/broker-data'
+import { optOutTarget, type PeopleSearchSite } from '@sepia/broker-data/people-search'
 import { createCipher, createPlaybookStore, type Db, type PlaybookStore } from '@sepia/db'
 import type { Broker } from '@sepia/core'
 import type { Env } from './env.ts'
@@ -36,4 +37,24 @@ export async function knownBroker(deps: Pick<Deps, 'env' | 'log' | 'playbook'>, 
     deps.log.error('the playbook could not be read', { err })
     return broker
   }
+}
+
+const DIRECTORY = createBrokerDirectory()
+/** Which brokers have a mailbox that takes letters, as the agent's own letters go: a dead one does not count, a better one does. */
+export async function takesLetters(deps: Pick<Deps, 'env' | 'log' | 'playbook'>): Promise<(broker: Pick<Broker, 'id'>) => boolean> {
+  const routes = deps.env.playbook.on ? await deps.playbook.routes().catch((err) => (deps.log.error('the playbook could not be read', { err }), undefined)) : undefined
+  const known = withPlaybook(DIRECTORY, routes)
+  return (b) => !!known.get(b.id)?.email
+}
+
+/** A people-search site with the address its removal form is at now, for whatever sends a person there. */
+export const siteAsKnown = async (deps: Pick<Deps, 'env' | 'log' | 'playbook'>, site: PeopleSearchSite): Promise<PeopleSearchSite> => ({
+  ...site,
+  optOutUrl: await siteFormUrl({ ...(deps.env.playbook.on ? { playbook: deps.playbook } : {}), logError: (msg, err) => deps.log.error(msg, { err }) }, site),
+})
+
+/** The same as a link: null where nobody knows a form, and the site's front page is all there is. */
+export async function siteFormLink(deps: Pick<Deps, 'env' | 'log' | 'playbook'>, site: PeopleSearchSite): Promise<string | null> {
+  const { optOutUrl } = await siteAsKnown(deps, site)
+  return site.optOutUrl === 'unknown' && optOutUrl === optOutTarget(site) ? null : optOutUrl
 }

@@ -16,11 +16,11 @@ import { z } from 'zod/v4'
 import { createBrokerDirectory, withApprovedDomains, type BrokerDirectory } from './brokers.ts'
 import { readConfig } from './config.ts'
 import { applyEffects, bounceRequest, isDeadRecipient, isHeld, isLettersWait, sendLetter } from './effects.ts'
-import { HUNG_REASONS, UNCONFIRMED_WAIT_DAYS } from './form-ladder.ts'
+import { firstForm, HUNG_REASONS, UNCONFIRMED_WAIT_DAYS } from './form-ladder.ts'
 import { fillOnce, openableLinks, pathOf, pickLinks } from './forms.ts'
 import type { AgentHarness } from './harness.ts'
-import { checkPick, handoffTask, identifyFacts, NEEDS_LABEL, OPT_OUT_BACKOFF_MS, OPT_OUT_CONFIRM_GOAL, OPT_OUT_GOAL, OPT_OUT_ROUNDS, optOutValues, PS_REF_PREFIX, type AgentListing } from './people-search.ts'
-import { noteBegan, readRoutes, siteFormUrl, withPlaybook } from './playbook.ts'
+import { checkPick, formDoor, handoffTask, identifyFacts, NEEDS_LABEL, OPT_OUT_BACKOFF_MS, OPT_OUT_CONFIRM_GOAL, OPT_OUT_GOAL, OPT_OUT_ROUNDS, optOutValues, PS_REF_PREFIX, type AgentListing } from './people-search.ts'
+import { noteBegan, readRoutes, siteForCard, siteFormUrl, withPlaybook } from './playbook.ts'
 import type { AgentRunnerDeps } from './runner.ts'
 import { checked, closePeopleSearchMail, knownAs, nextMonth, refuseIdDemand, stopOnPick } from './tools.ts'
 import { brokerText, computeDue, dayStart, effectContext, fence, ledger, type AgentStore, type Turn } from './turn.ts'
@@ -97,7 +97,7 @@ export function createRemovalWork(deps: Omit<AgentRunnerDeps, 'harness'> & { har
   /** The step only the person can take, as one card on the listing. */
   async function hand(turn: Turn, listing: AgentListing, site: PeopleSearchSite, needs: 'phone' | 'account' | 'birthYear' | 'birthDate'): Promise<RemovalEnd> {
     await store.setListingStatus!(turn.userId, listing.id, 'manual', { needs, retryAt: null })
-    const id = await store.addTask(turn.userId, { ref: null, ...handoffTask(needs, site) })
+    const id = await store.addTask(turn.userId, { ref: null, ...handoffTask(needs, await siteForCard(turn, site)) })
     await store.setListingTask!(turn.userId, listing.id, id)
     await store.addEvent(turn.userId, { actor: 'agent', kind: 'ps_handoff', ref: null, summary: `${site.name}'s opt-out needs you (it needs ${NEEDS_LABEL[needs]}).`, data: { listingId: listing.id, siteId: site.id, reason: needs } })
     return { status: 'done', outcome: 'needs_person', evidence: { kind: 'task', id }, said: 'it needs a step or a detail only the person has; they were asked' }
@@ -129,7 +129,8 @@ export function createRemovalWork(deps: Omit<AgentRunnerDeps, 'harness'> & { har
     const needs = siteNeeds(site)
     if (needs === 'inactive') return failed('site_gone', 'that site no longer runs a people search')
     if (needs) return hand(turn, listing, site, needs)
-    if (listing.formClosedAt != null) return failed('form_shut', "the site's form turned our browser away before; it is not opened again")
+    // Also when it did so for another of their listings there, perhaps a moment ago: known steps of a form open no closed door either.
+    if (formDoor(listing, await store.listListings!(userId), clock()) !== 'open') return failed('form_shut', "the site's form turned our browser away before; it is not opened again")
     if (!urlOnSite(listing.listingUrl, site)) return failed('bad_address', "the listing's address is not on that site")
     const details = (await store.getSearchHints?.(userId)) ?? {}
     const hints = site.formRequires ? details : {}
@@ -271,6 +272,9 @@ export function createRemovalWork(deps: Omit<AgentRunnerDeps, 'harness'> & { har
     if (turn.lettersWait) return failed('letters_wait', 'no letters go out right now')
     if ((await computeDue(turn)).lettersLeftToday <= 0) return { status: 'retry', outcome: 'letters_used_up', said: "today's letters are used up", retryAt: dayStart(turn.now) + DAY + 14 * HOUR }
     const draft = mine[0] ?? newRequest(newRef(), brokerId, turn.profile.jurisdiction, 'email')
+    // Its first request went, or may have gone, through the company's form: no letter goes beside it.
+    const { until } = firstForm((await store.formAttempts?.(userId)) ?? [], draft)
+    if (until > turn.now) return { status: 'retry', outcome: 'form_on_its_way', said: "the company's own form may have been sent already; no letter goes beside it", retryAt: until }
     const ctx = effectContext(turn, draft)
     if (!ctx?.broker.email) return failed('no_address', 'the company has no address for letters')
     const key = await begin()

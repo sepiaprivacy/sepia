@@ -6,8 +6,10 @@ import { HANDOVER_ANSWERS, LISTING_ANSWERS, LOOK_ANSWERS, type FillRequest, type
 import { createAgentRunner } from '@sepia/agent'
 import { call, calls, createFakeBrowser, inbound, say, scriptedModel, type FakeBrowser, type ScriptedModel, type ScriptView } from '@sepia/agent/testing'
 import { getSite, peopleSearchSites } from '@sepia/broker-data/people-search'
+import { newRef, newRequest } from '@sepia/core'
 import { adminAgent } from '../src/admin-cases.ts'
 import { letterBrokerFor } from '../src/case-file.ts'
+import { syncPlaybook, takesLetters } from '../src/playbook.ts'
 import { letterJob } from '../src/case-removal.ts'
 import { caseTick, endOpenRounds, startInvestigator, stopInvestigator } from '../src/case-work.ts'
 import { handleInbound } from '../src/inbound.ts'
@@ -354,6 +356,75 @@ describe.skipIf(!DATABASE_URL)('removal in the case', { timeout: 40_000 }, () =>
     expect(browser.calls).toHaveLength(1)
   })
 
+  describe('with what the playbook knows', () => {
+    const written = peopleSearchSites.find((s) => s.active && !s.formRequires && !s.optOutGroup && s.confirmation !== 'phone' && s.needsAccount !== true && letterBrokerFor(s, 'us-ca'))!
+    const broker = letterBrokerFor(written, 'us-ca')!
+    const staff = { who: 'owner@example.com' }
+    const refused = () => ({ outcome: 'blocked' as const, reason: 'refused' })
+
+    it('the card sends the person to the form that works, not to one that is known to be dead', async () => {
+      await start({ fill: () => ({ outcome: 'captcha_failed', reason: 'human_check' }) })
+      const site = getSite(A)!
+      const now = `https://www.${site.domains[0]}/privacy/new-form`
+      for (const [kind, value] of [['dead_address', { address: site.optOutUrl }], ['form_address', { url: now }]] as const) expect((await h.deps.playbook.add({ subject: `ps:${A}`, kind, value }, staff)).ok).toBe(true)
+      await yes(await found(A))
+      await settle()
+      expect(browser.calls.map((c) => c.url)).toEqual([now])
+      expect((await card((x) => x.kind === 'form_blocked')).link!.url).toBe(now)
+      // "Ask them yourself" beside the listing leads there too.
+      expect((await h.call('GET', '/api/people-search')).json.sites.find((s: any) => s.siteId === A).optOutUrl).toBe(now)
+    })
+
+    it('so does the card that asks which record is theirs', async () => {
+      await start({ fill: () => ({ outcome: 'submitted', fitting: 2 }) })
+      const site = getSite(A)!
+      const now = `https://www.${site.domains[0]}/privacy/new-form`
+      for (const [kind, value] of [['dead_address', { address: site.optOutUrl }], ['form_address', { url: now }]] as const) await h.deps.playbook.add({ subject: `ps:${A}`, kind, value }, staff)
+      const id = await found(A)
+      await yes(id)
+      await settle()
+      expect(await listing(id)).toMatchObject({ status: 'manual', needs: 'pick' })
+      const shown = await card((x) => x.kind === 'form_blocked')
+      expect(shown.link!.url).toBe(now)
+      expect(shown.body).toContain(now)
+      expect(shown.body).not.toContain(site.optOutUrl)
+    })
+
+    it('a letter goes to the mailbox that takes mail, and is not offered where none does', async () => {
+      await start({ fill: refused })
+      const better = `privacy.requests@${broker.domains[0]}`
+      await h.deps.playbook.add({ subject: `broker:${broker.id}`, kind: 'contact_email', value: { email: better } }, staff)
+      await yes(await found(written.id))
+      await settle()
+      const letters = () => h.mail.outbox.filter((m) => m.to === better || m.to === broker.email).map((m) => m.to)
+      expect(letters()).toEqual([better])
+      await h.close()
+      await start({ fill: refused })
+      await syncPlaybook(h.deps)
+      await h.deps.playbook.add({ subject: `broker:${broker.id}`, kind: 'dead_address', value: { address: broker.email! } }, staff)
+      expect(letterBrokerFor(written, 'us-ca', await takesLetters(h.deps))).toBeUndefined()
+      const id = await found(written.id)
+      await yes(id)
+      await settle()
+      expect([letters(), (await jobs()).filter((j) => j.kind === 'send_letter')]).toEqual([[], []])
+      expect(await status(id)).toBe('manual')
+    })
+
+    it('no letter goes for a listing while the company may have got the same request through its form', async () => {
+      await start({ fill: refused })
+      const [draft] = (await h.deps.store.listRequests(me)).filter((r) => r.brokerId === broker.id)
+      const request = { ...(draft ?? newRequest(newRef(), broker.id, 'us-ca')), channel: 'form' as const }
+      await h.deps.store.saveRequest(me, request)
+      await h.deps.store.addFormRun(me, request.ref, { outcome: 'unconfirmed', submitPressed: true, finalUrl: null, screenshot: null, notes: '', steps: 1, model: 'm', seconds: 1 }, { url: broker.privacyUrl ?? `https://${broker.domains[0]}/` })
+      const id = await found(written.id)
+      await yes(id)
+      await settle()
+      expect(h.mail.outbox.filter((m) => m.to === broker.email)).toEqual([])
+      // The person still has the form of the site itself.
+      expect(await status(id)).toBe('manual')
+    })
+  })
+
   describe('a letter goes out only while the yes to its listing stands', () => {
     const written = peopleSearchSites.find((s) => s.active && !s.formRequires && s.confirmation !== 'phone' && s.needsAccount !== true && letterBrokerFor(s, 'us-ca'))!
     const letters = () => h.mail.outbox.filter((m) => m.to === letterBrokerFor(written, 'us-ca')!.email)
@@ -567,6 +638,21 @@ describe.skipIf(!DATABASE_URL)('removal in the case', { timeout: 40_000 }, () =>
       await turn(id)
       expect(browser.calls).toHaveLength(1)
       expect(await listing(id)).toMatchObject({ status: 'manual', needs: 'site' })
+    })
+
+    it('nor does the case go back there for another listing, when it was the older flow that was turned away', async () => {
+      await start({ fill: away() })
+      await stopInvestigator(h.deps, 'why')
+      const one = await found(A)
+      await yes(one)
+      await turn(one)
+      expect(browser.calls).toHaveLength(1)
+      await startInvestigator(h.deps)
+      const two = await found(A, 'dale-2')
+      await yes(two)
+      await settle()
+      expect(browser.calls).toHaveLength(1)
+      expect(await listing(two)).toMatchObject({ status: 'manual', needs: 'site' })
     })
 
     it('another listing on that site gets its card without a visit', async () => {

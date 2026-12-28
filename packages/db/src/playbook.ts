@@ -526,8 +526,8 @@ export function createPlaybookStore(db: Db, options: PlaybookOptions): PlaybookS
 
   async function outcomesOf(subject: PlaybookSubject): Promise<PlaybookOutcomes> {
     const rows = await db.select().from(playbookOutcomes).where(eq(playbookOutcomes.subject, subject))
-    const by = (of: (r: (typeof rows)[number]) => string, atLeast = 1) => Object.fromEntries([...new Set(rows.map(of))].sort().map((k) => [k, rows.filter((r) => of(r) === k)] as const).filter(([, some]) => some.length >= atLeast).map(([k, some]) => [k, tallyOf(some)]))
-    // Under which law one person wrote says where they live, so a law stands here from two requests on.
+    const by = (of: (r: (typeof rows)[number]) => string, atLeast = 1) => Object.fromEntries([...new Set(rows.map(of))].sort().map((k) => [k, rows.filter((r) => of(r) === k)] as const).filter(([, some]) => new Set(some.map((r) => r.witness)).size >= atLeast).map(([k, some]) => [k, tallyOf(some)]))
+    // Under which law somebody wrote says where they live, so a law stands here from two households on. Those of deleted accounts count as one.
     return { ...tallyOf(rows), byChannel: by((r) => r.channel), byLetter: by((r) => r.letter), byLaw: by((r) => r.law, 2) }
   }
 
@@ -654,12 +654,29 @@ export function createPlaybookStore(db: Db, options: PlaybookOptions): PlaybookS
       let end: { subject: PlaybookSubject; channel: 'email' | 'form'; law: string; letter: string; result: PlaybookResult; proven: boolean; daysToAnswer: number | null; daysToEnd: number | null } | null = null
       if (ref.startsWith('ps-')) {
         const [l] = await db.select().from(peopleSearchListings).where(and(eq(peopleSearchListings.userId, profileId), eq(peopleSearchListings.id, ref.slice(3))))
-        // Only our own sending counts, and only a look that saw it gone.
-        const result = l?.status === 'removed' ? 'deleted' : l?.status === 'opted_out' ? 'opted_out' : l?.status === 'id_refused' ? 'refused' : l?.status === 'failed' ? 'stuck' : null
-        // Given up before anything was sent: a form that never works is what the next one has to know. Not when only our side failed.
-        const tried = l && !l.submittedAt && (result === 'stuck' || result === 'refused') ? await firstTry(db.select({ at: peopleSearchOptOuts.at, outcome: peopleSearchOptOuts.outcome, model: peopleSearchOptOuts.model }).from(peopleSearchOptOuts).where(and(eq(peopleSearchOptOuts.userId, profileId), eq(peopleSearchOptOuts.listingId, l.id), eq(peopleSearchOptOuts.kind, 'opt_out'), eq(peopleSearchOptOuts.dryRun, false))).orderBy(asc(peopleSearchOptOuts.at))) : null
-        if (l && tried !== null && result) end = { subject: `ps:${l.siteId}`, channel: 'form', law: person.law, letter: 'request', result, proven: false, daysToAnswer: null, daysToEnd: null }
-        else if (l?.submittedAt && result) end = { subject: `ps:${l.siteId}`, channel: 'form', law: person.law, letter: 'request', result, proven: result === 'deleted' && l.removedAt !== null, daysToAnswer: days(l.submittedAt, l.confirmMailAt), daysToEnd: result === 'deleted' ? days(l.submittedAt, l.removedAt) : null }
+        // How our own way ended: a try of our browser that reached the site's form. One that a sister site's request covers has none.
+        const runs = l ? await db.select({ at: peopleSearchOptOuts.at, outcome: peopleSearchOptOuts.outcome, model: peopleSearchOptOuts.model, proof: peopleSearchOptOuts.proof }).from(peopleSearchOptOuts).where(and(eq(peopleSearchOptOuts.userId, profileId), eq(peopleSearchOptOuts.listingId, l.id), eq(peopleSearchOptOuts.kind, 'opt_out'), eq(peopleSearchOptOuts.dryRun, false))).orderBy(asc(peopleSearchOptOuts.at)) : []
+        const tried = await firstTry(Promise.resolve(runs))
+        // Did one of them send it, or may it have, since the listing was last put up? If not, a sister site's request or the person did.
+        const pressed = (proof: string | null) => proof !== null && ((JSON.parse(cipher.decrypt(proof)) as { pressedAt?: number | null }).pressedAt ?? null) !== null
+        const ours = runs.some((r) => r.at >= (l!.returnedAt ?? 0) && (r.outcome === 'submitted' || r.outcome === 'unconfirmed' || pressed(r.proof)))
+        if (l && tried !== null) {
+          // Once the form turned our browser away nobody of ours goes back: what went out later the person sent, with their own. So did
+          // they where a step only they can take is still noted.
+          const sentAt = ours && l.submittedAt !== null && l.needs === null && l.submittedAt >= (l.returnedAt ?? 0) && l.submittedAt <= (l.formClosedAt ?? Infinity) && l.submittedAt < (l.formCardAt ?? Infinity) ? l.submittedAt : null
+          const shut = l.formClosedAt !== null || l.formCardAt !== null
+          const result: PlaybookResult | null =
+            l.status === 'failed' || (l.status === 'manual' && l.needs === 'site') ? 'stuck'
+            // Gone, or confirmed, without our form: that says how the person's browser or a letter did. Ours did not get through.
+            : sentAt === null && shut && ['removed', 'opted_out', 'id_refused'].includes(l.status) ? 'stuck'
+            : l.status === 'id_refused' ? 'refused'
+            // Its page did not say that the form arrived, and then the site's own mail did.
+            : ours && l.status === 'opted_out' && l.needs === null ? 'opted_out'
+            : sentAt === null ? null
+            // Only a look that saw it gone. A site that runs no search any more says nothing about its form.
+            : l.status === 'removed' && l.removedAt !== null ? 'deleted' : null
+          if (result) end = { subject: `ps:${l.siteId}`, channel: 'form', law: person.law, letter: 'request', result, proven: result === 'deleted', daysToAnswer: days(sentAt, l.confirmMailAt), daysToEnd: result === 'deleted' ? days(sentAt, l.removedAt) : null }
+        }
       } else {
         const [r] = await db.select().from(requests).where(and(eq(requests.userId, profileId), eq(requests.ref, ref)))
         const result = r && resultOf(r.state as never, r.refusals)

@@ -475,3 +475,20 @@ async def test_a_short_name_on_the_success_page_stays_out_of_the_recipe(site):
 	site.posts.clear()
 	res = await fill(site, TWO, Nobody(), [res.recipe])
 	assert res.outcome == 'submitted' and len(site.posts) == 1
+
+
+@pytest.mark.parametrize('model', [True, False], ids=['a model goes on', 'no model'])
+@pytest.mark.parametrize(('path', 'missing'), [('/signup', 'account'), ('/checkout', 'payment')])
+async def test_known_steps_stop_at_a_sign_up_or_a_payment(site, monkeypatch, path, missing, model):
+	"""The same form word for word, and it is now behind an address where an account is made or money is taken (walls.py)."""
+	recipe = await learn(site)
+	page, = recipe.pages
+	site.pages[path] = FULL
+	site.pages['/to-wall'] = html(f'<h1>One moment</h1><script>location.replace("{path}")</script>')
+	moved = recipe.model_copy(update={'pages': [page.model_copy(update={'path': path})]})
+	res = await fill(site, TWO, model_for(TWO) if model else None, [moved], path='/to-wall')
+	assert site.posts == [] and res.submitPressed is False and res.filled == []
+	assert ends(res) == [('stopped', 'step_refused', 0)]
+	# What code saw is said, also where nobody else can go on: it is the site's answer and no fault of ours.
+	assert (res.outcome, res.missing) == ('blocked', [missing]), res.notes
+	assert res.recipe is None

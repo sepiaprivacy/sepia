@@ -158,7 +158,8 @@ export function teach(store: AppStore, o: { playbook: PlaybookStore; log: Logger
     },
     async setListingStatus(userId, listingId, status, extra) {
       const done = await store.setListingStatus(userId, listingId, status, extra)
-      if (status === 'removed' || status === 'opted_out' || status === 'id_refused' || status === 'failed')
+      // The form handed to the person: for our browser it ended there, whatever they do with it.
+      if (status === 'removed' || status === 'opted_out' || status === 'id_refused' || status === 'failed' || (status === 'manual' && extra?.needs === 'site'))
         await quietly('end of an opt-out', async () => {
           const site = (await store.getListing(userId, listingId))?.siteId
           if (site) await over(userId, `ps-${listingId}`, `ps:${site}`)

@@ -6,7 +6,7 @@ import { CLOSED, CLOSING_KINDS, DAY, domainOf, linkAllowed, REMOVAL_WORK_USD, se
 import { createBrokerDirectory, letterQueue, type BrokerDirectory } from './brokers.ts'
 import { readConfig, type AgentConfig } from './config.ts'
 import { applyEffects, applyTransition, describeOutcomes, tellOutcomes, type AgentProfile, type EffectContext } from './effects.ts'
-import { formLadder, holdUntil, linkLadder, type BrowserOutages, type FormAttempt } from './form-ladder.ts'
+import { firstForm, formLadder, holdUntil, linkLadder, type BrowserOutages, type FormAttempt } from './form-ladder.ts'
 import { linksIn, pickLinks } from './forms.ts'
 import { AWAITING_MAIL, isPeopleSearchRef, listingIdOfRef, OPT_OUT_DUE, type AgentListing, type PeopleSearchAgentStore } from './people-search.ts'
 import type { PeopleSearchMode, PlaybookRoute } from '@sepia/contracts'
@@ -332,7 +332,7 @@ export async function computeDue(turn: DueTurn): Promise<Due> {
   const open = !gate.heldUntil && !gate.overBudget
   const ps = open ? found : { ...found, optOuts: [], psMail: 0 }
   // Biggest first (people-search sites, then by delete requests on record), not the order the rows were written.
-  const queue = letterQueue(turn.brokers, requests, turn.profile.jurisdiction)
+  const queue = letterQueue(turn.brokers, requests, turn.profile.jurisdiction).filter((q) => !q.draft || firstForm(attempts, q.draft).until <= turn.now)
   const counts: Partial<Record<RequestState, number>> = {}
   for (const r of requests) counts[r.state] = (counts[r.state] ?? 0) + 1
   const sent = sentToday(requests, turn.now)

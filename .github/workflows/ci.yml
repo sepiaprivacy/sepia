@@ -71,6 +71,10 @@ jobs:
     name: browser service tests
     runs-on: ubuntu-24.04
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [0, 1, 2]
     defaults:
       run:
         working-directory: services/browser
@@ -91,7 +95,8 @@ jobs:
 
       # "not llm": nothing here calls a model or a real website.
       - name: Tests
-        run: uv run python -m pytest -q -m "not llm"
+        # Every test file is in exactly one part: file n goes to part n modulo 3.
+        run: uv run python -m pytest -q -m "not llm" $(ls tests/test_*.py | sort | awk -v p=${{ matrix.part }} 'NR % 3 == p')
 
   infra:
     name: compose, shell scripts and the backup drill

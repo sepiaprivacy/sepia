@@ -4,7 +4,7 @@
 import { describe, expect, it } from 'vitest'
 import type { PlaybookEntry, PlaybookFact, PlaybookNote, PlaybookRoute } from '@sepia/contracts'
 import { approachFor, routeOf, USUAL_PLAN, type ApproachPlan, type PlaybookKind } from '@sepia/core'
-import { createAgentRunner, runLead, siteFormUrl, withPlaybook, type AgentPlaybook, type CaseView, type LeadPlaybook } from '../src/index.ts'
+import { createAgentRunner, createRemovalWork, runLead, siteFormUrl, withPlaybook, type AgentPlaybook, type CaseView, type LeadPlaybook } from '../src/index.ts'
 import { createBrokerDirectory } from '../src/brokers.ts'
 import { getSite, optOutTarget } from '@sepia/broker-data/people-search'
 import { call, calls, say, scriptedModel } from '../src/testing/index.ts'
@@ -81,6 +81,81 @@ describe('which way a first request takes', () => {
     await s.runner.runTurn(USER, { type: 'tick' })
     expect(s.mail.sent.some((m) => m.to === 'privacy@acme-data.com')).toBe(false)
     expect(s.browser.calls).toHaveLength(1)
+  })
+
+  it('whatever becomes known about the ways meanwhile, no letter goes beside a form that may have arrived, from a turn or from a case', async () => {
+    const known: Record<string, Facts> = { 'broker:acme': NO_LETTERS }
+    const s = withBook(setup({ fill: () => ({ outcome: 'unconfirmed', submitPressed: true }) }), book(known))
+    s.model.always((v) => {
+      const due = /Web forms to fill[^:]*: (req-[0-9a-f]+)/.exec(v.prompt)
+      return due && !v.lastResults.length ? call('fill_form', { ref: due[1]! }) : say('Done.')
+    })
+    await firstLetters(s as never)
+    const toAcme = () => s.mail.sent.filter((m) => m.to === 'privacy@acme-data.com')
+    // Two other customers found that the form does not work and that letters do.
+    known['broker:acme'] = [['channel', { channel: 'email', works: true }], ['channel', { channel: 'form', works: false }]]
+    s.advance(DAY)
+    await s.runner.runTurn(USER, { type: 'tick' })
+    expect(toAcme()).toEqual([])
+    const work = createRemovalWork({ store: s.store, mail: s.mail, browser: s.browser, env: { ...s.env, LETTERS_PER_DAY: '50' }, harness: s.model.harness, brokers: s.brokers, now: s.now, playbook: s.b.store })
+    let keys = 0
+    const letter = () => work.firstLetter({ userId: USER, brokerId: 'acme', begin: async () => (keys++, { ok: true, key: 'k' }) })
+    const r = await letter()
+    expect(r).toMatchObject({ status: 'retry', outcome: 'form_on_its_way' })
+    expect([r.retryAt! > s.now(), keys, toAcme().length]).toEqual([true, 0, 0])
+    // The wait is over and no mail came: now it goes the way that works, once.
+    s.advance(r.retryAt! - s.now())
+    await s.runner.runTurn(USER, { type: 'tick' })
+    expect([toAcme().length, s.browser.calls.length]).toEqual([1, 1])
+    expect(await letter()).toMatchObject({ outcome: 'already_written' })
+  })
+
+  it('the last try of a form that may have arrived is waited for too, and then one letter goes', async () => {
+    const s = withBook(setup({ fill: () => ({ outcome: 'unconfirmed', submitPressed: true }) }), book({ 'broker:acme': NO_LETTERS }))
+    s.model.always((v) => {
+      const due = /Web forms to fill[^:]*: (req-[0-9a-f]+)/.exec(v.prompt)
+      return v.lastResults.length ? say('Done.') : due ? call('fill_form', { ref: due[1]! }) : call('send_letters', { count: 5 })
+    })
+    await firstLetters(s as never)
+    const toAcme = () => s.mail.sent.filter((m) => m.to === 'privacy@acme-data.com').length
+    s.advance(5 * DAY)
+    await s.runner.runTurn(USER, { type: 'tick' })
+    expect([s.browser.calls.length, toAcme()]).toEqual([2, 0])
+    // Our tries are used up, and the second may have arrived a moment ago.
+    await s.runner.runTurn(USER, { type: 'tick' })
+    const work = createRemovalWork({ store: s.store, mail: s.mail, browser: s.browser, env: { ...s.env, LETTERS_PER_DAY: '50' }, harness: s.model.harness, brokers: s.brokers, now: s.now, playbook: s.b.store })
+    expect(await work.firstLetter({ userId: USER, brokerId: 'acme', begin: async () => ({ ok: true, key: 'k' }) })).toMatchObject({ outcome: 'form_on_its_way' })
+    s.advance(4 * DAY)
+    await s.runner.runTurn(USER, { type: 'tick' })
+    expect([s.browser.calls.length, toAcme()]).toEqual([2, 0])
+    s.advance(DAY)
+    await s.runner.runTurn(USER, { type: 'tick' })
+    expect([s.browser.calls.length, toAcme()]).toEqual([2, 1])
+  })
+
+  it('a form that asked for an ID after a button was pressed is not sent again and again: the letter goes', async () => {
+    const s = withBook(setup({ fill: () => ({ outcome: 'needs_id', submitPressed: true }) }), book({ 'broker:acme': NO_LETTERS }))
+    s.model.always((v) => {
+      const due = /Web forms to fill[^:]*: (req-[0-9a-f]+)/.exec(v.prompt)
+      return v.lastResults.length ? say('Done.') : due ? call('fill_form', { ref: due[1]! }) : call('send_letters', { count: 5 })
+    })
+    await firstLetters(s as never)
+    for (let i = 0; i < 3; i++) {
+      s.advance(DAY)
+      await s.runner.runTurn(USER, { type: 'tick' })
+    }
+    expect([s.browser.calls.length, s.mail.sent.filter((m) => m.to === 'privacy@acme-data.com').length]).toEqual([1, 1])
+  })
+
+  it('stopped while the turn began, no way is set and no request is written', async () => {
+    let active = true
+    const s = setup({ active: () => active })
+    const b = book({ 'broker:acme': NO_LETTERS })
+    const routes = b.store.routes
+    b.store.routes = async () => ((active = false), routes())
+    const runner = createAgentRunner({ store: s.store, mail: s.mail, browser: s.browser, env: s.env, harness: s.model.harness, brokers: s.brokers, now: s.now, playbook: b.store, active: async () => active })
+    await runner.runTurn(USER, { type: 'tick' })
+    expect([(await s.store.listRequests(USER)).length, s.mail.sent.length, s.browser.calls.length]).toEqual([0, 0, 0])
   })
 
   it('a trusted address opens a company we had none for, and only where the law of the person lets us write', async () => {

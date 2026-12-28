@@ -527,10 +527,79 @@ describe.skipIf(!DATABASE_URL)('the playbook (Postgres)', () => {
       const { listing } = await store.upsertListing(p, { siteId: id, listingUrl: `https://${id}.example/p/1`, verdict: 'possible', details: { name, age: 46, locations: [], relatives: [], phones: [], reasons: [] }, screenshot: null, scanId: 's', now: clock })
       const mail = await reply(p, id, { ref: `ps-${listing.id}`, kind: null, text: `Confirm: https://${id}.example/confirm?t=9f8a7b6c5d4e3f2a` })
       for (const [kind, value] of [['confirmation', { by: 'email_link' }], ['confirmation_domain', { domain: `${id}.example` }]] as const) expect((await book.note(p, { subject, kind, value, evidence: mail })).ok).toBe(true)
+      await store.addOptOutRun(p, listing.id, { kind: 'opt_out', dryRun: false, result: { outcome: 'submitted', finalUrl: null, screenshot: null, notes: '', steps: 1, model: 'm', seconds: 1 } })
       await db.$client`update people_search_listings set status = 'removed', submitted_at = ${clock - 4 * DAY}, removed_at = ${clock} where id = ${listing.id}`
       expect(await book.outcome(p, `ps-${listing.id}`)).toBe(true)
     }
     expect(await book.read(subject)).toMatchObject({ facts: [{ kind: 'confirmation' }, { kind: 'confirmation_domain' }], outcomes: { total: 2, proven: 2, daysToEnd: 4 } })
+  })
+
+  it('a removal counts for our form only when our form did it', async () => {
+    const id = co()
+    const subject = `ps:${id}` as const
+    const at = clock - 9 * DAY
+    /** A listing whose form we tried with this outcome, and what became of it. */
+    const ended = async (outcome: FillResult['outcome'] | null, set: Record<string, unknown>, pressedAt: number | null = null) => {
+      const p = await person()
+      const { listing: l } = await store.upsertListing(p, { siteId: id, listingUrl: `https://${id}.example/p/${p}`, verdict: 'possible', details: { name: 'x', age: 46, locations: [], relatives: [], phones: [], reasons: [] }, screenshot: null, scanId: 's', now: clock })
+      if (outcome) await store.addOptOutRun(p, l.id, { kind: 'opt_out', dryRun: false, result: { outcome, finalUrl: null, screenshot: null, notes: '', steps: 1, model: 'm', seconds: 1, proof: { startUrl: `https://${id}.example/`, finalUrl: null, pageTitle: null, answer: null, startedAt: at, finishedAt: at, httpStatus: null, browser: 'b', pressedAt, humanCheck: false } } })
+      const row = { status: 'removed', submitted_at: null, removed_at: null, form_closed_at: null, form_card_at: null, returned_at: null, needs: null, ...set } as Record<string, string | number | null>
+      await db.$client`update people_search_listings set ${db.$client(row)} where id = ${l.id}`
+      const before = (await book.read(subject))!.outcomes
+      const kept = await book.outcome(p, `ps-${l.id}`)
+      const after = (await book.read(subject))!.outcomes
+      const result = Object.entries(after.results).find(([k, n]) => n !== (before.results as Record<string, number>)[k])?.[0] ?? null
+      return [kept, result, after.proven - before.proven]
+    }
+    const [gone, shut] = [{ removed_at: clock }, { form_closed_at: at, form_card_at: at + DAY }]
+    expect(await ended('submitted', { submitted_at: at, ...gone }), 'our form, and a look that saw it gone').toEqual([true, 'deleted', 1])
+    expect(await ended('captcha_failed', { status: 'manual', needs: 'site', ...shut }), 'handed to the person').toEqual([true, 'stuck', 0])
+    expect(await ended('captcha_failed', { submitted_at: at + 2 * DAY, ...gone, ...shut }), 'they sent it themselves').toEqual([true, 'stuck', 0])
+    expect(await ended('captcha_failed', { status: 'opted_out', submitted_at: at + 2 * DAY, ...shut, form_card_at: null }), 'and the card was put up once more').toEqual([true, 'stuck', 0])
+    expect(await ended('blocked', { form_closed_at: at, ...gone }), 'a letter did it').toEqual([true, 'stuck', 0])
+    expect(await ended('captcha_failed', { submitted_at: at, form_closed_at: at, ...gone }, at), 'pressed before the check, and it worked').toEqual([true, 'deleted', 1])
+    expect(await ended('unconfirmed', { status: 'opted_out' }), 'only the site\'s mail said that it arrived').toEqual([true, 'opted_out', 0])
+    expect(await ended('failed', { submitted_at: at, needs: 'pick', ...gone }), 'they removed the right record themselves').toEqual([false, null, 0])
+    expect(await ended(null, { submitted_at: at, ...gone }), 'a request to a sister site covered it').toEqual([false, null, 0])
+    expect(await ended('failed', { submitted_at: at, ...gone }), 'our own try failed, and then a sister site\'s request covered it').toEqual([false, null, 0])
+    expect(await ended('failed', { status: 'opted_out', submitted_at: at }), 'and that one was confirmed').toEqual([false, null, 0])
+    expect(await ended('submitted', { submitted_at: at }), 'the site runs no search any more, and nobody looked').toEqual([false, null, 0])
+    // It came back: the request of the first time says nothing about the second.
+    expect(await ended('captcha_failed', { submitted_at: at - 90 * DAY, returned_at: at, form_closed_at: at + DAY, ...gone })).toEqual([true, 'stuck', 0])
+  })
+
+  it('ten people of one household are one customer: for a fact, for a law, for the strategist and for staff', async () => {
+    const id = co()
+    const subject = `broker:${id}` as const
+    const url = `https://www.${id}.example/privacy/form`
+    const people = await Promise.all(Array.from({ length: 10 }, (_, i) => person(`Person${i} Tarrow`)))
+    await db.$client`insert into households (id, name, plan, seats, created_by, created_at) values (${'hh_' + id}, 'x', 'sepia', 10, ${people[0]!}, 1)`
+    for (const p of people) await db.$client`insert into household_members (profile_id, household_id, role, kind, status, created_at) values (${p}, ${'hh_' + id}, ${p === people[0] ? 'owner' : 'member'}, 'adult', 'active', 1)`
+    const over = async (p: string) => {
+      await note(p, id, 'form_address', { url }, await reply(p, id, formMail(id)))
+      await note(p, id, 'channel', { channel: 'email', works: false }, await reply(p, id, formMail(id)))
+      await db.$client`update requests set state = 'no_answer', escalation = 2, closed_at = ${clock} where user_id = ${p}`
+      expect(await book.outcome(p, await request(p, id))).toBe(true)
+    }
+    for (const p of people) await over(p)
+    expect(await facts(id)).toEqual([])
+    expect(await all(id)).toMatchObject([{ kind: 'channel', customers: 1, confirmed: 10, standing: 'proposed' }])
+    const e = (await book.read(subject))!
+    expect(e.outcomes).toMatchObject({ total: 10, results: { silent: 10 }, byLaw: {} })
+    expect(await book.toStudy(100)).not.toContain(subject)
+    expect((await book.study(subject))!.ended).toHaveLength(1)
+    expect((await book.routes()).get(id)).toMatchObject({ emailPoor: false })
+    expect((await book.companies()).find((x) => x.subject === subject)!.weak).toBeNull()
+    // Four more households make five.
+    for (let i = 0; i < 4; i++) await over(await person('Ilse Marrowby', 'Astoria'))
+    expect((await facts(id)).map((f) => f.kind).sort()).toEqual(['channel', 'form_address'])
+    expect((await book.read(subject))!.outcomes.byLaw).toMatchObject({ 'us-ca': { total: 14 } })
+    expect(await book.toStudy(100)).toContain(subject)
+    expect((await book.study(subject))!.ended).toHaveLength(5)
+    expect((await book.companies()).find((x) => x.subject === subject)!.weak).toBe('poor')
+    await book.studied(subject, 'nothing')
+    clock += 8 * DAY
+    expect(await book.toStudy(100), 'nothing new').not.toContain(subject)
   })
 
   it('the switches: off reads and writes nothing, learning off still reads what is public, made-up people never teach', async () => {

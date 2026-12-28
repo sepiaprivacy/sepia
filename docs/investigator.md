@@ -54,6 +54,9 @@ Without a model (down, out of budget, or none set) code works through the same o
   "also known as" or the like.
 - One reading of a page by a model deletes no listing, sure match or not. Plain code has to read the same on the page; otherwise it stays and the person is asked.
 - A site counts as searched only as far as it answered. A planned search that was refused or not made is named beside the others.
+- A form that turned our browser away for one listing is closed for the person's other listings on that site too, for 90 days. What the [playbook](playbook.md) knows of it
+  opens no closed form: not its address, not its learned steps.
+- No letter goes to a company whose own form may have got the same request, until that wait is over.
 - A form is sent once per try. If nobody saw whether it arrived, a look at the listing comes before anything is sent again.
 - A removal that went out, by us or by the person, is not put on a card for the person because the site does not let us look. Only a
   look that shows the listing still up, ours or theirs, opens it again, and nobody is asked for the same step twice.

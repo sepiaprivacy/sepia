@@ -3,7 +3,7 @@
 
 import { and, eq, inArray, or, sql } from 'drizzle-orm'
 import type { PlaybookGlance, PlaybookTally, PlaybookValue } from '@sepia/contracts'
-import { armOf, median, POOR_AFTER, POOR_BELOW, WAITS_FOR_STAFF, type PlaybookResult, type PlaybookSubject } from '@sepia/core'
+import { armOf, median, onePerHousehold, POOR_AFTER, POOR_BELOW, WAITS_FOR_STAFF, type PlaybookResult, type PlaybookSubject } from '@sepia/core'
 import type { Db } from './client.ts'
 import { playbookFacts, playbookOutcomes } from './schema.ts'
 
@@ -35,7 +35,7 @@ export function createOverviewStore(db: Db, { on, name }: { on: boolean; name: (
       if (!on) return []
       const [facts, ended] = await Promise.all([
         db.select({ subject: playbookFacts.subject, kind: playbookFacts.kind, value: playbookFacts.value, standing: playbookFacts.standing }).from(playbookFacts).where(inArray(playbookFacts.standing, ['trusted', 'doubtful'])),
-        db.select({ subject: playbookOutcomes.subject, channel: playbookOutcomes.channel, result: playbookOutcomes.result, proven: playbookOutcomes.proven, daysToAnswer: playbookOutcomes.daysToAnswer, daysToEnd: playbookOutcomes.daysToEnd }).from(playbookOutcomes),
+        db.select({ subject: playbookOutcomes.subject, channel: playbookOutcomes.channel, result: playbookOutcomes.result, proven: playbookOutcomes.proven, daysToAnswer: playbookOutcomes.daysToAnswer, daysToEnd: playbookOutcomes.daysToEnd, day: playbookOutcomes.day, who: playbookOutcomes.witness, key: playbookOutcomes.id }).from(playbookOutcomes),
       ])
       const [known, done] = [bySubject(facts), bySubject(ended)]
       return [...new Set([...known.keys(), ...done.keys()])].flatMap((subject): PlaybookGlance[] => {
@@ -47,7 +47,7 @@ export function createOverviewStore(db: Db, { on, name }: { on: boolean; name: (
         const dead = new Set(values('dead_address').map((v) => v.address))
         const mailboxes = values('contact_email').map((v) => v.email)
         const rows = done.get(subject) ?? []
-        const arm = armOf(rows.map((r) => ({ result: r.result as PlaybookResult, days: null })))
+        const arm = armOf(onePerHousehold(rows).map((r) => ({ result: r.result as PlaybookResult, days: null })))
         const way = (channel: 'email' | 'form') => rows.filter((r) => r.channel === channel).length
         const mailbox = mailboxes.some((m) => !dead.has(m))
         const form = [...values('form_address'), ...values('privacy_page')].some((v) => !dead.has(v.url))
