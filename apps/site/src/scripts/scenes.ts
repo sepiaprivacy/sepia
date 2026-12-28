@@ -1,14 +1,13 @@
-// The smaller scroll scenes on the home page: the four steps, the letter typing itself, the request's clock, and the
-// empty globe at the end. Each falls back to its finished state without motion.
+// The smaller scroll scenes on the home page: the people who look you up, and the empty globe at the end. Each falls back to its finished state without motion.
 
-import { box, clamp, fit, lerp, monoReady, motion, passProgress, seg, sy, trackProgress, vh, whileVisible } from './engine'
+import { box, clamp, fit, lerp, monoReady, motion, sy, vh, whileVisible } from './engine'
 import { field } from './field'
 import { PAPER, SEPIA_HI } from './glyphs'
 
 export function steps(root: HTMLElement) {
   const canvas = root.querySelector<HTMLCanvasElement>('canvas[data-shapes]')!
   const items = [...root.querySelectorAll<HTMLElement>('[data-step]')]
-  const fl = field(canvas, canvas.dataset.shapes!.split(','), { x: 0.72, y: 0.5 })
+  const fl = field(canvas, canvas.dataset.shapes!.split(','), { x: 0.72, y: 0.5, words: canvas.dataset.words })
   let lastActive = -1
   const update = () => {
     // Page coordinates throughout: cached boxes plus this frame's scroll position, no layout reads.
@@ -26,65 +25,6 @@ export function steps(root: HTMLElement) {
   }
   if (!motion) { fl.set(items.length - 1); items.forEach((el) => el.classList.add('is-on')); return }
   whileVisible(root, update, '0px')
-}
-
-export function letter(root: HTMLElement) {
-  const pre = root.querySelector<HTMLElement>('[data-typed]')!
-  const full = pre.textContent ?? ''
-  const tl = [...root.querySelectorAll<HTMLElement>('[data-tl]')]
-  const fill = root.querySelector<HTMLElement>('[data-tl-fill]')
-  const dayEl = root.querySelector<HTMLElement>('[data-day]')
-  const dateEl = root.querySelector<HTMLElement>('[data-date]')
-  const clock = root.querySelector<HTMLElement>('[data-clock]')!
-  const track = root.querySelector<HTMLElement>('[data-track]')!
-  const last = Number(tl[tl.length - 1]?.dataset.tl ?? 0)
-  const sent = Number(clock.dataset.sent)
-  const dayLabel = (d: number) => new Date(sent + d * 86_400_000).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' })
-  if (!motion) return
-
-  // The untyped rest of the letter stays in the layout, invisible, so the sheet never changes size while it types.
-  const typed = document.createElement('span')
-  const caret = document.createElement('span')
-  const rest = document.createElement('span')
-  caret.className = 'caret'
-  rest.className = 'rest'
-  rest.setAttribute('aria-hidden', 'true')
-  pre.textContent = ''
-  pre.append(typed, caret, rest)
-  let n = -1, lastDay = -1, lastFill = -1
-
-  // Pinned on wide screens (CSS: min-width 1000px); on small screens it types as it scrolls past.
-  const wide = matchMedia('(min-width: 1000px)')
-
-  whileVisible(root, () => {
-    let pt: number, pl: number
-    if (wide.matches) {
-      const p = trackProgress(track)
-      pt = seg(p, 0.0, 0.62)
-      pl = seg(p, 0.64, 0.98)
-    } else {
-      // Keep the caret about 80% down the screen: type as much of the letter as has scrolled into view.
-      const b = box(pre)
-      pt = clamp((sy + vh * 0.8 - b.top) / b.height)
-      pl = passProgress(clock, 0.85, 0.3)
-    }
-    const k = Math.round(full.length * pt)
-    if (k !== n) {
-      n = k
-      typed.textContent = full.slice(0, k)
-      rest.textContent = full.slice(k)
-      caret.hidden = k >= full.length
-    }
-    const day = Math.round(lerp(0, last, pl))
-    if (day !== lastDay) {
-      lastDay = day
-      if (dayEl) dayEl.textContent = String(day).padStart(2, '0')
-      tl.forEach((el) => el.classList.toggle('is-on', day >= Number(el.dataset.tl) && pl > 0))
-      // The day being counted, not the last thing that happened.
-      if (dateEl) dateEl.textContent = dayLabel(day)
-    }
-    if (fill && pl !== lastFill) { lastFill = pl; fill.style.transform = `scaleY(${pl.toFixed(4)})` }
-  }, '0px')
 }
 
 /** The globe again, with nothing on it: dotted latitudes and one sepia dot in orbit. */

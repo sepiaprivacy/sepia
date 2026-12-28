@@ -1,7 +1,7 @@
 // A quiet field of legal vocabulary on ink, with a shape drawn into it by brightness alone. Shapes are signed distance
-// functions, so one can morph into the next (the four steps on the home page) without any image assets.
+// functions, so one can morph into the next (the people on the home page) without any image assets.
 
-import { atlas, LEGAL, PAPER, SEPIA, SEPIA_HI, type Atlas } from './glyphs'
+import { atlas, LEGAL, PAPER, RECORDS, SEPIA, SEPIA_HI, type Atlas } from './glyphs'
 import { fit, monoReady, motion, whileVisible } from './engine'
 
 type V = [number, number]
@@ -38,6 +38,19 @@ export const SHAPES: Record<string, (p: V) => number> = {
   },
   // 004 Sepia follows up: an empty ring.
   ring: (p) => Math.abs(circle(p, 0, 0, 0.7)) - 0.035,
+  // Where you live: a roof, walls, a door.
+  house: (p) => {
+    const roof = Math.max((Math.abs(p[0]) * 0.64 - (p[1] + 0.76) * 0.82) / 1.04, p[1] + 0.06)
+    return cut(Math.min(roof, box(p, 0, 0.32, 0.6, 0.42)), box(p, 0, 0.48, 0.15, 0.28))
+  },
+  // The call: a phone with an empty screen.
+  phone: (p) => cut(cut(box(p, 0, 0, 0.44, 0.8, 0.12), box(p, 0, -0.06, 0.33, 0.56, 0.03)), circle(p, 0, 0.65, 0.05)),
+  // The argument: a speech bubble with three dots.
+  bubble: (p) => {
+    let d = Math.min(box(p, 0, -0.12, 0.84, 0.5, 0.16), segment(p, -0.34, 0.3, -0.52, 0.66, 0.1))
+    for (const x of [-0.38, 0, 0.38]) d = cut(d, circle(p, x, -0.12, 0.1))
+    return d
+  },
   lock: (p) => {
     const body = box(p, 0, 0.3, 0.62, 0.46, 0.05)
     const shackle = Math.max(Math.abs(circle(p, 0, -0.2, 0.4)) - 0.1, p[1] - (-0.12))
@@ -61,12 +74,13 @@ export interface Field {
   set(f: number): void
 }
 
-export function field(canvas: HTMLCanvasElement, shapes: string[], opts: { x?: number; y?: number; scale?: number; driven?: boolean } = {}): Field {
+export function field(canvas: HTMLCanvasElement, shapes: string[], opts: { x?: number; y?: number; scale?: number; driven?: boolean; /** `records`: what a listing holds, instead of the legal vocabulary. */ words?: string } = {}): Field {
   let w = 0, h = 0, dpr = 1, A: Atlas | undefined, cell = 13
   let f = 0
   const fns = shapes.map((s) => SHAPES[s] ?? SHAPES.ring!)
   let ctx: CanvasRenderingContext2D | undefined
-  const text = LEGAL.repeat(3)
+  const words = opts.words === 'records' ? RECORDS : LEGAL
+  const text = words.repeat(3)
 
   const draw = (time: number) => {
     if (!A || !ctx) return
@@ -125,7 +139,7 @@ export function field(canvas: HTMLCanvasElement, shapes: string[], opts: { x?: n
     ctx = fit(canvas, (nw, nh, nd) => {
       w = nw; h = nh; dpr = nd
       cell = w < 900 ? 11 : 13
-      A = atlas(LEGAL + '·', [PAPER, SEPIA], w < 900 ? 9.5 : 11, dpr, 440)
+      A = atlas(words + '·', [PAPER, SEPIA], w < 900 ? 9.5 : 11, dpr, 440)
       if (!motion) draw(0)
     }, innerWidth < 900 ? 1.5 : 1.75)
     // The text drifts by whole cells a few times a second; repaint on a morph change, otherwise about 20 times a second.

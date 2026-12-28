@@ -28,7 +28,8 @@ describe('STRIPE_PRODUCTS', () => {
   it('names product and price ids, and refuses what it cannot be sure of', () => {
     expect([...IDS]).toEqual([['prod_One', 1], ['prod_Two', 2], ['price_three', 3]])
     expect(parseStripeProducts(undefined).size).toBe(0)
-    for (const wrong of ['prod_One', 'prod_One=6', 'prod_One=0', 'sepia=1', 'prod_One=1;prod_Two=2', 'prod_One=1,prod_One=2']) expect(() => parseStripeProducts(wrong), wrong).toThrow(/STRIPE_PRODUCTS/)
+    expect(parseStripeProducts('price_Ten=10').get('price_Ten')).toBe(10)
+    for (const wrong of ['prod_One', 'prod_One=11', 'prod_One=100', 'prod_One=0', 'sepia=1', 'prod_One=1;prod_Two=2', 'prod_One=1,prod_One=2']) expect(() => parseStripeProducts(wrong), wrong).toThrow(/STRIPE_PRODUCTS/)
   })
 
   it('an event and a read get our own ids, so size and period are known', () => {

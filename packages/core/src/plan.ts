@@ -13,7 +13,7 @@ export const PLAN_NUMBERS = {
   /** US dollars a year for each person added. */
   addedUsd: 49,
   /** The most people one plan covers, the first one included. */
-  maxPeople: 5,
+  maxPeople: 10,
   /**
    * The limits on AI work below are DEFAULTS for anybody who runs Sepia with their own AI key. They are settings, not what a
    * hosted service gives a plan: a host sets its own in its environment (docs/spend-limits.md "Caps").

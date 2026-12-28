@@ -398,7 +398,7 @@ describe.skipIf(!DATABASE_URL)('access codes (BILLING_MODE=live, no store)', () 
     const refused = [
       [['create', '--plan', 'gold', '--uses', '1', '--days', '1'], /--plan is the old spelling/],
       [['create', '--uses', '1', '--days', '1'], /--people is needed/],
-      [['create', '--people', '6', '--uses', '1', '--days', '1'], /--people must be a whole number from 1 to 5/],
+      [['create', '--people', '11', '--uses', '1', '--days', '1'], /--people must be a whole number from 1 to 10/],
       [['create', '--plan', 'sepia', '--uses', '0', '--days', '1'], /--uses must be/],
       [['create', '--plan', 'sepia', '--uses', '1', '--days', '1', '--code', 'short'], /at least 8/],
       [['create', '--plan', 'sepia', '--uses', '1', '--days', '1', '--until', '2020-01-01'], /in the past/],

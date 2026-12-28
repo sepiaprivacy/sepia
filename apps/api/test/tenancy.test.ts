@@ -114,7 +114,7 @@ describe.skipIf(!DATABASE_URL)('tenancy', () => {
   it('creates a household: the caller becomes owner; seats come from the plan (FAMILY_BETA in dev)', async () => {
     expect(await household('alice')).toBeNull()
     const hh = (await h.callAs<Household>(t.alice!, 'POST', '/api/household', { name: 'The Lees' })).json
-    expect(hh).toMatchObject({ name: 'The Lees', plan: 'sepia', seats: 5, members: [{ profileId: id.alice, role: 'owner', kind: 'adult', status: 'active', isMe: true, canManage: true, name: 'Alice Lee' }] })
+    expect(hh).toMatchObject({ name: 'The Lees', plan: 'sepia', seats: 10, members: [{ profileId: id.alice, role: 'owner', kind: 'adult', status: 'active', isMe: true, canManage: true, name: 'Alice Lee' }] })
     expect((await h.callAs(t.alice!, 'POST', '/api/household', { name: 'Again' })).json).toMatchObject({ error: 'already_in_household' })
     expect(await household('bob')).toBeNull()
   })

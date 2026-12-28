@@ -23,11 +23,11 @@ describe('the plan table says only what the product does', () => {
     const price = Object.fromEntries(PLANS.map((p) => [p.id, `${p.price} ${p.priceNote}`]))
     expect(price).toEqual({ free: '$0 no card', sepia: '$69/year billed yearly', self: 'Free open source' })
     expect(ADDED_PRICE).toBe('$49/year')
-    expect(SIZES.map((s) => [s.people, s.price])).toEqual([[1, '$69/year'], [2, '$118/year'], [3, '$167/year'], [4, '$216/year'], [5, '$265/year']])
+    expect(SIZES.map((s) => [s.people, s.price])).toEqual([[1, '$69/year'], [2, '$118/year'], [3, '$167/year'], [4, '$216/year'], [5, '$265/year'], [6, '$314/year'], [7, '$363/year'], [8, '$412/year'], [9, '$461/year'], [10, '$510/year']])
     // One sum everywhere: the first person, and the same again for each one more.
     for (const s of SIZES) expect(s.usd).toBe(planPriceUsd(s.people))
     for (let n = 2; n <= MAX_PEOPLE; n++) expect(`$${planPriceUsd(n) - planPriceUsd(n - 1)}/year`).toBe(ADDED_PRICE)
-    expect(PRICE_LINE).toBe('$69 a year for one person, and $49 a year for each person you add, up to 5 people in total.')
+    expect(PRICE_LINE).toBe('$69 a year for one person, and $49 a year for each person you add, up to 10 people in total.')
     expect(NO_EXTRAS).toMatch(/never charged per removal.*same price until you cancel/)
     // What it calls included is what the table has, and what the table calls "in testing" it calls the same.
     const row = (label: RegExp) => FEATURES.find((f) => label.test(f.label))!.plans.sepia
@@ -99,7 +99,7 @@ describe('the comparison with other services', () => {
     ]
     const table = comparison(brokers, rows)
     expect(table.map((r) => r.name)).toEqual(['Sepia Privacy', 'Checked'])
-    expect(table[0]).toMatchObject({ price: '$69', family: '$49 for each added person, up to 5 in total', openSource: true })
+    expect(table[0]).toMatchObject({ price: '$69', family: '$49 for each added person, up to 10 in total', openSource: true })
     expect(table[0]!.coverage).toBe(`Letters to ${brokers} companies; people-search opt-outs ${optOutsSoon() ? 'coming soon' : TESTING}`)
     expect(table[0]!.rescans).toMatch(/people-search sites only/)
   })

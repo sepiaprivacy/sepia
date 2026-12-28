@@ -1504,7 +1504,7 @@ export const mockApi: Api = {
     await wait(500)
     const word = code.toUpperCase().replace(/[^A-Z0-9]/g, '')
     if (!word || word.startsWith('NO')) throw new ApiError(400, 'That code does not work. Check the spelling, or ask whoever gave it to you.', 'invalid_code')
-    await mockBillingPurchase(Number(word.match(/[2-5]/)?.[0] ?? 1), true)
+    await mockBillingPurchase(Number(word.match(/10|[2-9]/)?.[0] ?? 1), true)
     return mockBillingStatus()
   },
 

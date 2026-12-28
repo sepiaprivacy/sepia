@@ -13,19 +13,24 @@
 
 import { getConnInfo } from '@hono/node-server/conninfo'
 import { ATTESTATION_TEXT, ATTESTATION_VERSION } from '@sepia/contracts'
-import { MAX_PEOPLE, relatedName } from '@sepia/core'
+import { relatedName } from '@sepia/core'
 import type { AttestationRecord } from '@sepia/db'
 import type { Context, Hono } from 'hono'
+import { entitlementOf, isEntitled } from './billing.ts'
 import type { Vars } from './tenancy.ts'
 import type { Deps } from './wiring.ts'
 
 const DAY = 86_400_000
 const NAMES_WINDOW_MS = 365 * DAY
 
-/** PEOPLE_SEARCH_NAMES_PER_YEAR: different names one account may have searched in a year (default 7: as many people as one plan covers, and two corrections). */
-export function namesPerYear(env: NodeJS.ProcessEnv): number {
+/**
+ * PEOPLE_SEARCH_NAMES_PER_YEAR: different names one account may have searched in a year. The default is 7, however many
+ * people a plan could be bought for: this limit is what keeps Sepia from being used to look people up. Only a plan that
+ * is on for more people than that leaves room for them, and two corrections.
+ */
+export function namesPerYear(env: NodeJS.ProcessEnv, planPeople = 0): number {
   const n = Number(env.PEOPLE_SEARCH_NAMES_PER_YEAR)
-  return env.PEOPLE_SEARCH_NAMES_PER_YEAR?.trim() && Number.isInteger(n) && n >= 1 && n <= 50 ? n : MAX_PEOPLE + 2
+  return env.PEOPLE_SEARCH_NAMES_PER_YEAR?.trim() && Number.isInteger(n) && n >= 1 && n <= 50 ? n : Math.max(7, planPeople + 2)
 }
 
 const norm = (s: string) => s.normalize('NFKC').trim().replace(/\s+/g, ' ').toLowerCase()
@@ -68,6 +73,12 @@ async function accountOf(deps: Deps, profileId: string): Promise<string | null> 
   return (await deps.store.getAttestation(profileId))?.byUserId ?? null
 }
 
+/** The limit for this account: more than the default only while its own plan is on for more people. */
+async function nameLimit(deps: Deps, accountId: string): Promise<number> {
+  const plan = await entitlementOf(deps, accountId)
+  return namesPerYear(deps.env.raw, isEntitled(plan, Date.now()) ? plan!.people : 0)
+}
+
 /**
  * May these be saved as the profile's "other names"? They are searched on the sites like the legal name, and a listing
  * found under one can be confirmed and removed. So each one is held to the same rules as a legal name:
@@ -83,7 +94,7 @@ export async function allowOtherNames(deps: Deps, profileId: string, names: read
   const accountId = await accountOf(deps, profileId)
   if (!accountId) return { ok: false, status: 403, error: 'attestation_required', message: 'Confirm that you may act for this person before Sepia searches for them.' }
   const since = Date.now() - NAMES_WINDOW_MS
-  const limit = namesPerYear(deps.env.raw)
+  const limit = await nameLimit(deps, accountId)
   const fresh: string[] = []
   let count = 0
   for (const name of names) {
@@ -112,7 +123,7 @@ export async function allowSearch(deps: Deps, profileId: string): Promise<{ ok: 
   if (deps.env.mode === 'self') return { ok: true }
   const accountId = await accountOf(deps, profileId)
   if (!accountId) return { ok: false, status: 403, error: 'attestation_required', message: 'Confirm that you may act for this person before Sepia searches for them.' }
-  const limit = namesPerYear(deps.env.raw)
+  const limit = await nameLimit(deps, accountId)
   const seen = await deps.store.searchedNames(accountId, Date.now() - NAMES_WINDOW_MS, c.legalName)
   if (!seen.known && seen.count >= limit) {
     deps.log.warn('people-search name limit reached', { accountId, profileId, names: seen.count, limit })

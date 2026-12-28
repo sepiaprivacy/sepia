@@ -30,7 +30,7 @@ export type StripeProducts = ReadonlyMap<string, number>
 export function parseStripeProducts(raw: string | undefined): StripeProducts {
   const out = new Map<string, number>()
   for (const entry of (raw ?? '').split(',').map((x) => x.trim()).filter(Boolean)) {
-    const [, id, people] = entry.match(/^((?:prod|price)_\w+)\s*=\s*(\d)$/) ?? []
+    const [, id, people] = entry.match(/^((?:prod|price)_\w+)\s*=\s*(\d{1,2})$/) ?? []
     if (!id || Number(people) < 1 || Number(people) > MAX_PEOPLE) throw new Error(`STRIPE_PRODUCTS must be a list like prod_abc=1,prod_def=2, with 1 to ${MAX_PEOPLE} people (got ${entry})`)
     if (out.has(id)) throw new Error(`STRIPE_PRODUCTS names ${id} twice`)
     out.set(id, Number(people))

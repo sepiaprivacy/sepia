@@ -91,3 +91,5 @@ export const sstep = (a: number, b: number, v: number) => {
 
 /** Words the law and the paperwork are made of: the texture of every "clean" field on the site. */
 export const LEGAL = 'DELETE · OPT OUT · § 1798.105 · § 1798.120 · DO NOT SELL · 45 DAYS · AUTHORIZED AGENT · ART. 17 GDPR · RIGHT TO ERASURE · CONFIRM IN WRITING · NO ID REQUIRED · REQ-1A2B3C4D · FINAL NOTICE · REMINDER · COMPLAINT PACKET · PIPEDA · UK GDPR · RE-SCAN · REMOVED · '
+/** What a listing holds: the field behind the people who look you up. */
+export const RECORDS = 'HOME ADDRESS · PHONE NUMBER · RELATIVES · AGE · PAST ADDRESSES · EMAIL · ASSOCIATES · ALSO KNOWN AS · NEIGHBORS · VIEW FULL REPORT · FOR SALE · '
