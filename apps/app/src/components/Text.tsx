@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react'
+import { createContext, useContext, type ComponentRef, type ReactNode, type Ref } from 'react'
 import { Dimensions, StyleSheet, Text as RNText, type TextProps, type TextStyle } from 'react-native'
 import { NATIVE } from '../lib/platform'
 import { spoken } from '../lib/speak'
@@ -7,7 +7,16 @@ import { faceOf, familyFor, KEEPS_WORDS, maxTextScale, MONO_VARIANTS, type, uncu
 
 export type Tone = 'ink' | 'muted' | 'faint' | 'accent' | 'brand' | 'danger' | 'warn' | 'inverse'
 
+/**
+ * Set around a page that answers in sentences: labels and buttons are then words like the rest, not mono capitals. Every
+ * shared part follows it, because they all draw their labels as `micro`.
+ */
+export const PlainWords = createContext(false)
+
 export interface AppTextProps extends TextProps {
+  ref?: Ref<ComponentRef<typeof RNText>>
+  /** Web: `-1` lets a text take the focus from code, and not by Tab. */
+  tabIndex?: 0 | -1
   variant?: TypeVariant
   tone?: Tone
   color?: string
@@ -20,8 +29,9 @@ export interface AppTextProps extends TextProps {
  * Text from the type scale. Scales with the OS text size (capped where layouts are tight). Weights map to the bundled
  * font files (one family per weight), so a `fontWeight` in `style` picks the right Geist file instead of a faux bold.
  */
-export function Text({ variant = 'body', tone = 'ink', color, center, mono, style, maxFontSizeMultiplier, ...rest }: AppTextProps) {
+export function Text({ variant: asked = 'body', tone = 'ink', color, center, mono, style, maxFontSizeMultiplier, ...rest }: AppTextProps) {
   const { c } = useTheme()
+  const variant = useContext(PlainWords) && asked === 'micro' ? 'caption' : asked
   const toneColor = { ink: c.ink, muted: c.muted, faint: c.faint, accent: c.accent, brand: c.brand, danger: c.danger, warn: c.warn, inverse: c.accentInk }[tone]
   const isHeading = variant === 'display' || variant === 'title' || variant === 'headline'
   const flat = (StyleSheet.flatten(style) ?? {}) as TextStyle

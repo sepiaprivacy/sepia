@@ -105,7 +105,7 @@ export interface CaseStep {
 /** A card that waits for the person and belongs to the case. */
 export interface CaseCard {
   taskId: string
-  /** `search`: a ready search on a site that turns our browser away. `removal`: a form only they can send. `web`: may search engines be asked? */
+  /** `search`: a ready search on a site that turns our browser away. `removal`: a step only they can take: a form, a call, the link a site mailed. `web`: may search engines be asked? */
   kind: 'search' | 'removal' | 'web'
   title: string
   siteId: string | null

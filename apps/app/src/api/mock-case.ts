@@ -1,8 +1,8 @@
-// The investigator's case for the mock API (EXPO_PUBLIC_MOCK_CASE=1, on the web also `?case=1`): one listing in every state a
-// removal can be in, a listing only a search engine showed, a card for the person's own browser, and a search that can be
-// watched ("Scan now"). Everything here is invented, also what the sites are made to do.
+// The investigator's case for the mock API, one scene at a time (EXPO_PUBLIC_MOCK_CASE=middle, on the web also `?case=middle`;
+// the scenes are `MOCK_SCENES` in src/lib/config.ts). Everything here is invented, also what the sites are made to do.
 
-import { HANDOVER_ANSWERS, LISTING_ANSWERS, type CaseNow, type CaseStep, type ListingFact, type PeopleSearchListing, type Task } from '@sepia/contracts'
+import { HANDOVER_ANSWERS, LISTING_ANSWERS, type CaseNow, type CaseStep, type ListingFact, type PeopleSearchListing, type PeopleSearchSiteRow, type Task } from '@sepia/contracts'
+import { config } from '../lib/config'
 
 const HOUR = 3_600_000
 const DAY = 24 * HOUR
@@ -10,6 +10,7 @@ const SHA = (x: string) => x.repeat(64 / x.length)
 
 export const MOCK_SEARCH_CARD = 'mock-task-search-beenverified'
 export const MOCK_WEB_CARD = 'mock-task-web'
+export const MYLIFE_TASK = 'mock-task-mylife-birth-year'
 export const MOCK_FORM_CARD = 'mock-task-form-usphonebook'
 
 const st = { searchDone: false, formDone: false, web: null as boolean | null }
@@ -23,18 +24,18 @@ const WEB_CARD = {
 }
 
 /** What a listing shows beside what the person gave, for the question about it. */
-export function mockFacts(l: Pick<PeopleSearchListing, 'verdict' | 'age' | 'locations'>, home: string): ListingFact[] {
-  const born = String(new Date().getFullYear() - 38)
+export function mockFacts(l: Pick<PeopleSearchListing, 'verdict' | 'age' | 'locations'>, home: string, birthYear: number | null): ListingFact[] {
+  const born = birthYear === null ? null : String(birthYear)
   const city = l.locations[0] ?? null
   return l.verdict === 'match'
     ? [
         { kind: 'name', effect: 'agrees', ours: null, shown: null },
-        { kind: 'age', effect: 'agrees', ours: born, shown: String(l.age) },
+        { kind: 'age', effect: born ? 'agrees' : 'hint', ours: born, shown: String(l.age) },
         { kind: 'current_city', effect: 'agrees', ours: home, shown: city },
         { kind: 'relative', effect: 'agrees', ours: 'Sam Rivera', shown: 'Sam Rivera' },
       ]
     : [
-        { kind: 'age', effect: 'conflicts', ours: born, shown: String(l.age) },
+        { kind: 'age', effect: born ? 'conflicts' : 'hint', ours: born, shown: String(l.age) },
         { kind: 'region', effect: 'hint', ours: home, shown: city },
       ]
 }
@@ -44,45 +45,54 @@ export const mockShownBy = (name: string, where: string, at: number, screenshotU
   engine: 'Google', query: `"${name}" "${where}" site:whitepages.com`, at, title: `${name}, Age 38 in ${where} | Whitepages`, snippet: `View ${name}'s current address and phone in ${where}. Also lived in Fresno. Related to Sam Rivera.`, screenshotUrl, screenshotSha256: SHA('9b2d'), textSha256: SHA('41ce'),
 })
 
-/** `searching`: how far the watched search is, 0 to 1; null when none runs. */
-export function mockCaseNow(o: { name: string; where: string; searching: number | null; scannedAt: number; listings: { id: string; siteId: string; status: string }[] }): CaseNow {
+const RESULT: Record<NonNullable<PeopleSearchSiteRow['outcome']>, string> = { found: '1 listing that may be you.', none: 'It showed no match.', captcha_failed: 'It asked for a human check, and we stop there.', blocked: 'The site did not let us in.', failed: 'The page could not be read.' }
+
+export function mockCaseNow(o: { name: string; where: string; running: boolean; scannedAt: number; sites: PeopleSearchSiteRow[] }): CaseNow {
   const now = Date.now()
-  const step = (id: string, kind: CaseStep['kind'], siteId: string | null, state: CaseStep['state'], at: number, what: string, why: string, result: string | null = null, listingId: string | null = null, chosenBy: CaseStep['chosenBy'] = 'lead'): CaseStep => ({ id: `mock-step-${id}`, kind, siteId, listingId, what, why, chosenBy, state, at, result })
-  const of = (id: string) => o.listings.find((l) => l.id === id)
+  const step = (id: string, kind: CaseStep['kind'], siteId: string | null, state: CaseStep['state'], at: number, what: string, why: string | null, result: string | null = null, listingId: string | null = null, chosenBy: CaseStep['chosenBy'] = 'lead'): CaseStep => ({ id: `mock-step-${id}`, kind, siteId, listingId, what, why, chosenBy, state, at, result })
   const { name, where, scannedAt: t } = o
-  const early = o.searching !== null && o.searching < 0.5
-  const running: CaseStep[] =
-    o.searching === null
-      ? []
-      : [
-          early
-            ? step('n1', 'search_site', 'spokeo', 'now', now, `Searching Spokeo for ${name} in ${where}`, 'It answers often, and a listing there usually shows an age and relatives.')
-            : step('n2', 'web_search', null, 'now', now, `Searching the web for ${name} with ${where}, on Whitepages and BeenVerified`, 'Both sites turned our browser away, so a search engine may show their pages.'),
-          step('n3', 'open_listing', 'searchpeoplefree', 'next', now, "Reading the SearchPeopleFree listing's own page", 'The city differs and no relative is shown. Its own page may settle it.'),
-          step('n4', 'search_site', 'checkpeople', 'next', now, `Searching CheckPeople for ${name} in Fresno, CA`, 'The SearchPeopleFree listing shows Fresno, CA, and no site was asked for it yet.'),
+  const middle = config.mockCase === 'middle'
+  const pending = o.sites.filter((s) => s.status === 'pending')
+  const [first, second, third] = pending
+  const running: CaseStep[] = !o.running || !first
+    ? []
+    : middle
+      ? [
+          step('n1', 'search_site', first.siteId, 'now', now, `Searching ${first.name} for ${name} in Fresno, CA`, 'One listing that may be you shows Fresno, so we are checking there too.'),
+          step('n2', 'open_listing', 'searchpeoplefree', 'next', now, "Reading the SearchPeopleFree listing's own page", 'The city differs and no relative is shown. Its own page may settle it.'),
         ]
+      : [first, second, third].flatMap((s, i) => (s ? [step(`n-${s.siteId}`, 'search_site', s.siteId, i ? 'next' : 'now', now, `Searching ${s.name} for ${name} in ${where}`, null)] : []))
+  const listings = o.sites.flatMap((s) => s.listings)
+  const has = (id: string, ...status: string[]) => listings.some((l) => l.id === id && status.includes(l.status))
   const later = [
-    of('mock-lst-0005')?.status === 'awaiting_email' ? step('l1', 'recheck', 'peoplefinders', 'later', now + 2 * DAY, 'Look whether the PeopleFinders listing is gone', 'The form went out and no email came. A look comes before anything is sent again.', null, 'mock-lst-0005') : null,
-    step('l2', 'recheck', 'advancedbackgroundchecks', 'later', now + 5 * DAY, 'Look whether the AdvancedBackgroundChecks listing is gone', 'It did not let us look the last time. A week often helps.', null, 'mock-lst-0008'),
+    has('mock-lst-0005', 'awaiting_email') ? step('l1', 'recheck', 'peoplefinders', 'later', now + 2 * DAY, 'Check whether the PeopleFinders listing is gone', 'The form went out and no email came. We check before anything is sent again.', null, 'mock-lst-0005') : null,
+    middle && has('mock-lst-0001', 'submitted') ? step('l3', 'recheck', 'spokeo', 'later', now + 4 * DAY, 'Check whether the Spokeo listing is gone', 'The site takes about ten days.', null, 'mock-lst-0001') : null,
+    has('mock-lst-0008', 'submitted') ? step('l2', 'recheck', 'advancedbackgroundchecks', 'later', now + 5 * DAY, 'Check whether the AdvancedBackgroundChecks listing is gone', 'The site did not let us in the last time. A week often helps.', null, 'mock-lst-0008') : null,
   ].filter((x) => x !== null)
-  const done = [
-    step('d1', 'ask_person', 'spokeo', 'done', t + 26 * 60_000, 'Asked about a listing on Spokeo', 'Age, city and a relative fit. Only a yes is missing.', 'The question waits for your answer.'),
-    step('d2', 'web_search', null, 'done', t + 21 * 60_000, `Searched the web for ${name} with ${where}, on Whitepages`, 'Whitepages asked for a human check, so a search engine may show its page.', '1 page that may be about you.'),
-    step('d3', 'open_listing', 'searchpeoplefree', 'done', t + 17 * 60_000, "Read the SearchPeopleFree listing's own page", 'The city differs and no relative is shown. Its own page may settle it.', 'Still not clear whether it is you.'),
-    step('d4', 'hand_over_removal', 'usphonebook', 'done', t + 15 * 60_000, "Got US Phone Book's removal form ready for your own browser", 'The form asked us for a human check. Your own browser is usually let in.', 'There is a card for you.'),
-    step('d5', 'recheck', 'peoplesearchnow', 'done', t + 12 * 60_000, 'Looked whether the PeopleSearchNow listing is gone', 'The site confirmed the request ten days ago.', 'Gone, and a new search of the site did not show you either.'),
-    step('d6', 'search_site', 'whitepages', 'failed', t + 9 * 60_000, `Searched Whitepages for ${name} in ${where}`, 'This site was not searched yet.', 'It asked for a human check, and we stop there.', null, 'code'),
-    step('d7', 'search_site', 'searchpeoplefree', 'done', t + 6 * 60_000, `Searched SearchPeopleFree for ${name}`, 'It answers often and needs no city.', '1 listing that may be you.'),
-    step('d8', 'search_site', 'spokeo', 'done', t + 3 * 60_000, `Searched Spokeo for ${name} in ${where}`, 'It answers often, and a listing there usually shows an age and relatives.', '1 listing that fits you.'),
-    step('d9', 'search_site', 'checkpeople', 'done', t + 60_000, `Searched CheckPeople for ${name} in ${where}`, 'This site was not searched yet.', 'It showed no match.', null, 'code'),
-  ]
+  const searches = o.sites
+    .filter((s) => s.outcome && s.attempts?.length)
+    .map((s, i) => step(`s-${s.siteId}`, 'search_site', s.siteId, s.status === 'error' ? 'failed' : 'done', s.attempts!.at(-1)!.finishedAt + i * 90_000, `Searched ${s.name} for ${name} in ${where}`, null, s.outcome === 'found' && s.listings.some((l) => l.status !== 'found') ? '1 listing that fits you.' : RESULT[s.outcome!], null, i % 3 === 1 ? 'code' : 'lead'))
+    .map((s) => ({ ...s, at: Math.min(s.at, now - 20_000) }))
+  const before = middle
+    ? [
+        step('d1', 'recheck', 'checkpeople', 'done', now - DAY, 'Checked whether the CheckPeople listing is gone', 'Eight days have passed since the form went out.', 'That page no longer shows you.', 'mock-lst-0007'),
+        step('d2', 'opt_out', 'peoplefinders', 'done', now - DAY - HOUR, "Sent PeopleFinders's removal form", 'This listing was approved for removal.', 'It went out. The site needs some days.', 'mock-lst-0005'),
+        step('d3', 'recheck', 'advancedbackgroundchecks', 'failed', now - DAY - 2 * HOUR, 'Tried to check whether the AdvancedBackgroundChecks listing is gone', 'Five days have passed since the form went out.', 'The site did not let us in.', 'mock-lst-0008'),
+        step('d4', 'hand_over_removal', 'usphonebook', 'done', now - 2 * DAY, "Got US Phone Book's removal form ready for your own browser", 'The form asked us for a human check. Your own browser is usually let in.', 'There is a card for you.', 'mock-lst-0006'),
+        step('d5', 'recheck', 'peoplesearchnow', 'done', now - 2 * DAY - HOUR, 'Checked whether the PeopleSearchNow listing is gone', 'The site confirmed the request ten days ago.', 'That page no longer shows you.', 'mock-lst-0004'),
+        step('d6', 'opt_out', 'spokeo', 'done', now - 7 * DAY, "Sent Spokeo's removal form", 'This listing was approved for removal.', 'It went out. The site needs some days.', 'mock-lst-0001'),
+      ]
+    : config.mockCase === 'closed'
+      ? [step('d7', 'web_search', null, 'done', t + 22 * 60_000, `Searched the web for ${name} with ${where}, on Whitepages`, 'Whitepages asked for a human check, so a search engine may show its page.', '1 page that may be about you.')]
+      : []
   const cards: CaseNow['cards'] = [
-    ...(st.searchDone ? [] : [{ taskId: MOCK_SEARCH_CARD, kind: 'search' as const, title: 'Look for yourself on BeenVerified?', siteId: 'beenverified', listingId: null }]),
-    ...(st.formDone ? [] : [{ taskId: MOCK_FORM_CARD, kind: 'removal' as const, title: 'US Phone Book needs your own browser', siteId: 'usphonebook', listingId: 'mock-lst-0006' }]),
-    ...(st.web === null ? [{ taskId: MOCK_WEB_CARD, kind: 'web' as const, title: WEB_CARD.title, siteId: null, listingId: null }] : []),
+    ...(middle && !st.formDone ? [{ taskId: MOCK_FORM_CARD, kind: 'removal' as const, title: "Send US Phone Book's removal form yourself", siteId: 'usphonebook', listingId: 'mock-lst-0006' }] : []),
+    ...(middle && has('mock-lst-0003', 'manual') ? [{ taskId: MYLIFE_TASK, kind: 'removal' as const, title: 'MyLife won’t remove you without your birth year. Add it?', siteId: 'mylife', listingId: 'mock-lst-0003' }] : []),
+    ...(config.mockCase === 'closed' && st.web === null ? [{ taskId: MOCK_WEB_CARD, kind: 'web' as const, title: WEB_CARD.title, siteId: null, listingId: null }] : []),
+    ...(config.mockCase === 'closed' && !st.searchDone ? [{ taskId: MOCK_SEARCH_CARD, kind: 'search' as const, title: 'Look for yourself on BeenVerified?', siteId: 'beenverified', listingId: null }] : []),
   ]
-  const asks = cards.length > 0 || o.listings.some((l) => l.status === 'found')
-  return { state: running.length ? 'working' : asks ? 'needs_you' : 'quiet', now: running, later, done: o.searching === null ? done : done.slice(4), cards, web: { engines: ['Google', 'Startpage'], answer: st.web } }
+  const asks = cards.length > 0 || listings.some((l) => l.status === 'found')
+  return { state: running.length ? 'working' : o.running ? 'deciding' : asks ? 'needs_you' : 'quiet', now: running, later, done: [...searches, ...before].sort((a, b) => b.at - a.at), cards, web: { engines: ['Google', 'Startpage'], answer: st.web } }
 }
 
 export const mockFormDone = () => st.formDone
@@ -100,20 +110,21 @@ export function mockCaseTasks(name: string, where: string): Task[] {
       options: [HANDOVER_ANSWERS.nothing, HANDOVER_ANSWERS.skip],
       link: { label: 'Search BeenVerified', url: 'https://www.beenverified.com/' },
       handover: { links: [{ label: 'Search for BeenVerified pages on Google', url: `https://www.google.com/search?q=${q}` }], values: [], paste: { site: 'BeenVerified', domain: 'beenverified.com' } },
-      outcomes: { [HANDOVER_ANSWERS.nothing]: 'Sepia notes that you saw nothing on BeenVerified. That does not prove you are not listed.', [HANDOVER_ANSWERS.skip]: 'Sepia does not ask about BeenVerified again for some months.' },
+      outcomes: { [HANDOVER_ANSWERS.nothing]: 'We note that you saw nothing on BeenVerified. That does not prove you are not listed.', [HANDOVER_ANSWERS.skip]: 'We do not ask about BeenVerified again for some months.' },
     },
     {
       id: MOCK_FORM_CARD, ref: null, kind: 'form_blocked', status: st.formDone ? 'done' : 'open', createdAt: at - HOUR,
-      title: 'US Phone Book needs your own browser',
-      body: "US Phone Book's removal form asked our browser for a human check, and we do not get around those. Yours is usually let in. Open the form, fill in what is below, send it, and tell us.",
+      title: "Send US Phone Book's removal form yourself",
+      body: "US Phone Book does not let Sepia's browser finish its removal form, and Sepia does not get around that. Your own browser is usually let in. Open the form, use the details below, and send it. If it asks for an email address, use your Sepia address: Sepia then sees the confirmation and takes care of it.",
       options: [LISTING_ANSWERS.done, HANDOVER_ANSWERS.couldNot],
       link: { label: "Open US Phone Book's removal form", url: 'https://www.usphonebook.com/opt-out' },
       handover: { links: [{ label: 'See the listing', url: 'https://www.usphonebook.com/' }], values: [{ label: 'Name', value: name }, { label: 'Your Sepia email address', value: 'jordan.k7x2@sepia-mail.com' }, { label: 'City', value: city! }, { label: 'State', value: state ?? '' }], paste: null },
-      outcomes: { [LISTING_ANSWERS.done]: "Sepia records that you sent it, watches for US Phone Book's email and looks at the listing in a few days.", [HANDOVER_ANSWERS.couldNot]: 'Sepia notes that and looks for another way, such as a letter to the company.' },
+      outcomes: { [LISTING_ANSWERS.done]: "We note that you sent it, watch for US Phone Book's email and check the listing in a few days.", [HANDOVER_ANSWERS.couldNot]: 'We note that and look for another way, such as a letter to the company.' },
     },
     { id: MOCK_WEB_CARD, ref: null, kind: 'question', status: st.web === null ? 'open' : 'done', createdAt: at - 2 * HOUR, ...WEB_CARD },
   ]
-  return cards
+  const here = config.mockCase === 'middle' ? [MOCK_FORM_CARD] : config.mockCase === 'closed' ? [MOCK_SEARCH_CARD, MOCK_WEB_CARD] : []
+  return cards.filter((t) => here.includes(t.id))
 }
 
 /** Null: not one of these cards, or not an address on its site. */

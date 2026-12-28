@@ -113,8 +113,8 @@ Netlify, Cloudflare Pages or an S3/CloudFront error-document rule do.
   `packages/broker-data` by `pnpm --filter @sepia/app gen:brokers`), and real letters from `core.letter()`.
   Emails "confirm" themselves a few seconds after you add them; the mailbox appears ~1.5 s after signing; resolving
   a task updates the dashboard. Settings has "Reset demo data".
-  `EXPO_PUBLIC_MOCK_CASE=1` (web: `?demo=dashboard&case=1`) shows the investigator on (`src/api/mock-case.ts`): open `/people-search`
-  for a listing in every state of a removal, and press "Scan now" to watch a search.
+  `EXPO_PUBLIC_MOCK_CASE=middle` (web: `/people-search?demo=dashboard&case=middle`) shows the people-search page at one moment of a case
+  (`src/api/mock-case.ts`): `start`, `question`, `middle`, `none`, `gone`, `closed`, or `off` for no investigator. Links at its foot switch between them.
 
 ## Auth
 

@@ -1309,6 +1309,12 @@ export interface PeopleSearchListing {
   lastSeenAt: number
   /** Status `removed` only: when the listing's own page was read and no longer showed the person. */
   removedAt?: number | null
+  /** When it was approved for removal: the person's yes, or in mode `auto` the sure match. Absent from an older API. */
+  approvedAt?: number | null
+  /** When its removal was last asked for, by Sepia or by the person on the site itself. Absent from an older API. */
+  askedAt?: number | null
+  /** When it was last seen again after it had been gone. Absent from an older API. */
+  returnedAt?: number | null
   /** Latest opt-out attempt. */
   optOut: { at: number; outcome: FormOutcome; notes: string; screenshotUrl: string | null; dryRun: boolean } | null
   /** The last time the listing's own page was opened to see whether it is gone. Null: not yet. Absent from an older API. */

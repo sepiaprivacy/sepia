@@ -7,7 +7,7 @@ import { disclosureLine, LAWS } from '@sepia/core'
 import { peopleSearchSites, stateCode } from '../../../packages/broker-data/src/people-search.ts'
 import { isSafePath, signInAt, worthReturningTo } from '../src/auth/memory'
 import { addressSize, brandName, dueDate } from '../src/lib/format'
-import { AUDIT_ONLY_NOTE, auditConfirmedNote, byInterest, foldListings, hasDetails, householdLine, listingBadge, needsYouNote, optionLabel, peopleSearchLine, requestsLine, shortPhones, siteGone, splitLinks, tooManyMaybes } from '../src/lib/words'
+import { AUDIT_ONLY_NOTE, auditConfirmedNote, byInterest, hasDetails, householdLine, needsYouNote, optionLabel, requestsLine, shortPhones, splitLinks, tooManyMaybes } from '../src/lib/words'
 import { disclosureFor } from '../src/privacy/fields'
 import { mayKeepProfile } from '../src/profile/keep'
 import { placeFor, placeOf, placesFor } from '../src/onboarding/places'
@@ -69,32 +69,11 @@ describe('requests', () => {
 })
 
 describe('listings', () => {
-  it('stops guessing once the person has said it is them', () => {
-    expect(listingBadge({ status: 'found', verdict: 'possible' }, null)).toMatchObject({ label: 'Maybe you', guess: true })
-    expect(listingBadge({ status: 'found', verdict: 'match' }, 'Maya')).toMatchObject({ label: 'Likely Maya', guess: true })
-    expect(listingBadge({ status: 'awaiting_email', verdict: 'possible' }, null)).toMatchObject({ label: 'Yours', guess: false })
-    expect(listingBadge({ status: 'removed', verdict: 'match' }, null)).toMatchObject({ label: 'Gone', guess: false })
-  })
   it("asks a parent about the child, and sends the answer the API knows", () => {
     expect(optionLabel(LISTING_ANSWERS.yes, 'Maya')).toBe("Yes, that's Maya")
     expect(optionLabel(LISTING_ANSWERS.no, 'Maya')).toBe('Not Maya')
     expect(optionLabel(LISTING_ANSWERS.yes, null)).toBe(LISTING_ANSWERS.yes)
     expect(optionLabel('Skip this broker', 'Maya')).toBe('Skip this broker')
-  })
-  it('a site is gone when every listing on it is', () => {
-    const l = (status: string) => ({ status }) as never
-    expect(siteGone({ listings: [l('removed'), l('removed')] })).toBe(true)
-    expect(siteGone({ listings: [l('removed'), l('found')] })).toBe(false)
-    expect(siteGone({ listings: [] })).toBe(false)
-  })
-  it('the dashboard line never says "found on 0 sites", and tells what is gone', () => {
-    const now = 1_000_000_000
-    const report = (totals: Partial<PeopleSearchReport['totals']>) => ({ mode: 'approve', nextScanAt: null, sites: [], scan: { id: 's', status: 'done', trigger: 'audit', startedAt: now, finishedAt: now, sitesSearched: 7, sitesTotal: 7 }, totals: { sites: 7, found: 0, possible: 0, notFound: 0, optedOut: 0, ...totals } }) as unknown as PeopleSearchReport
-    expect(peopleSearchLine(report({ possible: 4 }), null, now)).toBe('Maybe on 4 sites. Last scan just now.')
-    expect(peopleSearchLine(report({ found: 1, possible: 2, removed: 1 }), null, now)).toBe('Found on 1 site, maybe on 2 more. 1 listing is gone. Last scan just now.')
-    expect(peopleSearchLine(report({ answered: 0, humanCheck: 7 }), null, now)).toBe('No site gave an answer this time. That says nothing about whether you are listed.')
-    expect(peopleSearchLine(report({ notFound: 1, answered: 2, couldNotRead: 5 }), null, now)).toMatch(/^No clear listing on the 2 sites we could read\./)
-    expect(peopleSearchLine(report({ notFound: 6, removed: 1 }), 'Maya', now)).toBe('No clear listing on the 6 sites we could read. 1 listing is gone. That does not prove Maya is not listed.')
   })
 })
 
@@ -185,17 +164,9 @@ describe('the profile that is open', () => {
 })
 
 describe('many people with one name', () => {
-  const l = (id: string, over: Partial<PeopleSearchReport['sites'][number]['listings'][number]> = {}) => ({ id, status: 'found', verdict: 'possible', ...over }) as PeopleSearchReport['sites'][number]['listings'][number]
+  const l = (id: string) => ({ id, status: 'found', verdict: 'possible' }) as PeopleSearchReport['sites'][number]['listings'][number]
   const maybes = (n: number) => Array.from({ length: n }, (_, i) => l(`m${i}`))
   const report = (n: number) => ({ sites: [{ listings: maybes(n) }] }) as unknown as PeopleSearchReport
-
-  it('shows the first few guesses and folds the rest, but never a listing that is theirs or likely', () => {
-    const all = [l('mine', { status: 'confirmed' }), l('likely', { verdict: 'match' }), ...maybes(36), l('gone', { status: 'removed' })]
-    const { first, more } = foldListings(all)
-    expect(first.map((x) => x.id)).toEqual(['mine', 'likely', 'm0', 'm1', 'm2', 'gone'])
-    expect(more).toHaveLength(33)
-    expect(foldListings(maybes(3)).more).toEqual([])
-  })
 
   it('asks for the details that would narrow it, and only for the ones not given', () => {
     expect(tooManyMaybes(report(5), {}, null)).toBeNull()
@@ -227,9 +198,9 @@ describe('what an audit-only install says it does with a detail', () => {
 describe('what an audit-only install says about removal', () => {
   it('a confirmed listing: nothing now, and what turning removal on will do', () => {
     const optOutUrl = 'https://example.com/optout'
-    expect(auditConfirmedNote({ manualOptOut: false, optOutUrl })).toBe('You said it is you. Nothing is sent now. Sepia asks the site to remove it once you turn on removal and approve. You can also ask the site yourself.')
+    expect(auditConfirmedNote({ manualOptOut: false, optOutUrl })).toBe('Nothing is sent now. Sepia asks the site to remove it once you turn on removal and approve. You can also ask the site yourself.')
     // A site that wants a phone call: nothing is promised.
-    expect(auditConfirmedNote({ manualOptOut: true, optOutUrl })).toBe('You said it is you. Nothing is sent now. Sepia cannot ask this site for you. You can ask it yourself.')
+    expect(auditConfirmedNote({ manualOptOut: true, optOutUrl })).toBe('Nothing is sent now. Sepia cannot ask this site for you. You can ask it yourself.')
     expect(auditConfirmedNote({ manualOptOut: false, optOutUrl: null })).not.toContain('yourself')
   })
   it('names the start that keeps the own browser, and that opt-outs follow the approval', () => {

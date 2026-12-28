@@ -1,16 +1,18 @@
 import { useContext, useEffect, useState } from 'react'
 import { View } from 'react-native'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import type { SearchHintsInput } from '@sepia/contracts'
+import type { CaseNow, SearchHintsInput } from '@sepia/contracts'
 import { validBirthDate } from '@sepia/core'
-import { SearchEngines } from '../case/Now'
+import { useWebAnswer } from '../case/Ask'
 import { api, queryKeys, useAuditOnly, usePeopleSearch } from '../api'
 import { Disclosure } from '../components/Disclosure'
 import { Text } from '../components/Text'
 import { Actions, Button, Field, RuledFields, Segmented } from '../components/ui'
+import { webWords } from '../lib/case'
 import { drafts } from '../lib/drafts'
 import { haptics } from '../lib/haptics'
 import { hasDetails, shortPhones } from '../lib/words'
+import { useDependentName } from './ProfileProvider'
 import { useLayout } from '../theme/ThemeProvider'
 import { space } from '../theme/tokens'
 
@@ -36,11 +38,10 @@ const showDate = (iso: string | null | undefined) => (iso ? `${iso.slice(5, 7)}/
 
 /**
  * The optional people-search details: what helps your agent recognize your listings, and the birth details a few
- * sites' opt-outs require. Each field shows its disclosure from the field registry. `focus` opens with that field
- * first (from an "add your birth year" task). `setup` is the sign-up step: no full date of birth, and one button that
+ * sites' opt-outs require. Each field shows its disclosure from the field registry. `setup` is the sign-up step: no full date of birth, and one button that
  * saves what was filled in and moves on.
  */
-export function DetailsForm({ focus, onDone, setup = false }: { focus?: 'birthYear' | 'birthDate'; onDone?: () => void; setup?: boolean }) {
+export function DetailsForm({ onDone, setup = false }: { onDone?: () => void; setup?: boolean }) {
   const qc = useQueryClient()
   const { wide } = useLayout()
   const auditOnly = useAuditOnly()
@@ -118,21 +119,21 @@ export function DetailsForm({ focus, onDone, setup = false }: { focus?: 'birthYe
 
   const birthYearField = (
     <View key="birthYear" style={{ gap: space.sm }}>
-      <Field label="Birth year" value={birthYear} onChangeText={typing(setBirthYear)} keyboardType="number-pad" placeholder="1988" maxLength={4} autoFocus={focus === 'birthYear'} error={!yearOk ? 'Four digits, like 1988.' : clash ? 'Does not match the year of your date of birth.' : null} />
-      <Disclosure field="birthYear" open={focus === 'birthYear'} />
+      <Field label="Birth year" value={birthYear} onChangeText={typing(setBirthYear)} keyboardType="number-pad" placeholder="1988" maxLength={4} error={!yearOk ? 'Four digits, like 1988.' : clash ? 'Does not match the year of your date of birth.' : null} />
+      <Disclosure field="birthYear" />
     </View>
   )
   const birthDateField = (
     <View key="birthDate" style={{ gap: space.sm }}>
-      <Field label="Date of birth (optional)" value={birthDate} onChangeText={typing(setBirthDate)} keyboardType="numbers-and-punctuation" placeholder="MM/DD/YYYY" maxLength={10} autoFocus={focus === 'birthDate'} error={dateOk ? null : 'Use MM/DD/YYYY, like 03/14/1988.'} />
-      <Disclosure field="birthDate" open={focus === 'birthDate'} />
+      <Field label="Date of birth (optional)" value={birthDate} onChangeText={typing(setBirthDate)} keyboardType="numbers-and-punctuation" placeholder="MM/DD/YYYY" maxLength={10} error={dateOk ? null : 'Use MM/DD/YYYY, like 03/14/1988.'} />
+      <Disclosure field="birthDate" />
     </View>
   )
 
   return (
     <View style={{ gap: space.xxl }}>
       {/* A full date of birth is only for a site's opt-out form, and an audit submits none. */}
-      {setup || auditOnly ? birthYearField : focus === 'birthDate' ? [birthDateField, birthYearField] : [birthYearField, birthDateField]}
+      {setup || auditOnly ? birthYearField : [birthYearField, birthDateField]}
       <View style={{ gap: space.sm }}>
         <Field label="Places you lived before" value={pastCities} onChangeText={typing(setPastCities)} placeholder="Portland, OR; Fresno, CA" help="City and state, separated by semicolons." />
         <Disclosure field="pastCities" />
@@ -178,6 +179,30 @@ export function DetailsForm({ focus, onDone, setup = false }: { focus?: 'birthYe
       {save.error ? (
         <Text variant="callout" tone="danger" role="alert">
           {save.error instanceof Error ? save.error.message : 'Could not save.'}
+        </Text>
+      ) : null}
+    </View>
+  )
+}
+
+/** The yes or no to search engines, among the details. */
+function SearchEngines({ web }: { web: NonNullable<CaseNow['web']> }) {
+  const save = useWebAnswer()
+  const { question, text } = webWords(web, useDependentName())
+  const answer = save.isPending ? save.variables : web.answer
+  return (
+    <View style={{ gap: space.sm }}>
+      <Text variant="callout" style={{ fontWeight: '500' }}>
+        {question}
+      </Text>
+      <Segmented label={question} value={answer === null ? '' : answer ? 'yes' : 'no'} options={[{ id: 'yes', label: 'Yes' }, { id: 'no', label: 'No' }]} onChange={(v) => save.mutate(v === 'yes')} />
+      <Text variant="caption" tone="muted">
+        {answer === null ? 'Not answered, so we do not search there. ' : ''}
+        {text} Your answer is saved as soon as you choose.
+      </Text>
+      {save.error ? (
+        <Text variant="caption" tone="danger" role="alert">
+          {save.error instanceof Error ? save.error.message : 'Could not save your answer.'}
         </Text>
       ) : null}
     </View>

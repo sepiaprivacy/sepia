@@ -1,7 +1,7 @@
 // What a people-search site did when it was searched, in words, and the proof behind it. Apart from how it is drawn, so
 // it can be tested. Finding no match never becomes "not on this site": a search shows what one page said on one day.
 
-import type { PeopleSearchAttempt, PeopleSearchPageCheck, PeopleSearchReport, PeopleSearchSiteRow, SearchOutcome, SearchWhy } from '@sepia/contracts'
+import type { PeopleSearchAttempt, PeopleSearchPageCheck, PeopleSearchSiteRow, SearchOutcome, SearchWhy } from '@sepia/contracts'
 import { shortDate, stamp } from './format'
 
 type Tone = 'warn' | 'bad' | 'neutral'
@@ -38,9 +38,9 @@ export function siteResult(s: Pick<PeopleSearchSiteRow, 'status' | 'outcome' | '
   const you = name ?? 'you'
   switch (s.status) {
     case 'found':
-      return { label: 'Found', tone: 'bad' }
+      return { label: `Looks like ${you}`, tone: 'bad' }
     case 'possible':
-      return { label: `Possibly ${you}`, tone: 'warn' }
+      return { label: `May be ${you}`, tone: 'warn' }
     case 'pending':
       return { label: searching ? 'Searching…' : 'Not searched yet', tone: 'neutral' }
     case 'skipped':
@@ -80,19 +80,6 @@ export function deciding(s: Pick<PeopleSearchSiteRow, 'attempts' | 'outcome'>): 
   return (s.outcome === 'found' ? same[0] : same.at(-1)) ?? s.attempts?.at(-1)
 }
 
-/** How the sites answered, for the summary. Null: an older API, which does not say. */
-export function answerCounts(d: Pick<PeopleSearchReport, 'totals'>): { label: string; value: number }[] | null {
-  const t = d.totals
-  if (t.answered === undefined) return null
-  return [
-    { label: 'Answered', value: t.answered },
-    { label: OUTCOME.captcha_failed, value: t.humanCheck ?? 0 },
-    { label: OUTCOME.blocked, value: t.turnedAway ?? 0 },
-    { label: OUTCOME.failed, value: t.couldNotRead ?? 0 },
-    ...(t.notSearched ? [{ label: OURS, value: t.notSearched }] : []),
-  ]
-}
-
 const BROWSER: Record<string, string> = {
   local: 'The browser that comes with Sepia',
   agentcore: 'A hosted browser (Amazon Bedrock AgentCore)',
@@ -105,6 +92,8 @@ export interface ProofFact {
   v: string
   /** A web address that can be opened. */
   url?: string
+  /** For somebody who checks the record itself. It is shown on request. */
+  technical?: true
 }
 
 /** One search as facts. What was not recorded is said to be missing, never guessed. */
@@ -129,13 +118,13 @@ export function proofFacts(a: PeopleSearchAttempt, domain: string): ProofFact[] 
       ? [{ k: 'Name to search', v: a.searchedName }, { k: 'Search', v: 'Not sent. It ended before the site was given the name.' }]
       : [{ k: 'Name searched', v: a.searchedName }, { k: 'Place searched', v: a.searchedPlace ?? (a.nameSent ? 'None. The site was asked for the name only.' : 'Not recorded.') }]),
     { k: 'Time', v: `${stamp(a.startedAt)}, took ${seconds} second${seconds === 1 ? '' : 's'}` },
-    { k: 'Opened', v: a.startUrl },
-    { k: 'Reached', ...(a.finalUrl ? { v: a.finalUrl, ...(/^https:\/\//i.test(a.finalUrl) ? { url: a.finalUrl } : null) } : { v: recorded ? 'No page was reached.' : 'Not recorded.' }) },
+    { k: 'Opened', v: a.startUrl, technical: true as const },
+    { k: 'Reached', technical: true as const, ...(a.finalUrl ? { v: a.finalUrl, ...(/^https:\/\//i.test(a.finalUrl) ? { url: a.finalUrl } : null) } : { v: recorded ? 'No page was reached.' : 'Not recorded.' }) },
     ...(a.finalUrl && !a.reached ? [{ k: 'Note', v: `That address is not on ${domain}, so this is not the site’s own answer.` }] : []),
-    ...(a.pageTitle ? [{ k: 'Page title', v: a.pageTitle }] : []),
-    ...(a.httpStatus && a.httpStatus >= 400 ? [{ k: 'HTTP status', v: `The site answered with HTTP ${a.httpStatus}.` }] : []),
+    ...(a.pageTitle ? [{ k: 'Page title', v: a.pageTitle, technical: true as const }] : []),
+    ...(a.httpStatus && a.httpStatus >= 400 ? [{ k: 'HTTP status', v: `The site answered with HTTP ${a.httpStatus}.`, technical: true as const }] : []),
     { k: 'The page said', v: said },
-    ...(a.browser ? [{ k: 'Browser', v: BROWSER[a.browser] ?? a.browser }] : []),
+    ...(a.browser ? [{ k: 'Browser', v: BROWSER[a.browser] ?? a.browser, technical: true as const }] : []),
   ]
 }
 
@@ -150,7 +139,7 @@ export function checkFacts(k: PeopleSearchPageCheck): ProofFact[] {
   return [
     { k: 'Its own page', v: VERDICT[k.verdict] },
     { k: 'Checked', v: stamp(k.finishedAt) },
-    { k: 'Reached', ...(k.finalUrl ? { v: k.finalUrl, ...(/^https:\/\//i.test(k.finalUrl) ? { url: k.finalUrl } : null) } : { v: 'No page could be read.' }) },
+    { k: 'Reached', technical: true as const, ...(k.finalUrl ? { v: k.finalUrl, ...(/^https:\/\//i.test(k.finalUrl) ? { url: k.finalUrl } : null) } : { v: 'No page could be read.' }) },
     { k: 'The page said', v: k.answer ? `“${k.answer}”` : k.verdict === 'listed' ? 'No line is kept. It can describe other people.' : 'Nothing that settles it.' },
   ]
 }

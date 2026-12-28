@@ -515,7 +515,8 @@ money that removal does not need ([spend-limits.md](spend-limits.md#how-often-a-
     those planned for a day, the last finished ones with their result, the open cards, and their answer about search engines. Fixed
     sentences filled with the person's own details. The lead's reason is the one text of a model's. It is kept with ids in brackets
     (`keepWhy`), which are written out when it is shown (`plainWhy`), without the kind the lead put before them. One with machine words, an unknown id or a doubled word gives way to the step's fixed reason.
-    The screen is `apps/app/app/people-search.tsx` with `src/case/`; what it says is worked out in `src/lib/case.ts`.
+    The screen is `apps/app/app/people-search.tsx` with `src/case/`, the same with the investigator off. Every sentence on it (the answer, where a listing
+    stands, its story, the other sites) is a function in `src/lib/case.ts`, and "gone" is said only on `provenGone`.
   - *Letters* are not the lead's to hold back: they start with the signature, in agent turns, whatever the case is doing. A turn
     of somebody whose case is on leaves people-search listings alone (`Turn.caseWork`).
   - *Off again:* waiting steps are called off, what may have been sent is written on its listing, and the flow below goes on.

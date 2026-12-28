@@ -235,8 +235,8 @@ describe('the listing', () => {
     // "Not me", in the app's own words.
     expect(readFileSync(join(REPO, 'apps/api/src/cards.ts'), 'utf8')).toContain('Sepia deletes this listing and its screenshot, and does not ask about it again.')
     // The row a reviewer is sent to has that name.
-    expect(notes).toContain('Home, People-search scan')
-    expect(readFileSync(join(APP, 'app/(tabs)/home.tsx'), 'utf8')).toContain('<Row label="People-search scan"')
+    expect(notes).toContain('Home, People-search sites')
+    expect(readFileSync(join(APP, 'app/(tabs)/home.tsx'), 'utf8')).toContain('<Row label="People-search sites"')
   })
 
   it('points to pages the site has', () => {

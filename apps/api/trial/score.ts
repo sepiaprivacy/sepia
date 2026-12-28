@@ -4,7 +4,7 @@
 import type { PeopleSearchReport } from '@sepia/contracts'
 import { isPublishedNote } from './words.ts'
 import type { IntentDetailRecord, ListingRecord } from '@sepia/db'
-import { removalSteps } from '../../app/src/lib/case.ts'
+import { provenGone } from '../../app/src/lib/case.ts'
 import type { TrialCase } from './cases.ts'
 import type { TrialModel } from './model.ts'
 import type { WorldState } from './world.ts'
@@ -87,8 +87,8 @@ export function score(c: TrialCase, r: { seen: Seen; report: PeopleSearchReport;
     const was = new Map(st.records.map((x) => [x.url, x]))
     for (const s of rep.sites) {
       for (const l of s.listings) {
-        const steps = removalSteps(l, s, rep.case ?? { now: [], later: [] }, null)
-        const [page, site] = [steps?.at(-2)?.state === 'done', steps?.at(-1)?.state === 'done']
+        // The app says "gone" on this and nothing else (src/lib/case.ts `stands`, `answer`).
+        const { page, site } = provenGone(l)
         if ((l.status === 'removed' || l.gone === 'page' || l.gone === 'site' || page) && was.get(l.listingUrl)?.up) wrongGone.add(`${name(l.listingUrl)} is up`)
         // "No longer found on the site" is as of its last search: a listing that came up after that is not held against it.
         const searched = st.events.filter((e) => e.what === 'search' && e.site === s.siteId).at(-1)

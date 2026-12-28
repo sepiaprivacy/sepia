@@ -17,10 +17,11 @@ How to update: [docs/self-host.md](docs/self-host.md#updating).
   looks again after some days, writes to the company, or gives you a card with everything ready when a site lets only your own browser in.
   Nothing is sent twice while it is unclear whether the first try arrived. "No longer found" is said only after new searches of the
   site, by the name and place the listing was found under and by those of today. On such a card you can paste the address of a listing you found yourself. With it off, opt-outs run as before.
-- **The case in the app.** Where the investigator is on, the people-search page shows what your agent is doing now and why, every step it took and
-  what came of it, what is planned, one question at a time with what the listing shows beside what you told us, how far each removal has come
-  ("its page no longer shows you" and "no longer found on the site" are two steps), what a search engine showed, and your details have a yes or no to
-  search engines that you can change. `GET /api/people-search` has it as `case`. With it off the page is as before.
+- **The people-search page answers first**, with the investigator on or off. It opens with where you stand ("We found you on 4 sites. 2 are gone,
+  2 were asked to remove you."), says what your agent is doing now and why, and asks you one thing at a time: is this you, a birth year a site insists on, a
+  step only your own browser can take, may search engines be asked. Each listing is one line that says where it stands and opens to its story, its
+  picture and all the proof. The other sites are one sentence that opens to the list. Home says the same sentence. What a search engine showed, every step and
+  what is planned come with the investigator. `GET /api/people-search` has them as `case`, and says for each listing when it was approved, asked for and seen again.
 - **A question about a relative with the same first and last name**, at sign-up and under Details. Their birth year, if you know it, rules out the
   listings that are theirs. They are never searched for. It works with the investigator off too.
 - **Web search in our own browser** (`WEB_SEARCH=on`, off by default), as one of the investigator's tools, to find listings on sites that do

@@ -95,7 +95,7 @@ describe('numbers in the copy come from the data and the code', () => {
   it('offers the results-page screenshot only if a screen shows it', () => {
     // The scan saves one per site and the API returns its address, but the customer sees only listing screenshots
     // until the report screen uses that field. Saying Sepia "saves" it stays true either way.
-    if (read('apps/app/app/people-search.tsx').includes('resultsScreenshotUrl')) return
+    if (read('apps/app/src/case/Listings.tsx').includes('resultsScreenshotUrl')) return
     for (const f of FEATURES) expect(f.label).not.toMatch(/results page/i)
     for (const f of faq) expect(f.a, f.q).not.toMatch(/results page/i)
     for (const path of ['apps/site/src/pages/index.astro', 'apps/site/src/pages/pricing.astro', 'apps/app/app/pricing.tsx', 'apps/app/app/register.tsx', 'docs/PRICING.md']) expect(read(path), path).not.toMatch(/results page/i)
@@ -138,13 +138,18 @@ describe('numbers in the copy come from the data and the code', () => {
   })
 
   it('says how many listings get a screenshot wherever the app mentions listing screenshots', () => {
-    for (const path of ['apps/app/src/onboarding/screens/Audit.tsx', 'apps/app/src/onboarding/screens/Finish.tsx', 'apps/app/app/people-search.tsx']) expect(read(path), path).toContain(`up to ${LISTING_SHOTS} listings`)
+    for (const path of ['apps/app/src/onboarding/screens/Audit.tsx', 'apps/app/src/onboarding/screens/Finish.tsx', 'apps/app/src/lib/case.ts']) expect(read(path), path).toContain(`up to ${LISTING_SHOTS} listings`)
   })
 
   it('says which sites the free audit covers the way the code picks them: plain code, not "no account"', () => {
     // 43 catalog sites can be searched without an account; the audit covers the ones marked plainSearch.
     expect(apiAuditSites().length).toBeLessThan(peopleSearchSites.filter((s) => s.active && typeof s.searchUrl === 'string' && s.searchUrl !== 'unknown' && s.needsAccount !== true).length)
-    for (const path of ['apps/app/src/onboarding/screens/Audit.tsx', 'apps/app/src/onboarding/screens/Finish.tsx', 'apps/app/app/people-search.tsx']) expect(read(path), path).toMatch(/Sepia can search with plain code/)
+    for (const path of ['apps/app/src/onboarding/screens/Finish.tsx']) expect(read(path), path).toMatch(/Sepia can search with plain code/)
+    // Where the results are shown it is said in plain words, with the number: these sites, and there are others.
+    for (const path of ['apps/app/src/onboarding/screens/Audit.tsx', 'apps/app/src/lib/case.ts']) {
+      expect(read(path), path).toMatch(/There are others/)
+      expect(read(path), path).not.toMatch(/(without|no|need) an? account/i)
+    }
     expect(FEATURES[0]!.label).toBe('Audit of the people-search sites Sepia can search with plain code')
   })
 })

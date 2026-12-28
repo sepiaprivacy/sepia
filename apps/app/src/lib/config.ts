@@ -4,6 +4,12 @@ const rawMode = process.env.EXPO_PUBLIC_MODE
 const mode: Mode = rawMode === 'self' || rawMode === 'dev' ? rawMode : 'cloud'
 const mock = process.env.EXPO_PUBLIC_API_MOCK === '1' || process.env.EXPO_PUBLIC_API_MOCK === 'true'
 
+/** The moments of a people-search case the mock can show. */
+export const MOCK_SCENES = ['start', 'question', 'middle', 'none', 'gone', 'closed', 'off'] as const
+export type MockScene = (typeof MOCK_SCENES)[number]
+const asked = (typeof globalThis.location?.search === 'string' && /[?&]case=(\w+)/.exec(globalThis.location.search)?.[1]) || process.env.EXPO_PUBLIC_MOCK_CASE || ''
+const scene: MockScene | null = asked === '1' ? 'middle' : (MOCK_SCENES.find((s) => s === asked) ?? null)
+
 /** Build-time settings (Expo inlines EXPO_PUBLIC_* when bundling). */
 export const config = {
   apiUrl: (process.env.EXPO_PUBLIC_API_URL || 'http://localhost:8787').replace(/\/+$/, ''),
@@ -39,8 +45,13 @@ export const config = {
         : ('beta' as const),
   /** Mock only: letters are held for everyone, as when sign-ups open before letters start (`?held=1`). */
   mockHeld: process.env.EXPO_PUBLIC_MOCK_HELD === '1' || (typeof globalThis.location?.search === 'string' && globalThis.location.search.includes('held=1')),
-  /** Mock only: the investigator is on for the example account (EXPO_PUBLIC_MOCK_CASE=1, web: `?case=1`). */
-  mockCase: process.env.EXPO_PUBLIC_MOCK_CASE === '1' || (typeof globalThis.location?.search === 'string' && globalThis.location.search.includes('case=1')),
+  /**
+   * Mock only: which moment of a people-search case the example account shows (`MOCK_SCENES`), by
+   * EXPO_PUBLIC_MOCK_CASE or, on the web, `?case=middle`. `1` is `middle`. Null: the investigator is off.
+   */
+  mockCase: scene === 'off' ? null : scene,
+  /** Mock only: a scene was asked for, so the page offers the others too. */
+  mockScenes: scene !== null,
   /**
    * Trying purchases on a simulator without a store account (apps/app/storekit/README.md): a stand-in for RevenueCat on
    * this computer. Only an address on this computer is taken, and app.config.js refuses a build for people that has one.

@@ -3,7 +3,7 @@
 
 import { describe, expect, it, vi } from 'vitest'
 import { ApiError } from '../src/api/types'
-import { agentLine, agentStanding, approveTitle, auditEmails, listingsNote, optOutNext, queuedLine, searchedLine } from '../src/lib/words'
+import { agentLine, agentStanding, approveTitle, auditEmails, listingsNote, queuedLine, searchedLine } from '../src/lib/words'
 
 vi.mock('../src/lib/storage', () => ({ kv: {} }))
 vi.mock('react-native', () => ({ Platform: { OS: 'web' } }))
@@ -22,7 +22,6 @@ describe('the agent in Settings', () => {
     expect(agentStanding({ ...agent, ...none, sent: true }, null)).toEqual({ label: 'No plan', detail: 'Nothing new is sent. What brokers answer is still filed.' })
     // The month's email plan is used up: letters wait, and the rest really goes on.
     expect(agentStanding({ ...agent, ...lettersOnly, sent: true }, null)).toEqual({ label: 'Working', detail: 'New letters wait their turn. Replies, forms and opt-outs go on.' })
-    expect(optOutNext('confirmed', lettersOnly)).toBe(optOutNext('confirmed', on))
     expect(listingsNote(lettersOnly, null)).toBe(listingsNote(on, null))
     // Without a plan setup is not what is missing.
     expect(agentStanding({ ...agent, ...none, setUp: false }, null).label).toBe('No plan')
@@ -42,15 +41,11 @@ describe('sentences about what comes next', () => {
     expect(agentLine({ ...idle, held: true }, on)).toBe('Letters on hold')
     expect(agentLine({ ...idle, held: false }, none)).toBe('Agent idle')
   })
-  it('a queued request, a listing and the scan say what they wait for', () => {
+  it('a queued request and the question about a listing say what they wait for', () => {
     expect([on, held, none].map(queuedLine)).toEqual(['Written and waiting its turn. Letters go out in daily batches.', 'Written and waiting its turn.', 'Written. It goes out once you have a plan.'])
-    expect(optOutNext('confirmed', on)).toBe('You said it is you: opt-out is next')
-    expect(optOutNext('confirmed', held)).toBe('You said it is you. The opt-out waits until letters start')
-    expect(optOutNext('confirmed', none)).toBe('You said it is you. The opt-out waits for a plan')
-    expect(optOutNext('reappeared', none)).toBe('Back after it was removed. The opt-out waits for a plan')
-    expect(listingsNote(on, null)).toBe('You say which listings are you. Your agent then asks the site to remove each one and keeps proof.')
-    expect(listingsNote(none, null)).toBe('You say which listings are you. With a plan, your agent asks the site to remove each one and keeps proof.')
-    expect(listingsNote(held, 'Rosa')).toBe('You say which listings are Rosa. Once letters start, the agent asks the site to remove each one and keeps proof.')
+    expect(listingsNote(on, null)).toBe('Yes: we ask the site to remove it. Not me: we delete our copy and do not ask about it again.')
+    expect(listingsNote(none, null)).toBe('Yes: nothing is sent until you have a plan. Not me: we delete our copy and do not ask about it again.')
+    expect(listingsNote(held, 'Rosa')).toBe('Yes: we ask the site to remove it once letters start. Not Rosa: we delete our copy and do not ask about it again.')
   })
   it('the approval screen does not announce letters that are held', () => {
     expect(approveTitle('Casey', null, false)).toEqual(['Casey, ready', 'to send the first letters?'])

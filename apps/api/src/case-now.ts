@@ -57,7 +57,7 @@ function sentences(j: Job, facts: ReadonlyMap<string, FactRecord>, w: Who): Say 
     case 'confirm_link':
       return { doing: `Opening the link ${site} mailed`, done: `Opened the link ${site} mailed`, tried: `Tried the link ${site} mailed`, plan: `Open the link ${site} mailed` }
     case 'recheck':
-      return { doing: `Looking whether the ${site} listing is gone`, done: `Looked whether the ${site} listing is gone`, tried: `Tried to look whether the ${site} listing is gone`, plan: `Look whether the ${site} listing is gone` }
+      return { doing: `Checking whether the ${site} listing is gone`, done: `Checked whether the ${site} listing is gone`, tried: `Tried to check whether the ${site} listing is gone`, plan: `Check whether the ${site} listing is gone` }
     case 'send_letter':
       return { doing: `Writing to the company behind ${site}`, done: `Wrote to the company behind ${site}`, tried: `Tried to write to the company behind ${site}`, plan: `Write to the company behind ${site}` }
     case 'hand_over_removal':
@@ -67,23 +67,25 @@ function sentences(j: Job, facts: ReadonlyMap<string, FactRecord>, w: Who): Say 
   }
 }
 
-const reasons = (w: Who): Record<DirectionReason, string> => ({
+/** Null: the step says it by itself, and a reason would only repeat that. */
+const reasons = (w: Who): Record<DirectionReason, string | null> => ({
   confirmation_waits: 'The site only acts once its link is opened.',
-  person_confirmed: `You said this listing is ${w.you}.`,
+  // In mode `auto` a sure match is approved without the person, so no yes of theirs is claimed.
+  person_confirmed: 'This listing was approved for removal.',
   retry_removal: 'The last try did not go through.',
   still_listed: 'The listing is still up.',
-  recheck_due: 'Enough time has passed to look again.',
-  check_unclear_submission: 'It is not clear whether the last form arrived. Nothing is sent again before this look.',
+  recheck_due: 'Enough time has passed to check again.',
+  check_unclear_submission: 'It is not clear whether the last form arrived. Nothing is sent again before this check.',
   confirm_match: 'It fits, and nothing is sent without your yes.',
   only_person_can_say: 'No page can settle this one.',
   page_did_not_settle_it: 'Its own page did not settle it.',
   page_cannot_be_read: 'Its own page could not be read.',
   page_may_show_more: 'Its own page may name another place or name to search for.',
   page_may_settle_it: `Its own page may show whether it is ${w.you}.`,
-  never_searched: 'This site was not searched yet.',
+  never_searched: null,
   other_name: 'Sites also file people under another name.',
   past_city: 'Old addresses stay listed for years.',
-  found_fact: `A listing that is ${w.your === 'your' ? 'yours' : w.your} shows this.`,
+  found_fact: `One of ${w.your} listings shows this, so we search for it too.`,
   retry_search: 'The last try could not be read.',
   search_again: 'It is time to search this site again.',
   site_turned_us_away: 'The site does not let our browser in.',
@@ -101,7 +103,7 @@ function resultOf(j: Pick<IntentDetailRecord, 'kind' | 'outcome' | 'status' | 'd
   const said = (j.detail as { said?: string } | null)?.said ?? ''
   const away: Record<string, string> = {
     human_check: 'It asked for a human check, and we stop there.',
-    refused: 'It turned our browser away.',
+    refused: 'The site did not let us in.',
     unreadable: 'The page could not be read.',
     our_side: 'Our own browser was down.',
     our_error: 'Something broke on our side.',
@@ -121,13 +123,13 @@ function resultOf(j: Pick<IntentDetailRecord, 'kind' | 'outcome' | 'status' | 'd
     same_request: 'One request to the owner covers this site too.',
     needs_person: 'It needs something only you have. There is a card for it.',
     id_refused: 'It wanted an ID document. We refused.',
-    unconfirmed: 'We could not see whether it arrived. We look before anything is sent again.',
+    unconfirmed: 'We could not see whether it arrived. We check before anything is sent again.',
     record_unclear: 'The form may have been about another person of that name, so we stopped.',
     form_wants_more: 'The form asks for more than we give.',
     confirmed: 'The site confirmed the request.',
     page_gone: `That page no longer shows ${w.you}.`,
     not_found_again: `Gone, and a new search of the site did not show ${w.you} either.`,
-    still_there: 'It is still up. We look again.',
+    still_there: 'It is still up. We check again.',
     outlived_opt_out: 'It is still up, so that try did not work.',
     other_person: 'It shows somebody else now, so we ask before anything is sent.',
     letter_sent: 'The letter is out.',
@@ -268,7 +270,8 @@ export async function caseNow(deps: Deps, userId: string, now = Date.now()): Pro
   const cards = tasks.flatMap((t): CaseCard[] => {
     if (isWebQuestion(t)) return [{ taskId: t.id, kind: 'web', title: t.title, siteId: null, listingId: null }]
     if (t.kind === 'question' && t.options.includes(HANDOVER_ANSWERS.nothing)) return [{ taskId: t.id, kind: 'search', title: t.title, siteId: jobs.find((j) => j.kind === 'hand_over_search' && j.evidence?.id === t.id)?.siteId ?? null, listingId: null }]
-    const l = listings.find((x) => x.taskId === t.id && x.status === 'manual')
+    // Also the link a site mailed that only their own browser gets through.
+    const l = listings.find((x) => x.taskId === t.id && (x.status === 'manual' || (t.kind === 'verify_email' && x.status === 'awaiting_email')))
     return l ? [{ taskId: t.id, kind: 'removal', title: t.title, siteId: l.siteId, listingId: l.id }] : []
   })
   const asks = cards.length > 0 || listings.some((l) => l.status === 'found' && !l.approved && !l.ruledOut)

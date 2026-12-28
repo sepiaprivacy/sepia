@@ -365,8 +365,8 @@ export async function presentHandover(deps: Deps, userId: string, task: Task, li
       link: { label: `Open ${site.name}'s removal form`, url: optOutTarget(site) },
       handover: { links: [{ label: 'See the listing', url: listing.listingUrl }], values: VALUE_LABELS.flatMap(([k, label]) => (values[k] ? [{ label, value: values[k] }] : [])), paste: null },
       outcomes: {
-        [LISTING_ANSWERS.done]: `Sepia records that you sent it, watches for ${site.name}'s email and looks at the listing in a few days.`,
-        [HANDOVER_ANSWERS.couldNot]: 'Sepia notes that and looks for another way, such as a letter to the company.',
+        [LISTING_ANSWERS.done]: `We note that you sent it, watch for ${site.name}'s email and check the listing in a few days.`,
+        [HANDOVER_ANSWERS.couldNot]: 'We note that and look for another way, such as a letter to the company.',
       },
     }
   }
@@ -378,7 +378,7 @@ export async function presentHandover(deps: Deps, userId: string, task: Task, li
   return {
     link: first ?? null,
     handover: { links: more, values: [], paste: { site: site.name, domain: site.domains[0]! } },
-    outcomes: { [HANDOVER_ANSWERS.nothing]: `Sepia notes that you saw nothing on ${site.name}. That does not prove you are not listed.`, [HANDOVER_ANSWERS.skip]: `Sepia does not ask about ${site.name} again for some months.` },
+    outcomes: { [HANDOVER_ANSWERS.nothing]: `We note that you saw nothing on ${site.name}. That does not prove you are not listed.`, [HANDOVER_ANSWERS.skip]: `We do not ask about ${site.name} again for some months.` },
   }
 }
 

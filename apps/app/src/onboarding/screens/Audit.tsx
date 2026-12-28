@@ -3,11 +3,12 @@ import { ActivityIndicator, View } from 'react-native'
 import { usePeopleSearch } from '../../api'
 import { useBilling } from '../../billing/useBilling'
 import { SiteProof } from '../../components/SiteProof'
-import { Text } from '../../components/Text'
-import { Dot, Facts, Notice, PulseDot } from '../../components/ui'
+import { PlainWords, Text } from '../../components/Text'
+import { Notice, PulseDot } from '../../components/ui'
+import { answersSaid } from '../../lib/case'
 import { haptics } from '../../lib/haptics'
 import { NATIVE } from '../../lib/platform'
-import { answerCounts, siteResult, sinceThen } from '../../lib/search-proof'
+import { siteResult, sinceThen } from '../../lib/search-proof'
 import { useLayout, useTheme } from '../../theme/ThemeProvider'
 import { space } from '../../theme/tokens'
 import { Cta, Headline, Lead, Opening, Pair, Reveal, SecondaryCta, Step } from '../components'
@@ -32,9 +33,8 @@ export function AuditScreen({ ctl, onAuditOnly, scanError }: { ctl: OnboardingCo
   const searched = d?.sites.filter((s) => s.status !== 'skipped' && (s.searchedAt || s.status === 'pending' || s.listings.length)) ?? []
   const hits = d ? d.totals.found + d.totals.possible : 0
   const done = !!d?.scan && !running
-  const counts = done ? answerCounts(d) : null
   // Every site refused or was unreadable: that is no result at all, and not a clean one.
-  const silent = done && !hits && counts !== null && !counts[0]!.value
+  const silent = done && !hits && d.totals.answered === 0
   useEffect(() => {
     if (done) haptics.success()
   }, [done])
@@ -81,14 +81,14 @@ export function AuditScreen({ ctl, onAuditOnly, scanError }: { ctl: OnboardingCo
       <Opening>
         <Headline small text={text!} quiet={quiet} />
         <Lead>
-          These are sites that publish people’s names, addresses and relatives. The free audit searches the ones Sepia can search with plain code{d?.scan ? ` (${d.scan.sitesTotal} today)` : ''}. It is not every such site, and not being found does not prove {who.dep ? `${who.first} is` : 'you are'} not listed.
+          These are sites that publish people’s names, addresses and relatives. {d?.scan ? `We ${running ? 'are searching' : 'searched'} ${d.scan.sitesTotal} of them. ` : ''}There are others, and a site can list {who.dep ? who.first : 'you'} without showing it to us.
         </Lead>
       </Opening>
 
       {scanError ? <Notice tone="warn">{scanError}</Notice> : null}
       {q.error && !d ? <Notice tone="warn">The results could not be loaded. You can carry on and look at them on your dashboard.</Notice> : null}
 
-      {counts ? <Facts items={counts.map(({ label, value }) => ({ k: label, v: `${value} ${value === 1 ? 'site' : 'sites'}` }))} /> : null}
+      {done && answersSaid(d.totals) ? <Text>{answersSaid(d.totals)}</Text> : null}
 
       {now ? (
         <View style={{ gap: 2 }}>
@@ -101,6 +101,7 @@ export function AuditScreen({ ctl, onAuditOnly, scanError }: { ctl: OnboardingCo
         </View>
       ) : null}
 
+      <PlainWords.Provider value>
       <View accessibilityLiveRegion="polite" aria-live="polite" style={searched.length ? { borderBottomWidth: 1, borderBottomColor: c.line } : undefined}>
         {!d?.scan ? (
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: space.md, paddingVertical: space.md }} role="progressbar" accessibilityLabel="Starting the search">
@@ -119,12 +120,7 @@ export function AuditScreen({ ctl, onAuditOnly, scanError }: { ctl: OnboardingCo
                   <View style={large ? { gap: 2 } : { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: space.md }}>
                     {/* A site's name is often one long word. At the largest text it takes a line of its own, and shrinks before it breaks. */}
                     <Text style={{ flexShrink: 1, fontWeight: '500' }} {...(large ? { numberOfLines: 1, adjustsFontSizeToFit: true, minimumFontScale: 0.5 } : null)}>{s.name}</Text>
-                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: space.sm }}>
-                      {st.tone === 'neutral' ? null : <Dot group={st.tone === 'bad' ? 'stuck' : 'needs_you'} size={6} />}
-                      <Text variant="micro" tone={st.tone === 'neutral' ? 'muted' : 'ink'}>
-                        {st.label}
-                      </Text>
-                    </View>
+                    <Text tone={st.tone === 'neutral' ? 'muted' : 'ink'}>{st.label}</Text>
                   </View>
                   {people.map((p, i) => (
                     <Text key={i} variant="callout" tone="muted" style={{ marginTop: 2 }}>
@@ -142,6 +138,7 @@ export function AuditScreen({ ctl, onAuditOnly, scanError }: { ctl: OnboardingCo
           )
         })}
       </View>
+      </PlainWords.Provider>
 
       <Text variant="callout" tone="muted">
         {ctl.auditOnly

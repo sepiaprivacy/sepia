@@ -93,8 +93,9 @@ yours with `pnpm trial --modes real:<id>` first, and read its reasons.
 
 ## Reading a case
 
-- **As the person:** the people-search page in the app. "Right now" has the running step and why. Every step it took is there with
-  its result, and each listing shows how far its removal has come.
+- **As the person:** the people-search page in the app. It opens with where they stand, and under that the running step and why. Then the
+  one thing that needs them, each listing in a line that opens to its story and proof, and the other sites. "Everything we did" has every step
+  with its result.
 - **As staff:** the admin panel says it in sentences where the question comes up ([admin.md](admin.md)): cases that run or are stuck, steps that wait for customers and what the rules refused
   under Customers, the cost of a case under Money, sites we do not know yet under Sites. Today names it only when cases are stuck. No personal data.
 - **In the log:** `lead woken` (jobs handed out, dropped, refused, cost), `case job done`, `round ended` with why:

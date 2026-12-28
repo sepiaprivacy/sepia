@@ -51,9 +51,12 @@ export function Screen({
   topInset = true,
   top,
   scrollRef,
+  band,
 }: {
   /** For a page that scrolls itself to one of its parts. */
   scrollRef?: Ref<ComponentRef<typeof ScrollView>>
+  /** The page's answer, on ink from edge to edge, above everything else. Such a page has no title of its own (src/case/Band.tsx). */
+  band?: ReactNode
   /** Above the title: the profile switcher or the "viewing someone else" banner. */
   top?: ReactNode
   children: ReactNode
@@ -75,6 +78,27 @@ export function Screen({
   // The tab somebody is on, pressed again, goes back to the top, as everywhere on a phone.
   useScrollToTop(own)
   const { past, onPast } = usePastTitle(topInset)
+  const above = topInset ? (wide ? space.xxxl : NATIVE ? space.lg : space.xl) : wide ? space.lg : space.sm
+  const room = { paddingTop: band ? (wide ? space.xxxl : space.xxl) : above, paddingHorizontal: wide ? space.xxxl : space.lg }
+  const page = (
+    <View style={[{ width: '100%', maxWidth: WIDTH[width], gap: space.xxl }, edge, contentStyle]}>
+      {top}
+      {title ? (
+        <View style={{ flexDirection: wide ? 'row' : 'column', alignItems: wide ? 'flex-end' : 'flex-start', justifyContent: 'space-between', gap: space.md }}>
+          <View style={{ flexShrink: 1 }}>
+            <Text variant={wide ? 'display' : 'title'}>{title}</Text>
+            {subtitle ? (
+              <Text tone="muted" style={{ marginTop: space.sm, maxWidth: 560 }}>
+                {subtitle}
+              </Text>
+            ) : null}
+          </View>
+          {right}
+        </View>
+      ) : null}
+      {children}
+    </View>
+  )
   return (
     // The top inset is outside what scrolls, so nothing passes under the clock.
     <KeyboardSafe style={{ backgroundColor: c.bg, paddingTop: topInset ? insets.top : 0 }}>
@@ -83,7 +107,7 @@ export function Screen({
         ref={own}
         onPast={onPast}
         style={{ flex: 1, backgroundColor: c.bg }}
-        contentContainerStyle={{ paddingTop: topInset ? (wide ? space.xxxl : NATIVE ? space.lg : space.xl) : wide ? space.lg : space.sm, paddingBottom: insets.bottom + space.xxxl, paddingHorizontal: wide ? space.xxxl : space.lg }}
+        contentContainerStyle={{ paddingBottom: insets.bottom + space.xxxl, ...(band ? null : room) }}
         refreshControl={
           onRefresh ? (
             <RefreshControl
@@ -102,23 +126,14 @@ export function Screen({
           ) : undefined
         }
       >
-        <View style={[{ width: '100%', maxWidth: WIDTH[width], gap: space.xxl }, edge, contentStyle]}>
-          {top}
-          {title ? (
-            <View style={{ flexDirection: wide ? 'row' : 'column', alignItems: wide ? 'flex-end' : 'flex-start', justifyContent: 'space-between', gap: space.md }}>
-              <View style={{ flexShrink: 1 }}>
-                <Text variant={wide ? 'display' : 'title'}>{title}</Text>
-                {subtitle ? (
-                  <Text tone="muted" style={{ marginTop: space.sm, maxWidth: 560 }}>
-                    {subtitle}
-                  </Text>
-                ) : null}
-              </View>
-              {right}
-            </View>
-          ) : null}
-          {children}
-        </View>
+        {band ? (
+          <>
+            {band}
+            <View style={room}>{page}</View>
+          </>
+        ) : (
+          page
+        )}
       </PageScroll>
     </KeyboardSafe>
   )

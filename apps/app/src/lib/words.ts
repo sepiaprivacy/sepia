@@ -1,7 +1,7 @@
 // What the screens say, worked out apart from how it is drawn, so it can be tested: who a sentence is about, which
 // numbers go together, and what is still true about a listing.
 
-import { LISTING_ANSWERS, type BillingStatus, type Dashboard, type HouseholdMember, type ListingStatus, type PeopleSearchListing, type PeopleSearchReport, type PeopleSearchSiteRow, type RequestRow, type SearchHintsInput, type Task } from '@sepia/contracts'
+import { LISTING_ANSWERS, type BillingStatus, type Dashboard, type HouseholdMember, type PeopleSearchReport, type RequestRow, type SearchHintsInput, type Task } from '@sepia/contracts'
 import { boughtLine } from '../billing/offer'
 import { longDate, relative } from './format'
 
@@ -44,31 +44,8 @@ export function requestsLine(rows: readonly RequestRow[]): string {
   return `${rows.length.toLocaleString('en-US')} ${rows.length === 1 ? 'company' : 'companies'}, ${sent ? `${sent.toLocaleString('en-US')} written to so far` : 'none written to yet'}`
 }
 
-/** Once the person said "that's me", guesses about whether it is them are over. */
-export function listingBadge(l: { status: ListingStatus; verdict: PeopleSearchListing['verdict'] }, name: string | null): { label: string; tone: 'neutral' | 'warn' | 'good'; guess: boolean } {
-  const you = name ?? 'you'
-  if (l.status === 'removed') return { label: 'Gone', tone: 'good', guess: false }
-  if (l.status !== 'found' && l.status !== 'rejected') return { label: name ? `${name}'s` : 'Yours', tone: 'neutral', guess: false }
-  return l.verdict === 'match' ? { label: `Likely ${you}`, tone: 'warn', guess: true } : { label: `Maybe ${you}`, tone: 'neutral', guess: true }
-}
-
-/** A site where all listings found were proven gone. It is not where the person is listed any more. */
-export const siteGone = (s: Pick<PeopleSearchSiteRow, 'listings'>): boolean => s.listings.length > 0 && s.listings.every((l) => l.status === 'removed')
-
-/** "Maybe you" listings shown per site before "Show more". They come strongest first from the API. */
+/** Listings that may be them, shown before "Show more". They come strongest first from the API. */
 export const MAYBES_FIRST = 3
-
-/**
- * A site's listings in two parts: what is shown at once and what waits behind "Show more". Only guesses nobody has
- * answered are folded: the person's own listings and the likely ones are always in sight.
- */
-export function foldListings<L extends { status: ListingStatus; verdict: PeopleSearchListing['verdict'] }>(listings: readonly L[]): { first: L[]; more: L[] } {
-  let maybes = 0
-  const first: L[] = []
-  const more: L[] = []
-  for (const l of listings) (l.status === 'found' && l.verdict === 'possible' && ++maybes > MAYBES_FIRST ? more : first).push(l)
-  return { first, more }
-}
 
 /** Unanswered guesses, over every site, from which on the report asks for more details first. */
 const MANY_MAYBES = 8
@@ -145,21 +122,11 @@ export function agentLine(agent: Pick<Dashboard['agent'], 'status' | 'nextRunAt'
 /** On a request that has not gone out yet. */
 export const queuedLine = (s: Standing): string => (s.noPlan ? 'Written. It goes out once you have a plan.' : s.held ? 'Written and waiting its turn.' : 'Written and waiting its turn. Letters go out in daily batches.')
 
-/** Under the scan: what the person does with a listing, and what follows (search mode "approve"). */
+/** Under the question "Is this you?": what a yes and a no lead to (search mode "approve"). */
 export function listingsNote(s: Standing, name: string | null): string {
-  const start = `You say which listings are ${name ?? 'you'}.`
-  const agent = name ? 'the agent' : 'your agent'
-  if (s.noPlan) return `${start} With a plan, ${agent} asks the site to remove each one and keeps proof.`
-  if (s.held && !s.lettersOnly) return `${start} Once letters start, ${agent} asks the site to remove each one and keeps proof.`
-  return `${start} ${agent.replace(/^./, (c) => c.toUpperCase())} then asks the site to remove each one and keeps proof.`
-}
-
-/** On a listing the person said is them, or one that came back, whose opt-out is still to go. */
-export function optOutNext(status: 'confirmed' | 'reappeared', s: Standing): string {
-  const start = status === 'confirmed' ? 'You said it is you' : 'Back after it was removed'
-  if (s.noPlan) return `${start}. The opt-out waits for a plan`
-  if (s.held && !s.lettersOnly) return `${start}. The opt-out waits until letters start`
-  return status === 'confirmed' ? `${start}: opt-out is next` : `${start}: removing again`
+  const no = `Not ${name ?? 'me'}: we delete our copy and do not ask about it again.`
+  if (s.noPlan) return `Yes: nothing is sent until ${name ?? 'you'} ${name ? 'has' : 'have'} a plan. ${no}`
+  return `Yes: we ask the site to remove it${s.held && !s.lettersOnly ? ' once letters start' : ''}. ${no}`
 }
 
 /** The heading of the approval screen, in its two lines. While letters are held nothing is about to be sent. */
@@ -189,25 +156,9 @@ export const AUDIT_ONLY_NOTE = 'Sepia only searches here. It sends no letter and
 
 /** What an audit-only install says about a listing the person said is them. Some sites need a step Sepia cannot take. */
 export function auditConfirmedNote(site: { manualOptOut: boolean; optOutUrl: string | null }): string {
-  const start = 'You said it is you. Nothing is sent now.'
+  const start = 'Nothing is sent now.'
   if (site.manualOptOut) return `${start} Sepia cannot ask this site for you.${site.optOutUrl ? ' You can ask it yourself.' : ''}`
   return `${start} Sepia asks the site to remove it once you turn on removal and approve.${site.optOutUrl ? ' You can also ask the site yourself.' : ''}`
-}
-
-/** The dashboard's one line about people-search. */
-export function peopleSearchLine(d: PeopleSearchReport, name: string | null, now = Date.now()): string {
-  if (!d.scan) return 'Not searched yet. Open to start a search.'
-  if (d.scan.status === 'running') return `Searching ${d.scan.sitesSearched} of ${d.scan.sitesTotal} sites…`
-  const sites = (n: number) => `${n} site${n === 1 ? '' : 's'}`
-  const gone = d.totals.removed ?? 0
-  const goneToo = gone ? ` ${gone} listing${gone === 1 ? ' is' : 's are'} gone.` : ''
-  const { found, possible, notFound } = d.totals
-  const lists = name ? `${name} is` : 'you are'
-  const answered = d.totals.answered ?? notFound
-  if (!found && !possible && !answered && (d.totals.answered === 0 || !gone)) return `No site gave an answer this time.${goneToo} That says nothing about whether ${lists} listed.`
-  if (!found && !possible) return `No clear listing on the ${sites(answered)} we could read.${goneToo} That does not prove ${lists} not listed.${d.nextScanAt ? ' The sites are searched again later.' : ''}`
-  const where = found && possible ? `Found on ${sites(found)}, maybe on ${possible} more` : found ? `Found on ${sites(found)}` : `Maybe on ${sites(possible)}`
-  return `${where}.${goneToo} Last scan ${relative(d.scan.finishedAt ?? d.scan.startedAt, now)}.`
 }
 
 /** On the Progress page of somebody nothing was sent for yet: what the finished search found, and what to do about it. null: none has finished. */

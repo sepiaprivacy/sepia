@@ -2,7 +2,7 @@
 
 import { describe, expect, it } from 'vitest'
 import type { PeopleSearchAttempt } from '@sepia/contracts'
-import { answerCounts, byScan, checkFacts, deciding, hasProof, proofFacts, sinceThen, siteResult } from '../src/lib/search-proof'
+import { byScan, checkFacts, deciding, hasProof, proofFacts, sinceThen, siteResult } from '../src/lib/search-proof'
 
 const attempt = (over: Partial<PeopleSearchAttempt> = {}): PeopleSearchAttempt => ({
   id: 'a1',
@@ -33,7 +33,7 @@ describe('the result of a site', () => {
     expect(label('error', 'blocked')).toBe('Turned us away')
     expect(label('error', 'failed')).toBe('Could not be read')
     expect(label('not_found', 'none')).toBe('No match shown')
-    expect(label('possible', 'found', 'Rosa')).toBe('Possibly Rosa')
+    expect(label('possible', 'found', 'Rosa')).toBe('May be Rosa')
     // It showed people, and none of them is clearly this one: that is not "no match shown".
     expect(label('not_found', 'found')).toBe('None clearly you')
   })
@@ -41,7 +41,6 @@ describe('the result of a site', () => {
     expect(siteResult({ status: 'error' }, null).label).toBe('No answer')
     expect(siteResult({ status: 'not_found' }, null).label).toBe('No clear match')
     expect(siteResult({ status: 'not_found', outcome: 'none', unanswered: ['Dale Holt'] }, null).label).toBe('Partly searched')
-    expect(answerCounts({ totals: { sites: 7, found: 1, possible: 0, notFound: 6, optedOut: 0 } })).toBeNull()
   })
   it('a site that waits is only "searching" while a scan runs', () => {
     expect(siteResult({ status: 'pending' }, null, true).label).toBe('Searching…')
@@ -52,18 +51,12 @@ describe('the result of a site', () => {
     expect(sinceThen({ status: 'found', outcome: 'found' })).toBeNull()
     expect(sinceThen({ status: 'error', outcome: 'failed' })).toBeNull()
   })
-  it('a search our own side could not run is not blamed on the site, or counted as unread', () => {
+  it('a search our own side could not run is not blamed on the site', () => {
     expect(siteResult({ status: 'error', outcome: 'failed', ours: true }, null).label).toBe('Sepia could not search')
-    const totals = { sites: 7, found: 0, possible: 0, notFound: 0, optedOut: 0, answered: 0, humanCheck: 0, turnedAway: 0, couldNotRead: 0, notSearched: 7 }
-    expect(answerCounts({ totals })!.at(-1)).toEqual({ label: 'Sepia could not search', value: 7 })
   })
   it('says when the result is older than the latest search', () => {
     const at = (day: number) => new Date(2026, 11, day, 12).getTime()
     expect(sinceThen({ status: 'not_found', outcome: 'none', searchedAt: at(1), latest: { outcome: 'failed', at: at(9), ours: false } })).toBe('Latest search on Dec 9: could not be read. This result is from Dec 1.')
-  })
-  it('counts every searched site once, refusals too', () => {
-    const totals = { sites: 7, found: 1, possible: 1, notFound: 1, optedOut: 0, answered: 3, humanCheck: 2, turnedAway: 1, couldNotRead: 1 }
-    expect(answerCounts({ totals })!.map((x) => [x.label, x.value])).toEqual([['Answered', 3], ['Asked for a human check', 2], ['Turned us away', 1], ['Could not be read', 1]])
   })
 })
 
