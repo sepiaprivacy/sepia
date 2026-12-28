@@ -130,7 +130,7 @@ export function CaseCards({ c }: { c: CaseNow }) {
 
 const list = (xs: readonly string[]) => (xs.length > 1 ? `${xs.slice(0, -1).join(', ')} and ${xs.at(-1)}` : (xs[0] ?? ''))
 
-/** The person's own yes or no to search engines, to change at any time. */
+/** The person's own yes or no to search engines, among their details. It is saved with the press: a no has to hold at once. */
 export function SearchEngines({ web }: { web: NonNullable<CaseNow['web']> }) {
   const qc = useQueryClient()
   const name = useDependentName()
@@ -139,27 +139,28 @@ export function SearchEngines({ web }: { web: NonNullable<CaseNow['web']> }) {
     mutationFn: (yes: boolean) => api.saveSearchHints({ webSearch: yes }),
     onSuccess: () => {
       haptics.success()
-      for (const queryKey of [queryKeys.peopleSearch, queryKeys.hints, queryKeys.dashboard]) void qc.invalidateQueries({ queryKey })
+      for (const queryKey of [queryKeys.hints, queryKeys.dashboard]) void qc.invalidateQueries({ queryKey })
+      // Waited for: until the report has the new answer, the old one would show again for a moment.
+      return qc.invalidateQueries({ queryKey: queryKeys.peopleSearch })
     },
   })
   const answer = save.isPending ? save.variables : web.answer
-  const waits = answer === null && web.startsAt !== null
+  const engines = list(web.engines)
+  const question = `May we search ${engines} for ${you}?`
   return (
-    <Section title="Search engines" note={`${list(web.engines)} can show ${your} listings on sites that do not let our browser in.`}>
-      <Text variant="callout" tone="muted">
-        {web.engines.length > 1 ? 'They see' : 'It sees'} {your} name and, where it helps, the cities, age and relatives you gave us. Never a phone number or an email address. If you say no, everything else goes on.
+    <View style={{ gap: space.sm }}>
+      <Text variant="callout" style={{ fontWeight: '500' }}>
+        {question}
       </Text>
-      <Segmented label={`May we search ${list(web.engines)} for ${you}?`} value={answer === null ? '' : answer ? 'yes' : 'no'} options={[{ id: 'yes', label: 'Yes, search there' }, { id: 'no', label: 'No' }]} onChange={(v) => save.mutate(v === 'yes')} />
-      {waits ? (
-        <Text variant="caption" tone="muted">
-          {web.startsAt! > Date.now() ? `You have not answered. We start on ${shortDate(web.startsAt)} at ${time(web.startsAt!)} unless you say no.` : 'You have not answered, so we search there now. A no stops it.'}
-        </Text>
-      ) : null}
+      <Segmented label={question} value={answer === null ? '' : answer ? 'yes' : 'no'} options={[{ id: 'yes', label: 'Yes' }, { id: 'no', label: 'No' }]} onChange={(v) => save.mutate(v === 'yes')} />
+      <Text variant="caption" tone="muted">
+        {answer === null ? 'Not answered, so we do not search there. ' : ''}{web.engines.length > 1 ? 'They' : 'It'} can show {your} listings on sites that do not let us in. We would search for {your} name and, where it helps, {name ? 'their' : 'your'} cities, {name ? 'their' : 'your'} age and the relatives named here. Never for a phone number or an email address. Your answer is saved as soon as you choose.
+      </Text>
       {save.error ? (
         <Text variant="caption" tone="danger" role="alert">
           {save.error instanceof Error ? save.error.message : 'Could not save your answer.'}
         </Text>
       ) : null}
-    </Section>
+    </View>
   )
 }

@@ -2,13 +2,14 @@
 import Base from '../layouts/Base.astro'
 import PageHead from '../components/PageHead.astro'
 import Cta from '../components/Cta.astro'
-import { links } from '../lib/site'
+import { links, WEB_SEARCH_ENGINES } from '../lib/site'
 import { encrypted, notEncrypted, recipients } from '../lib/security'
 
 const stored = [
   { what: 'Your legal name, city and state', why: 'Brokers need them to find your records. They go in every letter.' },
   { what: 'Email addresses confirmed for letters', why: 'Brokers match records by email. They go in every letter, so brokers see them.' },
-  { what: 'Phone numbers, other names, past cities, relatives’ names, if you add them', why: 'To recognize which listings are you. They are compared on our side and are not sent to a broker or a people-search site.' },
+  { what: 'Other names and past cities, if you add them', why: 'To find listings under an old name or address, and to recognize them. They are typed into the search of people-search sites.' },
+  { what: 'Phone numbers and relatives’ names, if you add them', why: `To recognize which listings are you. They are compared on our side and are not sent to a broker or a people-search site.${WEB_SEARCH_ENGINES.length ? ' If you say yes to search engines, a relative’s name can be part of a search for you there.' : ''}` },
   { what: 'Birth year or date of birth, only if you add it', why: 'Helps tell you apart from people with the same name. Sent only to a people-search site whose form requires it, at the precision that site needs, and to the AI model that fills that form.' },
   { what: 'Letters, broker replies, raw email', why: 'Your record, and how the agent knows what happened.' },
   { what: 'Screenshots of search results, listings and form attempts', why: 'Your record of what was found and what was sent. They can show other people with a similar name.' },

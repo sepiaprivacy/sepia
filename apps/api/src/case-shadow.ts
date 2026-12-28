@@ -11,7 +11,8 @@ import { ANSWERED, scanMayUseAi, scanSites } from './people-search.ts'
 import { getSite } from './sites.ts'
 import type { Deps } from './wiring.ts'
 
-const KINDS: ReadonlySet<string> = new Set(['search_site', 'open_listing', 'web_search'])
+/** Pages are not opened on paper, so they are not offered. */
+const KINDS: ReadonlySet<string> = new Set(['search_site', 'web_search'])
 /** Wakings one replay may take. */
 const WAKES = 12
 

@@ -6,8 +6,10 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { HANDOVER_ANSWERS, LISTING_ANSWERS, type InboundMail, type PeopleSearchReport, type Task } from '@sepia/contracts'
+import { createPiHarness } from '@sepia/agent'
 import { createTestDatabase } from '@sepia/db/testing'
 import { createApp } from '../src/app.ts'
+import { plainWhy } from '../src/case-now.ts'
 import { caseTick } from '../src/case-work.ts'
 import { handleInbound } from '../src/inbound.ts'
 import { WEB_ANSWERS } from '../src/investigator.ts'
@@ -18,6 +20,7 @@ import { StubMailDriver } from '../src/stubs.ts'
 import { createDeps, type Deps } from '../src/wiring.ts'
 import type { TrialCase } from './cases.ts'
 import type { Mode, TrialModel } from './model.ts'
+import { realHarness, recorded, type Bill, type Gate, type Waking } from './real.ts'
 import { score, type Seen, type Score } from './score.ts'
 import type { World } from './world.ts'
 
@@ -26,6 +29,8 @@ const DAY = 86_400_000
 const WAITS = [1.1, 2.5, 4, 5, 9, 12, 14, 14]
 /** Longer than anything one step may take here. A case that does not come to rest is an error, not a slow case. */
 const REST_MS = 150_000
+/** A real model thinks for some seconds at every waking. */
+const REAL_REST_MS = 600_000
 
 export interface Outcome extends Score {
   case: string
@@ -35,6 +40,12 @@ export interface Outcome extends Score {
   seconds: number
   /** What the API warned of on the way. */
   warnings: string[]
+  /** What the lead and the checker were shown and did. Empty in the default order. */
+  wakings: Waking[]
+  /** What OpenRouter charged for, one line per answer. Only for a real model. */
+  bills?: Bill[]
+  /** The lead's reasons as the person reads them in the app. Null: not a sentence for a person, so a standing one is shown instead. */
+  reasons: { step: string; result: string | null; why: string | null }[]
   error?: string
 }
 
@@ -48,7 +59,7 @@ function listen(log: Logger, to: string[]): Logger {
   return { debug: log.debug, info: log.info, warn: keep('warn'), error: keep('error'), child: (b) => listen(log.child(b), to) }
 }
 
-export async function runCase(c: TrialCase, mode: Mode, o: { world: World; model: TrialModel; databaseUrl: string; say?: (line: string) => void }): Promise<Outcome> {
+export async function runCase(c: TrialCase, mode: Mode, o: { world: World; model: TrialModel; gate?: Gate | null; databaseUrl: string; say?: (line: string) => void }): Promise<Outcome> {
   const { world, model } = o
   const say = o.say ?? (() => {})
   const started = Date.now()
@@ -58,14 +69,20 @@ export async function runCase(c: TrialCase, mode: Mode, o: { world: World; model
   const files = await mkdtemp(join(tmpdir(), 'sepia-trial-files-'))
   const mail = new StubMailDriver({ domain: 'mail.localhost' })
   const warnings: string[] = []
+  const real = mode.startsWith('real:') ? mode.slice(5) : null
+  if (real && !o.gate) throw new Error('a real model needs the gate (OPENROUTER_API_KEY)')
+  const restMs = o.gate ? REAL_REST_MS : REST_MS
+  const wakings: Waking[] = []
+  if (o.gate) Object.assign(o.gate, { bills: [], broke: 0 })
+  const harness = mode === 'code' ? null : real ? recorded(realHarness(o.gate!), c, wakings, model.stats) : recorded(createPiHarness({ baseUrl: model.url }), c, wakings)
   const deps: Deps = createDeps(
     {
       MODE: 'dev', DATABASE_URL: db.url, FILES_DIR: files, APP_URL: 'http://localhost:8081', PUBLIC_URL: 'http://localhost:8787',
-      BROWSER_URL: world.url, BROWSER_MODEL: 'trial-browser', MODEL_BASE_URL: model.url, AGENT_MODEL: 'trial-model',
+      BROWSER_URL: world.url, BROWSER_MODEL: 'trial-browser', MODEL_BASE_URL: model.url, AGENT_MODEL: real ?? 'trial-model',
       INVESTIGATOR: 'on', INVESTIGATOR_WORKERS: '3', PEOPLE_SEARCH_MODE: 'approve', PEOPLE_SEARCH_AI: 'on', PEOPLE_SEARCH_RETRY_DELAY_MS: '0',
       WEB_SEARCH: 'on', WEB_SEARCH_GAP_SECONDS: '0',
     },
-    { mail, log: listen(createLogger({}, process.env.TRIAL_LOG === '1' ? 'info' : 'error'), warnings), ...(mode === 'code' ? { harness: null } : {}) },
+    { mail, log: listen(createLogger({}, process.env.TRIAL_LOG === '1' ? 'info' : 'error'), warnings), harness },
   )
   const seen: Seen = { matches: new Set(), yes: new Map(), withdrawnAt: null, reports: [], days: 0, asked: 0, handed: 0, letters: 0 }
   try {
@@ -106,7 +123,7 @@ export async function runCase(c: TrialCase, mode: Mode, o: { world: World; model
       return r!.n === 0
     }
     const rest = async () => {
-      const until = Date.now() + REST_MS
+      const until = Date.now() + restMs
       for (let still = 0; still < 3; ) {
         // Our own browser was down for a moment and the job waits some minutes: those need not be lived through.
         const early = await sql`update case_intents set run_after = ${Date.now()} where user_id = ${me} and status = 'queued' and run_after > ${Date.now()} and run_after < ${Date.now() + 15 * 60_000} returning id`
@@ -228,7 +245,11 @@ export async function runCase(c: TrialCase, mode: Mode, o: { world: World; model
     const report = await look()
     const jobs = await deps.store.listIntents(me)
     const state = await world.state()
-    return { case: c.id, kind: c.kind, title: c.title, mode, seconds: Math.round((Date.now() - started) / 100) / 10, ...score(c, { seen, report, state, jobs, listings: await deps.store.listListings(me), unknown: (await deps.store.unknownSites()).map((x) => x.domain), model: structuredClone(model.stats) }), warnings }
+    if (o.gate?.broke) throw new Error('the money of the trial ran out during this case')
+    const facts = new Map((await deps.store.listFacts(me)).map((f) => [f.id, f]))
+    const siteOf = new Map((await deps.store.listListings(me)).map((l) => [l.id, l.siteId]))
+    const reasons = jobs.filter((j) => j.chosenBy === 'lead' && !j.goal && j.why && j.status !== 'refused').map((j) => ({ step: `${j.kind} ${j.siteId ?? ''}`.trim(), result: j.outcome, why: plainWhy(j.why, { facts, siteOfListing: (id) => siteOf.get(id) ?? null }, null) }))
+    return { case: c.id, kind: c.kind, title: c.title, mode, seconds: Math.round((Date.now() - started) / 100) / 10, ...score(c, { seen, report, state, jobs, listings: await deps.store.listListings(me), unknown: (await deps.store.unknownSites()).map((x) => x.domain), model: structuredClone(model.stats) }), warnings, wakings, reasons, ...(o.gate ? { bills: o.gate.bills } : {}) }
   } finally {
     await deps.close()
     await db.drop()

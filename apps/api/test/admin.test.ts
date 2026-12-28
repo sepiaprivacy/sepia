@@ -2,11 +2,12 @@
 // Needs DATABASE_URL. Everybody and every amount here is made up.
 
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
-import { ADMIN_ROUTES, type AdminActions, type AdminCustomerDetail, type AdminCustomers, type AdminLogs, type AdminMoney, type AdminOverview, type AdminSiteCheck, type AdminSiteDetail, type AdminSites, type Me } from '@sepia/contracts'
+import { ADMIN_ROUTES, type AdminActionRow, type AdminActivity, type AdminCustomerDetail, type AdminCustomers, type AdminMoney, type AdminOverview, type AdminSiteCheck, type AdminSiteDetail, type AdminSites, type Me } from '@sepia/contracts'
 import { planPriceUsd } from '@sepia/core'
 import { EMPTY_ENTITLEMENT, removalAccess } from '../src/billing.ts'
-import { stateOf, trendOf, withCheck } from '../src/admin-sites.ts'
+import { stateOf, withCheck } from '../src/admin-sites.ts'
 import { loadEnv } from '../src/env.ts'
+import { createAdminStore, createCipher } from '@sepia/db'
 import { OUTBOUND_PAUSED_KEY } from '../src/ops.ts'
 import { newReviewDependent, newReviewLogin } from '../src/review-ids.ts'
 import { DATABASE_URL, setup, type Harness } from './helpers.ts'
@@ -53,17 +54,11 @@ describe('what a site does, from its tries', () => {
     expect(stateOf(['failed', 'not_found', 'blocked'])).toBe('changed')
     expect(stateOf(['something_new'])).toBe('changed')
   })
-  it('names a trend only with enough tries on both sides', () => {
-    expect(trendOf({ tries: 2, worked: 0 }, { tries: 20, worked: 18 })).toBeNull()
-    expect(trendOf({ tries: 4, worked: 0 }, { tries: 8, worked: 4 })).toBe('worse')
-    expect(trendOf({ tries: 4, worked: 4 }, { tries: 8, worked: 4 })).toBe('better')
-    expect(trendOf({ tries: 4, worked: 2 }, { tries: 8, worked: 4 })).toBe('same')
-  })
   it('lets a check decide only where no real try says more', () => {
     const now = Date.now()
     const check = (result: NonNullable<AdminSiteCheck['site']>['result'], at = now, more: Partial<AdminSiteCheck> = {}): AdminSiteCheck => ({ at, result, reason: null, site: { at, result, reason: null }, failingSince: result === 'works' ? null : at, lastGoodAt: result === 'works' ? at : null, lastChangeAt: null, failedInARow: 0, screenshot: false, ...more })
-    const tries = { tries: 1, worked: 1, rate: 1 }
-    const h = (state: 'working' | 'turns_away' | 'not_checked', at: number | null) => ({ state, since: state === 'turns_away' ? at : null, lastSuccessAt: state === 'working' ? at : null, lastFailureAt: state === 'turns_away' ? at : null, days7: tries, days30: tries, trend: null })
+    const tries = { tries: 1, worked: 1 }
+    const h = (state: 'working' | 'turns_away' | 'not_checked', at: number | null) => ({ state, since: state === 'turns_away' ? at : null, lastSuccessAt: state === 'working' ? at : null, lastFailureAt: state === 'turns_away' ? at : null, workingSince: null, days30: tries })
     const state = (...a: Parameters<typeof withCheck>) => withCheck(...a).state
     expect(state(h('not_checked', null), check('works'), now)).toBe('working')
     expect(state(h('not_checked', null), check('works', now - 20 * DAY), now)).toBe('not_checked')
@@ -81,8 +76,8 @@ describe('what a site does, from its tries', () => {
   })
   it('says since when a site is broken, from tries and checks', () => {
     const now = Date.now()
-    const none = { tries: 0, worked: 0, rate: null }
-    const h = (state: 'working' | 'turns_away' | 'not_checked', since: number | null, ok: number | null) => ({ state, since, lastSuccessAt: ok, lastFailureAt: since, days7: none, days30: none, trend: null })
+    const none = { tries: 0, worked: 0 }
+    const h = (state: 'working' | 'turns_away' | 'not_checked', since: number | null, ok: number | null) => ({ state, since, lastSuccessAt: ok, lastFailureAt: since, workingSince: null, days30: none })
     const failing = (since: number, good: number | null, at = now): AdminSiteCheck => ({ at, result: 'turned_away', reason: 'refused', site: { at, result: 'turned_away', reason: 'refused' }, failingSince: since, lastGoodAt: good, lastChangeAt: since, failedInARow: 4, screenshot: true })
     const of = (...a: Parameters<typeof withCheck>) => {
       const r = withCheck(...a)
@@ -99,6 +94,26 @@ describe('what a site does, from its tries', () => {
     expect(of(h('turns_away', now - 3 * DAY, null), opens, now)).toEqual(['turns_away', now - 3 * DAY, null])
     expect(of(h('working', now - HOUR, now - DAY), opens, now)).toEqual(['working', null, now])
     expect(of(h('working', now - HOUR, now - DAY), null, now)).toEqual(['working', null, now - DAY])
+  })
+  it('says since when a site works, and nothing where nobody knows', () => {
+    const now = Date.now()
+    const h = (workingSince: number | null, lastFailureAt: number | null) => ({ state: 'working' as const, since: null, workingSince, lastSuccessAt: now, lastFailureAt, days30: { tries: 1, worked: 1 } })
+    const check = (result: 'works' | 'refused', lastChangeAt: number | null, at = now): AdminSiteCheck => ({ at, result: result === 'works' ? 'works' : 'turned_away', reason: null, site: { at, result: result === 'works' ? 'works' : 'turned_away', reason: null }, failingSince: null, lastGoodAt: at, lastChangeAt, failedInARow: 0, screenshot: true })
+    const from = (...a: Parameters<typeof withCheck>) => withCheck(...a).workingSince
+    expect(from(h(now - 3 * DAY, null), null, now)).toBe(now - 3 * DAY)
+    // The checks worked before the first try did, and since then nothing failed.
+    expect(from(h(now - DAY, now - 9 * DAY), check('works', now - 5 * DAY), now)).toBe(now - 5 * DAY)
+    // Tries worked while checks failed: since the checks worked again.
+    expect(from(h(now - 9 * DAY, null), check('works', now - 5 * DAY), now)).toBe(now - 5 * DAY)
+    // A try failed after that: since the first one that worked again.
+    expect(from(h(now - DAY, now - 2 * DAY), check('works', now - 5 * DAY), now)).toBe(now - DAY)
+    // The newest try failed, or checks that never failed are all there is.
+    expect(from(h(null, now - HOUR), check('works', now - 5 * DAY), now)).toBeNull()
+    expect(from({ ...h(null, null), state: 'not_checked' }, check('works', null), now)).toBeNull()
+    // A failed check, and a customer's search that worked after it.
+    expect(from(h(now - HOUR, null), check('refused', now - 2 * HOUR, now - 2 * HOUR), now)).toBe(now - HOUR)
+    // One that does not work has none.
+    expect(withCheck({ ...h(now - DAY, null), state: 'turns_away' }, null, now).workingSince).toBeNull()
   })
 })
 
@@ -156,7 +171,7 @@ describe.skipIf(!DATABASE_URL)('who may use the admin panel', () => {
     await signedInAt(h, BOSS, Date.now())
   })
   it('an admin gets in, is never cached, and unknown admin paths are 404', async () => {
-    for (const path of ['access', 'overview', 'sites', 'customers', 'money', 'logs', 'admin-log']) {
+    for (const path of ['access', 'overview', 'sites', 'customers', 'money', 'activity']) {
       const r = await h.callAs(boss, 'GET', `/api/admin/${path}`)
       expect([path, r.status, r.res.headers.get('cache-control')]).toEqual([path, 200, 'no-store'])
     }
@@ -207,6 +222,8 @@ describe.skipIf(!DATABASE_URL)('what the panel shows', () => {
     expect([path, r.status]).toEqual([path, 200])
     return r.json
   }
+  /** The newest lines of the admin log, as the activity shows them. */
+  const adminLines = async () => (await get<AdminActivity>('activity?kind=customer_opened,email_revealed,letters_held,letters_resumed,site_check')).rows as ({ log: 'admin' } & AdminActionRow)[]
   const paid = { ...EMPTY_ENTITLEMENT, plan: 'sepia' as const, people: 1, period: 'yearly' as const, status: 'active' as const, source: 'web' as const, productId: 'sepia_1_yearly', expiresAt: now + 100 * DAY, willRenew: true }
 
   beforeAll(async () => {
@@ -272,7 +289,7 @@ describe.skipIf(!DATABASE_URL)('what the panel shows', () => {
   it('nothing personal is in any list or detail', async () => {
     const paths = [
       'overview', 'sites', 'sites?q=spokeo', `sites/${encodeURIComponent('ps:spokeo')}`, `sites/${encodeURIComponent('ps:whitepages')}`, `sites/${encodeURIComponent('broker:acxiom-deutschland-gmbh')}`,
-      'customers', ...[a, b, child].map((id) => `customers/${nr.get(id)}`), 'money', 'logs', 'admin-log',
+      'customers', ...[a, b, child].map((id) => `customers/${nr.get(id)}`), 'money', 'activity',
     ]
     for (const path of paths) {
       const text = JSON.stringify(await get(path)).toLowerCase()
@@ -284,12 +301,16 @@ describe.skipIf(!DATABASE_URL)('what the panel shows', () => {
   it('overview: today, email, AI spend and the health check', async () => {
     const o = await get<AdminOverview>('overview')
     // The two customers and the employee's own account. The dependent has no sign-in, and the demo account is nobody.
-    expect(o.today).toEqual({ signUps: 3, audits: 1, requestsDone: 1, listingsGone: 0 })
+    expect(o.today).toEqual({ searches: 4, forms: 0, signUps: 3, audits: 1, requestsDone: 1, listingsGone: 0 })
     expect(o.letters).toMatchObject({ state: 'going', hold: null, today: 1, failedToday: 1 })
     expect(o.email.plan).toBe(1000)
     expect(o.email.month).toBeGreaterThan(0)
     expect(o.ai).toEqual({ todayUsd: 16, stopUsd: 50 })
     expect(o.backup).toEqual({ lastGoodAt: null, failed: false })
+    // The reader's own day, which cannot begin later than now or more than a day ago.
+    expect((await get<AdminOverview>(`overview?since=${Date.now()}`)).today).toMatchObject({ searches: 0, signUps: 0 })
+    for (const since of [Date.now() + HOUR, 1]) expect((await get<AdminOverview>(`overview?since=${since}`)).today.signUps).toBe(3)
+    expect((await h.call('GET', '/api/admin/overview?since=today')).status).toBe(400)
     expect(o.alerts.list?.map((x) => x.id)).toContain('letters_failing')
     await h.deps.store.setOpsState('heartbeat:backup', { ok: false, okAt: 1000, at: 2000 })
     expect((await get<AdminOverview>('overview')).backup).toEqual({ lastGoodAt: 1000, failed: true })
@@ -298,9 +319,9 @@ describe.skipIf(!DATABASE_URL)('what the panel shows', () => {
   it('sites: states from real tries, without ours and without the demo account', async () => {
     const all = await get<AdminSites>('sites')
     const site = (key: string) => all.sites.find((s) => s.key === key)!
-    expect(site('ps:spokeo')).toMatchObject({ kind: 'people_search', state: 'working', days7: { tries: 2, worked: 2, rate: 1 }, lastFailureAt: null, check: null, optOut: { state: 'turns_away', since: expect.any(Number) } })
-    expect(site('ps:radaris')).toMatchObject({ state: 'working', since: null, days7: { tries: 2, worked: 2, rate: 1 }, days30: { tries: 2 } })
-    expect(site('ps:whitepages')).toMatchObject({ state: 'human_check', days30: { tries: 2, worked: 0, rate: 0 }, lastSuccessAt: null, since: expect.any(Number) })
+    expect(site('ps:spokeo')).toMatchObject({ kind: 'people_search', state: 'working', days30: { tries: 2, worked: 2 }, workingSince: expect.any(Number), lastFailureAt: null, check: null, optOut: { state: 'turns_away', since: expect.any(Number) } })
+    expect(site('ps:radaris')).toMatchObject({ state: 'working', since: null, days30: { tries: 2, worked: 2 } })
+    expect(site('ps:whitepages')).toMatchObject({ state: 'human_check', days30: { tries: 2, worked: 0 }, workingSince: null, lastSuccessAt: null, since: expect.any(Number) })
     expect(site('broker:acxiom-deutschland-gmbh')).toMatchObject({ kind: 'broker_form', state: 'turns_away', optOut: null })
     expect(Object.values(all.counts).reduce((n, x) => n + x, 0)).toBe(all.sites.length)
     expect(all.counts.not_checked).toBeGreaterThan(10)
@@ -308,15 +329,17 @@ describe.skipIf(!DATABASE_URL)('what the panel shows', () => {
     expect((await get<AdminSites>('sites?state=human_check')).sites.map((s) => s.key)).toEqual(['ps:whitepages'])
     expect((await get<AdminSites>('sites?q=SPOKEO&kind=people_search&state=')).sites.map((s) => s.key)).toEqual(['ps:spokeo'])
     expect((await h.call('GET', '/api/admin/sites?state=broken')).status).toBe(400)
+    // What web searches showed: the address alone, and not one the catalog has.
+    await h.deps.store.noteUnknownSites(['find-folks.example', 'spokeo.com'])
+    expect((await h.call('GET', '/api/admin/sites')).json.unknown).toEqual([{ domain: 'find-folks.example', seen: 1 }])
 
     const one = await get<AdminSiteDetail>(`sites/${encodeURIComponent('ps:whitepages')}`)
-    expect(one.outcomes).toEqual([{ page: 'search', outcome: 'captcha_failed', days7: 2, days30: 2, lastAt: expect.any(Number) }])
-    expect(one.recent.map((r) => r.reason)).toEqual([null, null])
+    expect(one.recent.map((r) => [r.page, r.outcome, r.reason])).toEqual([['search', 'captcha_failed', null], ['search', 'captcha_failed', null]])
     expect(new Set(one.recent.map((r) => r.customer))).toEqual(new Set([nr.get(a), nr.get(b)]))
     expect(one.optOutRoute.url).toMatch(/^https:\/\/www\.whitepages\.com/)
     expect(one.proof).toBeNull()
     const audited = await get<AdminSiteDetail>(`sites/${encodeURIComponent('ps:radaris')}`)
-    expect(audited.outcomes.find((o) => o.outcome === 'failed')).toMatchObject({ page: 'audit', days30: 4 })
+    expect(audited.recent.filter((r) => r.outcome === 'failed').map((r) => r.page)).toEqual(['audit', 'audit', 'audit', 'audit'])
   })
 
   it('a form whose result our own browser service lost says nothing about the site', async () => {
@@ -329,10 +352,10 @@ describe.skipIf(!DATABASE_URL)('what the panel shows', () => {
     const { listing } = await h.deps.store.upsertListing(a, { siteId: 'radaris', listingUrl: 'https://radaris.example/1', verdict: 'match', details: { name: 'x', age: null, locations: [], relatives: [], phones: [], reasons: [] }, screenshot: null, scanId: 's', now } as never)
     await h.deps.store.addOptOutRun(a, listing.id, { kind: 'opt_out', dryRun: false, result: lost as never })
     const { sites } = await get<AdminSites>('sites')
-    expect(sites.find((s) => s.key === 'ps:radaris')!.optOut).toMatchObject({ state: 'not_checked', days7: { tries: 0 } })
-    expect(sites.find((s) => s.key === form)).toMatchObject({ state: 'not_checked', days7: { tries: 0 } })
+    expect(sites.find((s) => s.key === 'ps:radaris')!.optOut).toMatchObject({ state: 'not_checked', days30: { tries: 0 } })
+    expect(sites.find((s) => s.key === form)).toMatchObject({ state: 'not_checked', days30: { tries: 0 } })
     // It is still in the logs, with the reason.
-    expect((await get<AdminLogs>(`logs?kind=opt_out_failed&site=${encodeURIComponent('ps:radaris')}`)).rows).toMatchObject([{ outcome: 'unconfirmed', reason: 'lost' }])
+    expect((await get<AdminActivity>(`activity?kind=opt_out_failed&site=${encodeURIComponent('ps:radaris')}`)).rows).toMatchObject([{ outcome: 'unconfirmed', reason: 'lost' }])
     await q`delete from form_runs where ref = 'SEP-9'`
     await q`delete from requests where ref = 'SEP-9'`
     await q`delete from people_search_opt_outs where listing_id = ${listing.id}`
@@ -344,12 +367,29 @@ describe.skipIf(!DATABASE_URL)('what the panel shows', () => {
     const of = (id: string) => list.customers.find((c) => c.number === nr.get(id))
     expect(list.total).toBe(4)
     expect(of(demo)).toBeUndefined()
-    expect(of(a)).toMatchObject({ kind: 'login', plan: 'bought', people: 2, payer: null, work: 'working', joined: new Date(now).toISOString().slice(0, 7), counts: { requests: 2, requestsDone: 1, requestsStuck: 1, listings: 1, openTasks: 1 }, ai: { days30Usd: 2, days365Usd: 2 } })
+    expect(of(a)).toMatchObject({ kind: 'login', plan: 'bought', people: 2, payer: null, work: 'working', joined: new Date(now).toISOString().slice(0, 7), counts: { requests: 2, requestsDone: 1, requestsStuck: 1, listings: 1, listingsFailed: 0, openTasks: 1 }, ai: { days30Usd: 2, days365Usd: 2 } })
     expect(of(child)).toMatchObject({ kind: 'dependent', plan: 'covered', people: 0, payer: nr.get(a) })
     expect(of(b)).toMatchObject({ plan: 'free', work: 'audit_only', ai: { days30Usd: 11 } })
     expect((await get<AdminCustomers>('customers?plan=covered')).customers.map((c) => c.number)).toEqual([nr.get(child)])
     expect((await get<AdminCustomers>(`customers?number=${nr.get(b)}`)).total).toBe(1)
     expect((await get<AdminCustomers>('customers?sort=ai')).customers[0]!.number).toBe(nr.get(b))
+    // What needs a look, and who pays, are counted over everybody.
+    expect(list.all).toEqual({ customers: 4, paying: 1, trouble: 1 })
+    expect(of(a)).toMatchObject({ trouble: ['stuck'], money: { paysUsd: planPriceUsd(2) } })
+    expect(of(b)).toMatchObject({ trouble: [], money: { paysUsd: 0, costUsd: 11, leftUsd: -11 } })
+    expect(of(child)!.money).toBeNull()
+    // The sale has a cost here, and the one who needs a look comes before the newer ones.
+    expect([list.feesSet, list.customers[0]!.number]).toEqual([true, nr.get(a)])
+    // A removal that was given up on needs a look too, and each kind has a list of its own.
+    const q = h.deps.db.$client
+    const numbers = async (show: string) => (await get<AdminCustomers>(`customers?show=${show}`)).customers.map((c) => c.number)
+    expect([await numbers('stuck'), await numbers('gave_up')]).toEqual([[nr.get(a)], []])
+    await q`update people_search_listings set status = 'failed' where user_id = ${a}`
+    expect(await numbers('gave_up')).toEqual([nr.get(a)])
+    expect((await get<AdminCustomers>(`customers?number=${nr.get(a)}`)).customers[0]).toMatchObject({ trouble: ['stuck', 'gave_up'], counts: { listingsFailed: 1 } })
+    expect((await get<AdminOverview>('overview')).waits).toEqual({ stuck: { n: 1, oldestAt: now }, gaveUp: { n: 1, oldestAt: expect.any(Number) } })
+    await q`update people_search_listings set status = 'found' where user_id = ${a}`
+    for (const show of ['trouble', 'paying']) expect(await get<AdminCustomers>(`customers?show=${show}`)).toMatchObject({ total: 1, all: list.all, customers: [{ number: nr.get(a) }] })
     expect((await get<AdminCustomers>('customers?page=9')).customers).toEqual([])
     // The plan the panel names is the one the rest of the API goes by.
     for (const id of [a, b, child]) expect(['free'].includes(of(id)!.plan)).toBe(!(await removalAccess(h.deps, id)).removal)
@@ -360,6 +400,9 @@ describe.skipIf(!DATABASE_URL)('what the panel shows', () => {
     const d = await get<AdminCustomerDetail>(`customers/${nr.get(a)}`)
     expect(d.progress).toMatchObject({ requests: { deleted: 1, stuck: 1 }, listings: { found: 1 }, lastScan: { sitesTotal: 3 } })
     expect(d.openTasks).toEqual([{ kind: 'confirm_listing', n: 1, oldestAt: expect.any(Number) }])
+    expect(d.done.map((x) => [x.kind, x.n]).sort()).toEqual([['letter', 1], ['request_done', 1], ['search', 2]])
+    // The list and the page of one customer say the same.
+    expect((await get<AdminCustomers>(`customers?number=${nr.get(a)}`)).customers[0]).toMatchObject({ trouble: d.trouble, money: { paysUsd: d.result!.incomeUsd, costUsd: d.result!.aiUsd + d.result!.saleCostsUsd!, leftUsd: d.result!.leftUsd } })
     expect(new Set(d.failures.map((f) => f.kind))).toEqual(new Set(['letter_failed', 'search_failed', 'audit_failed', 'opt_out_failed', 'form_failed']))
     // Two people share the limit of the plan: what the child's work cost is in it, and not in the customer's own.
     expect(d.limits).toEqual({ days30Usd: 10, days365Usd: 100, shared: { people: 2, days30Usd: 5, days30LimitUsd: 20, days365Usd: 5, days365LimitUsd: 200 }, stop: null })
@@ -381,8 +424,7 @@ describe.skipIf(!DATABASE_URL)('what the panel shows', () => {
 
     // The demo account and a number nobody has: not found, and logged as such.
     for (const n of [nr.get(demo), 999_999]) expect((await h.call('GET', `/api/admin/customers/${n}`)).status).toBe(404)
-    const { rows } = await get<AdminActions>('admin-log')
-    expect(rows.slice(0, 2)).toMatchObject([{ action: 'customer_opened', customer: 999_999, outcome: 'not_found', who: BOSS }, { customer: nr.get(demo), outcome: 'not_found' }])
+    expect((await adminLines()).slice(0, 2)).toMatchObject([{ action: 'customer_opened', customer: 999_999, outcome: 'not_found', who: BOSS }, { customer: nr.get(demo), outcome: 'not_found' }])
   })
 
   it('money: list prices of real purchases, code customers unpaid, costs that are not set say so', async () => {
@@ -408,40 +450,56 @@ describe.skipIf(!DATABASE_URL)('what the panel shows', () => {
     expect(m.unpaid).toMatchObject({ test: 1, code: 0 })
   })
 
-  it('logs: filters by kind, site, customer and day', async () => {
-    const all = await get<AdminLogs>('logs')
-    expect(all.rows.length).toBe(11)
-    expect(all.next).toBeNull()
-    expect(all.rows.find((r) => r.kind === 'letter_failed')).toMatchObject({ site: 'broker:spokeo', customer: nr.get(a) })
-    expect(all.rows.find((r) => r.kind === 'form_failed')).toMatchObject({ site: 'broker:acxiom-deutschland-gmbh', outcome: 'needs_id', reason: 'id_demanded' })
-    expect((await get<AdminLogs>('logs?kind=search_failed')).rows.length).toBe(3)
-    expect((await get<AdminLogs>('logs?kind=audit_failed')).rows.length).toBe(4)
-    expect((await get<AdminLogs>(`logs?site=${encodeURIComponent('ps:whitepages')}`)).rows.map((r) => r.siteName)).toEqual(['Whitepages', 'Whitepages'])
-    expect((await get<AdminLogs>(`logs?customer=${nr.get(b)}&kind=agent_error`)).rows.length).toBe(1)
-    const day = (at: number) => new Date(at).toISOString().slice(0, 10)
-    expect((await get<AdminLogs>(`logs?day=${day(now)}`)).rows.length + (await get<AdminLogs>(`logs?day=${day(now + DAY)}`)).rows.length).toBe(11)
-    expect((await get<AdminLogs>('logs?day=2020-01-01')).rows).toEqual([])
-    for (const bad of ['kind=customer_opened', 'day=2026-13-40', 'customer=x', 'cursor=1']) expect((await h.call('GET', `/api/admin/logs?${bad}`)).status).toBe(400)
+  it('activity: what went wrong, by kind, site, customer and time', async () => {
+    const wrong = async (q = '') => (await get<AdminActivity>(`activity?${q}`)).rows.filter((r) => r.log === 'trouble')
+    const all = await wrong()
+    expect(all.length).toBe(11)
+    expect(all.find((r) => r.kind === 'letter_failed')).toMatchObject({ site: 'broker:spokeo', customer: nr.get(a) })
+    expect(all.find((r) => r.kind === 'form_failed')).toMatchObject({ site: 'broker:acxiom-deutschland-gmbh', outcome: 'needs_id', reason: 'id_demanded' })
+    expect((await get<AdminActivity>('activity?kind=search_failed')).rows.length).toBe(3)
+    expect((await get<AdminActivity>('activity?kind=audit_failed,search_failed')).rows.length).toBe(7)
+    expect((await wrong(`site=${encodeURIComponent('ps:whitepages')}`)).map((r) => r.siteName)).toEqual(['Whitepages', 'Whitepages'])
+    expect((await wrong(`site=${encodeURIComponent('ps:whitepages,broker:spokeo')}`)).length).toBe(3)
+    expect((await wrong(`customer=${nr.get(b)}&kind=agent_error`)).length).toBe(1)
+    expect((await wrong(`from=${now - DAY}&until=${Date.now() + DAY}`)).length).toBe(11)
+    expect((await get<AdminActivity>(`activity?from=1&until=${now - DAY}`)).rows).toEqual([])
+    for (const bad of ['kind=letter_sent', 'kind=search_failed,x', 'from=today', 'customer=x', 'cursor=1']) expect((await h.call('GET', `/api/admin/activity?${bad}`)).status).toBe(400)
   })
 
-  it('logs and the admin log go back page by page, with no line lost or shown twice', async () => {
-    await h.deps.db.$client`insert into events (id, user_id, actor, kind, summary, at) select 'evt_bulk_' || i, ${b}, 'system', 'browser_outage', 'x', ${now - DAY} from generate_series(1, 230) i`
-    const seen: AdminLogs['rows'] = []
+  it('activity: joins the admin log, newest first, by the same filters', async () => {
+    await h.call('GET', `/api/admin/customers/${nr.get(b)}`)
+    const { rows } = await get<AdminActivity>('activity')
+    expect(rows[0]).toMatchObject({ log: 'admin', action: 'customer_opened', customer: nr.get(b), who: BOSS })
+    expect(rows.map((r) => r.at)).toEqual(rows.map((r) => r.at).sort((x, y) => y - x))
+    const own = (await get<AdminActivity>(`activity?customer=${nr.get(b)}`)).rows
+    expect(new Set(own.map((r) => r.log))).toEqual(new Set(['admin', 'trouble']))
+    expect(own.every((r) => r.customer === nr.get(b))).toBe(true)
+    expect((await get<AdminActivity>('activity?kind=customer_opened')).rows.every((r) => r.log === 'admin')).toBe(true)
+  })
+
+  it('activity goes back page by page, with no line lost or shown twice', async () => {
+    const q = h.deps.db.$client
+    await q`insert into events (id, user_id, actor, kind, summary, at) select 'evt_bulk_' || i, ${b}, 'system', 'browser_outage', 'x', ${now - DAY}::bigint - (i / 3) from generate_series(1, 230) i`
+    const store = createAdminStore(h.deps.db, createCipher(h.deps.env.encryptionKey), () => now - 2 * DAY)
+    for (let i = 0; i < 40; i++) await store.addAdminLog({ who: BOSS, action: 'site_check', site: 'ps:radaris', outcome: 'done' })
+    const seen: AdminActivity['rows'] = []
     let cursor: string | null = ''
     let pages = 0
     while (cursor !== null) {
-      const p: AdminLogs = await get<AdminLogs>(`logs?kind=browser_outage&cursor=${cursor}`)
+      const p: AdminActivity = await get<AdminActivity>(`activity?kind=browser_outage,site_check&cursor=${encodeURIComponent(cursor)}`)
       seen.push(...p.rows)
       cursor = p.next
-      pages++
+      // A line that is written while somebody reads on does not land among the old ones.
+      if (!pages++) await h.call('POST', `/api/admin/sites/${encodeURIComponent('ps:radaris')}/check`)
     }
-    expect([pages, seen.length]).toEqual([3, 230])
-    await h.deps.db.$client`delete from events where kind = 'browser_outage'`
+    expect([pages, seen.length]).toEqual([3, 270])
+    expect(seen.map((r) => r.at)).toEqual(seen.map((r) => r.at).sort((x, y) => y - x))
+    await q`delete from events where kind = 'browser_outage'`
   })
 
   it('an address needs a reason, shows only itself, and every try is logged', async () => {
     const path = `/api/admin/customers/${nr.get(a)}/email`
-    const last = async () => (await get<AdminActions>('admin-log')).rows[0]
+    const last = async () => (await adminLines())[0]
     const ok = await h.call('POST', path, { reason: REASON })
     expect(ok.json).toEqual({ number: nr.get(a), email: 'zebulon.quackenbush@example.com' })
     expect(ok.res.headers.get('cache-control')).toBe('no-store')
@@ -469,7 +527,7 @@ describe.skipIf(!DATABASE_URL)('what the panel shows', () => {
     const broken = await h.call('POST', path, { reason: REASON })
     await q`alter table customers rename column number_away to number`
     expect(broken.status).toBe(500)
-    expect((await get<AdminActions>('admin-log')).rows[0]).toMatchObject({ action: 'email_revealed', outcome: 'failed', reason: REASON })
+    expect((await adminLines())[0]).toMatchObject({ action: 'email_revealed', outcome: 'failed', reason: REASON })
 
     await q`alter table admin_log rename to admin_log_away`
     const unlogged = [await h.call('POST', path, { reason: REASON }), await h.call('GET', `/api/admin/customers/${nr.get(a)}`), await h.call('POST', '/api/admin/letters', { hold: true, reason: REASON, confirm: true })]
@@ -493,7 +551,7 @@ describe.skipIf(!DATABASE_URL)('what the panel shows', () => {
 
   it('letters: held and resumed with a reason and a confirmation, once each', async () => {
     const post = (body: unknown) => h.call('POST', '/api/admin/letters', body)
-    const last = async () => (await get<AdminActions>('admin-log')).rows
+    const last = async () => (await adminLines())
     expect((await post({ hold: true, reason: REASON })).status).toBe(400)
     expect((await post({ hold: true, confirm: true })).status).toBe(400)
     expect((await last())[0]).toMatchObject({ action: 'letters_held', outcome: 'refused' })
@@ -526,9 +584,9 @@ describe.skipIf(!DATABASE_URL)('what the panel shows', () => {
       expect((await h.call('POST', `${path}/check`)).status).toBe(202)
       expect((await h.call('POST', `${path}/check`)).json.error).toBe('site_check_busy')
       expect(asked).toEqual(['ps:spokeo', 'ps:spokeo'])
-      expect((await get<AdminActions>('admin-log')).rows.slice(0, 4).map((r) => [r.site, r.outcome])).toEqual([['ps:spokeo', 'refused'], ['ps:spokeo', 'asked'], ['ps:spokeo', 'done'], ['ps:spokeo', 'asked']])
+      expect((await adminLines()).slice(0, 4).map((r) => [r.site, r.outcome])).toEqual([['ps:spokeo', 'refused'], ['ps:spokeo', 'asked'], ['ps:spokeo', 'done'], ['ps:spokeo', 'asked']])
       expect(await h.call('POST', `${path}/check`)).toMatchObject({ status: 409, json: { error: 'browsers_busy' } })
-      expect((await get<AdminActions>('admin-log')).rows[0]).toMatchObject({ action: 'site_check', outcome: 'refused' })
+      expect((await adminLines())[0]).toMatchObject({ action: 'site_check', outcome: 'refused' })
       const png = await h.call('GET', `${path}/check.png`)
       expect([png.status, png.res.headers.get('content-type'), png.res.headers.get('cache-control')]).toEqual([200, 'image/png', 'no-store'])
     } finally {

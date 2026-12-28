@@ -130,6 +130,11 @@ export interface FrontierCase {
   taken?: ReadonlySet<string>
   /** Those of them that were dropped. A listing whose page is not worth opening is asked about instead, never left lying. */
   dropped?: ReadonlySet<string>
+  /**
+   * Read a listing's own page once before the person is asked about it, also when it could not change the verdict: it often names a
+   * city or another name that leads to more listings, and once the listing is down it is too late to read it.
+   */
+  readFirst?: boolean
   /** Sites already handed to the person for a search on their own device, with no answer yet. */
   handedOver?: ReadonlySet<string>
 }
@@ -177,7 +182,7 @@ export type DirectionReason =
   | 'confirmation_waits' | 'person_confirmed' | 'retry_removal' | 'still_listed'
   | 'recheck_due' | 'check_unclear_submission'
   | 'confirm_match' | 'only_person_can_say' | 'page_did_not_settle_it' | 'page_cannot_be_read'
-  | 'page_may_settle_it'
+  | 'page_may_settle_it' | 'page_may_show_more'
   | 'never_searched' | 'other_name' | 'past_city' | 'found_fact' | 'retry_search' | 'search_again'
   | 'site_turned_us_away' | 'person_has_to_finish' | 'removal_keeps_failing'
   | 'web_lead' | 'challenged'
@@ -325,7 +330,7 @@ export function frontier(c: FrontierCase, limits: Partial<FrontierLimits> = {}):
 
   // ── listings ──
   const questions = c.listings.filter((l) => l.question === 'open').length
-  const asks: Offer[] = []
+  const asks: { ask: Offer; read: Offer | null }[] = []
   for (const l of c.listings) {
     const site = sites.get(l.siteId)
     const ref = { siteId: l.siteId, listingId: l.id }
@@ -363,13 +368,16 @@ export function frontier(c: FrontierCase, limits: Partial<FrontierLimits> = {}):
       continue
     }
     const reason: DirectionReason = l.verdict === 'match' ? 'confirm_match' : couldSettle && !passedOver ? 'page_cannot_be_read' : l.pageRead && pageCouldSettle(l.missing) ? 'page_did_not_settle_it' : 'only_person_can_say'
-    asks.push({ ...ref, key: askKey, kind: 'ask_person', reason, points: (l.verdict === 'match' ? 600 : 0) + clamp(l.score * 10, 300) })
+    const points = (l.verdict === 'match' ? 600 : 0) + clamp(l.score * 10, 300)
+    const unread = c.readFirst && c.consent.search && !l.pageRead && !l.openFailures && !passedOver && !away && !(l.awayUntil && l.awayUntil > c.now)
+    asks.push({ ask: { ...ref, key: askKey, kind: 'ask_person', reason, points }, read: unread ? { ...ref, key: openKey, kind: 'open_listing', reason: 'page_may_show_more', points } : null })
   }
   // The likeliest listings are asked about first, a few at a time.
   let room = max.openQuestions - questions
-  for (const a of asks.sort((x, y) => y.points - x.points || x.key.localeCompare(y.key))) {
-    if (room <= 0) close(a, 'question_limit')
-    else if (offer(a)) room--
+  for (const { ask, read } of asks.sort((x, y) => y.ask.points - x.ask.points || x.ask.key.localeCompare(y.ask.key))) {
+    if (room <= 0) close(ask, 'question_limit')
+    // Only pages of listings that are asked about next are read for this: no more visits than there are questions.
+    else if (offer(read ?? ask) || read) room--
   }
 
   /** The person said yes: everything until the listing is proven gone. */

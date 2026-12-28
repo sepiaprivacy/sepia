@@ -2,7 +2,7 @@
 // from the site checks (docs/admin.md). What we call working is decided here and nowhere else.
 
 import { brokers } from '@sepia/broker-data'
-import { peopleSearchSites } from '@sepia/broker-data/people-search'
+import { peopleSearchSites, siteForHost } from '@sepia/broker-data/people-search'
 import { ADMIN_SITE_STATES, type AdminPageHealth, type AdminSite, type AdminSiteCheck, type AdminSiteDetail, type AdminSites, type AdminSiteState } from '@sepia/contracts'
 import type { AdminStore, PageTries } from '@sepia/db'
 import type { SiteChecks } from './site-checks.ts'
@@ -21,8 +21,6 @@ export function groupBy<K, V>(rows: readonly V[], key: (row: V) => K): Map<K, V[
 
 /** A check or a try older than this says nothing about today. The store looks at tries just as far back (`PageTries.latest`). */
 const LATELY_MS = 14 * DAY
-/** Tries needed on both sides before a trend is named, and how far the rate must move. */
-const TREND = { tries: 3, move: 0.15 } as const
 
 const isGood = (outcome: string) => outcome === 'found' || outcome === 'none' || outcome === 'submitted'
 /** What a failed try says about the site. Any outcome not named here means the page was not as expected. */
@@ -37,26 +35,15 @@ export function stateOf(latest: readonly string[]): AdminSiteState {
   return [...n].sort((a, b) => b[1] - a[1])[0]![0]
 }
 
-const rate = (t: { tries: number; worked: number }) => (t.tries ? Math.round((t.worked / t.tries) * 1000) / 1000 : null)
-
-export function trendOf(days7: { tries: number; worked: number }, days30: { tries: number; worked: number }): AdminPageHealth['trend'] {
-  const before = { tries: days30.tries - days7.tries, worked: days30.worked - days7.worked }
-  if (days7.tries < TREND.tries || before.tries < TREND.tries) return null
-  const move = days7.worked / days7.tries - before.worked / before.tries
-  return move >= TREND.move ? 'better' : move <= -TREND.move ? 'worse' : 'same'
-}
-
 /** From the tries alone. `since` is the first failure after the last success here, also for a page that works: `settled` clears it. */
 const healthOf = (p: PageTries | undefined): AdminPageHealth => {
-  const none = { tries: 0, worked: 0 }
-  const [days7, days30] = [p?.days7 ?? none, p?.days30 ?? none]
-  return { state: stateOf(p?.latest ?? []), since: p?.failingSince ?? null, lastSuccessAt: p?.lastSuccessAt ?? null, lastFailureAt: p?.lastFailureAt ?? null, days7: { ...days7, rate: rate(days7) }, days30: { ...days30, rate: rate(days30) }, trend: trendOf(days7, days30) }
+  return { state: stateOf(p?.latest ?? []), since: p?.failingSince ?? null, workingSince: p?.workingSince ?? null, lastSuccessAt: p?.lastSuccessAt ?? null, lastFailureAt: p?.lastFailureAt ?? null, days30: p?.days30 ?? { tries: 0, worked: 0 } }
 }
 
 const isBad = (state: AdminSiteState) => state !== 'working' && state !== 'not_checked'
 const CHECKED: Record<NonNullable<AdminSiteCheck['site']>['result'], AdminSiteState> = { works: 'working', unreadable: 'changed', human_check: 'human_check', turned_away: 'turns_away' }
-/** What is shown: only a page that does not work has a "since". */
-const settled = (h: AdminPageHealth): AdminPageHealth => (isBad(h.state) ? h : { ...h, since: null })
+/** What is shown: a page that does not work has a "since", and one that works a "workingSince". */
+const settled = (h: AdminPageHealth): AdminPageHealth => ({ ...h, since: isBad(h.state) ? h.since : null, workingSince: h.state === 'working' ? h.workingSince : null })
 const later = (a: number | null, b: number | null) => (a === null || b === null ? (a ?? b) : Math.max(a, b))
 
 /**
@@ -78,9 +65,13 @@ export function withCheck(h: AdminPageHealth, check: AdminSiteCheck | null, now:
     const tries = since !== null && (isBad(h.state) || since > (check.lastGoodAt ?? 0)) ? since : null
     since = tries !== null && checks !== null ? Math.min(tries, checks) : (tries ?? checks)
   }
+  // It works since the last failure that either of them saw. Of a check that never failed nobody wrote down when it began.
+  const checksFrom = seen.result === 'works' ? check.lastChangeAt : null
+  const lastBad = Math.max(h.lastFailureAt ?? 0, checksFrom ?? 0, seen.result === 'works' ? 0 : seen.at)
+  const from = [h.workingSince, checksFrom].filter((t): t is number => t !== null && t >= lastBad)
   // A page that opens while the searches on it fail is not the last time it worked.
   const good = isBad(state) && since !== null && check.lastGoodAt !== null && check.lastGoodAt >= since ? null : check.lastGoodAt
-  return settled({ ...h, state, since, lastSuccessAt: later(h.lastSuccessAt, good), lastFailureAt: later(h.lastFailureAt, seen.result === 'works' ? null : seen.at) })
+  return settled({ ...h, state, since, workingSince: from.length ? Math.min(...from) : null, lastSuccessAt: later(h.lastSuccessAt, good), lastFailureAt: later(h.lastFailureAt, seen.result === 'works' ? null : seen.at) })
 }
 
 const brokerById = new Map(brokers.map((b) => [b.id, b]))
@@ -105,7 +96,7 @@ function toSite(key: string, tries: readonly PageTries[], check: AdminSiteCheck 
   return { key, kind: 'broker_form', name: b.name, domain: b.domains[0] ?? null, ...settled(healthOf(page('form'))), optOut: null, check, note: null }
 }
 
-export async function adminSites(admin: AdminStore, checks: Checks, filter: { state?: AdminSiteState | undefined; kind?: AdminSite['kind'] | undefined; q?: string | undefined }, now: number, unknown: AdminSites['unknown'] = []): Promise<AdminSites> {
+export async function adminSites(admin: AdminStore, checks: Checks, filter: { state?: AdminSiteState | undefined; kind?: AdminSite['kind'] | undefined; q?: string | undefined }, now: number, unknown: readonly { domain: string; seen: number }[] = []): Promise<AdminSites> {
   const [tries, seen] = await Promise.all([admin.pageTries(now), checks?.latest()])
   const bySite = groupBy(tries, (t) => t.site)
   const keys = new Set([
@@ -121,19 +112,20 @@ export async function adminSites(admin: AdminStore, checks: Checks, filter: { st
     .filter((s) => (!filter.state || s.state === filter.state) && (!filter.kind || s.kind === filter.kind) && (!q || s.name.toLowerCase().includes(q) || !!s.domain?.includes(q) || s.key.includes(q)))
     // What does not work first, and there the busiest first.
     .sort((a, b) => order(a) - order(b) || b.days30.tries - a.days30.tries || a.name.localeCompare(b.name))
-  return { counts, checksOn: !!checks, sites, unknown }
+  // One that is in the catalog by now is no news any more.
+  const news = unknown.filter((u) => !siteForHost(u.domain)).map(({ domain, seen: n }) => ({ domain, seen: n }))
+  return { counts, checksOn: !!checks, sites, unknown: news }
 }
 
 const known = <T>(v: T | 'unknown'): T | null => (v === 'unknown' ? null : (v as T))
 
 export async function adminSite(admin: AdminStore, checks: Checks, key: string, now: number): Promise<AdminSiteDetail | null> {
   if (!isSiteKey(key)) return null
-  const [tries, seen, outcomes, recent] = await Promise.all([admin.pageTries(now, key), checks?.latest(), admin.siteOutcomes(now, key), admin.recentTries(key, 25)])
+  const [tries, seen, recent] = await Promise.all([admin.pageTries(now, key), checks?.latest(), admin.recentTries(key, 25)])
   const ps = key.startsWith('ps:') ? psById.get(key.slice(3))! : null
   const b = ps ? null : brokerById.get(key.slice(7))!
   return {
     ...toSite(key, tries, seen?.get(key) ?? null, now),
-    outcomes,
     recent,
     checkPage: checks?.page(key) ?? null,
     optOutRoute: ps

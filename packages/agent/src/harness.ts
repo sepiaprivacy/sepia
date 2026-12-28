@@ -131,14 +131,21 @@ function openrouterModels(): MutableModels {
   return openrouter
 }
 
-/** An OpenRouter model id Pi's bundled catalog does not know yet: same API, prices come from OpenRouter's bill. */
+/** Models that refused to answer without thinking. They are asked without that wish from then on. */
+const mustThink = new Set<string>()
+const THINKING_REFUSED = /reasoning[^.]{0,80}(?:mandatory|required|cannot be disabled|not supported)|(?:invalid|unsupported)[^.]{0,60}reasoning/i
+
+/**
+ * An OpenRouter model id Pi's bundled catalog does not know yet: same API, prices come from OpenRouter's bill. It is taken for one that
+ * can think, so that "do not" is said to it like to the others (`thinkingLevel` below): left unsaid, a new model thinks at length.
+ */
 export function openrouterModel(id: string): Model<Api> {
   const models = openrouterModels()
   const known = models.getModel('openrouter', id)
   if (known) return known
   const template = models.getModels('openrouter').find((m) => m.api === 'openai-completions')
   if (!template) throw new Error('Pi has no OpenRouter models')
-  return { ...template, id, name: id, reasoning: false, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } } as Model<Api>
+  return { ...template, id, name: id, reasoning: true, thinkingLevelMap: { off: mustThink.has(id) ? null : 'none' }, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } } as Model<Api>
 }
 
 /**
@@ -177,7 +184,7 @@ export function createPiHarness(options: PiHarnessOptions = {}): AgentHarness {
             },
           }))
 
-  return {
+  const harness: AgentHarness = {
     name: 'pi',
     async run(run) {
       if (!options.streamFn && !options.apiKey && !baseUrl) {
@@ -268,9 +275,15 @@ export function createPiHarness(options: PiHarnessOptions = {}): AgentHarness {
         stop = 'error'
         error = agent.state.errorMessage
       }
+      // The very first answer: nothing was done yet, so asking again repeats nothing.
+      if (error && steps <= 1 && !toolCalls && !mustThink.has(run.model) && THINKING_REFUSED.test(error)) {
+        mustThink.add(run.model)
+        return harness.run(run)
+      }
       return { model: run.model, steps, toolCalls, costUsd, stop, ...(error ? { error } : {}), finalText }
     },
   }
+  return harness
 }
 
 export type { AssistantMessage }

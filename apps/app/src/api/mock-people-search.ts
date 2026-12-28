@@ -264,7 +264,7 @@ export function mockPeopleSearchTasks(since: number | null, who: { legalName: st
 
 export function mockResolvePeopleSearchTask(id: string, answer: string | undefined): Task | null {
   const card = config.mockCase ? mockCaseTasks('', ', ').find((t) => t.id === id) : undefined
-  if (card && mockCloseCaseTask(id)) return { ...card, status: 'done' }
+  if (card && mockCloseCaseTask(id, answer)) return { ...card, status: 'done' }
   if (id !== MYLIFE_TASK) return null
   const task = mockPeopleSearchTasks(null).find((t) => t.id === MYLIFE_TASK)
   if (answer === 'I did it') state.mylifeDone = true

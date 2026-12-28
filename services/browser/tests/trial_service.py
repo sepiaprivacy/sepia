@@ -47,6 +47,12 @@ def hurry() -> None:
 	guard.challenge_cleared.__defaults__ = (1.5, None)
 
 
+def through_the_gate() -> None:
+	"""With a real model the requests to OpenRouter go through the trial's gate, which holds the key and counts the money (apps/api/trial/real.ts)."""
+	if gate := os.getenv('TRIAL_GATE'):
+		agent.OPENROUTER_BASE_URL = f'{gate}/api/v1'
+
+
 def watch_visits(app: FastAPI, w: World) -> None:
 	"""Writes down when two jobs are on one site at the same time. The API must never let that happen."""
 	busy: dict[str, int] = {}
@@ -115,6 +121,7 @@ async def main() -> None:
 		w = start_trial_sites(Path(tmp))
 		keep_inside(w.port)
 		hurry()
+		through_the_gate()
 		app = create_app(Settings.from_env())
 		watch_visits(app, w)
 		add_controls(app, w)

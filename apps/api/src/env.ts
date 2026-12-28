@@ -164,8 +164,6 @@ export interface InvestigatorEnv {
     perRound: number
     /** WEB_SEARCH_GAP_SECONDS: at least this long between two queries to one engine, over all customers. */
     gapSeconds: number
-    /** WEB_SEARCH_NOTICE_HOURS: how long after the person was told the first search may run, when they have not answered. */
-    noticeHours: number
   }
 }
 
@@ -199,7 +197,6 @@ export function investigatorEnv(raw: NodeJS.ProcessEnv): InvestigatorEnv {
       engines: [...new Set(engines)] as WebEngine[],
       perRound: whole(raw.WEB_SEARCHES_PER_ROUND, 8, 0, 50),
       gapSeconds: whole(raw.WEB_SEARCH_GAP_SECONDS, 45, 0, 3600),
-      noticeHours: amount(raw.WEB_SEARCH_NOTICE_HOURS, 24, 0, 720),
     },
   }
 }

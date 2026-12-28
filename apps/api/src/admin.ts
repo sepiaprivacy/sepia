@@ -9,11 +9,10 @@
 // - Opening a customer, asking for an address and both actions are written to the permanent admin log. For the first two the
 //   line is written before the answer leaves; when it cannot be written there is no answer.
 
-import { ADMIN_LOG_KINDS, ADMIN_SESSION_HOURS, ADMIN_SIGN_IN_AGAIN, AdminCustomerNumber, AdminCustomersQuery, AdminLettersInput, AdminLogQuery, AdminLogsQuery, AdminReasonInput, AdminSitesQuery, type AdminAccess, type AdminAction, type AdminActionRow, type AdminActions, type AdminCustomerEmail, type AdminLetters, type AdminLogs, type AdminOverview, type AdminSiteCheckStarted } from '@sepia/contracts'
+import { ADMIN_ACTIONS, ADMIN_LOG_KINDS, ADMIN_SESSION_HOURS, ADMIN_SIGN_IN_AGAIN, AdminActivityQuery, AdminCustomerNumber, AdminCustomersQuery, AdminLettersInput, AdminOverviewQuery, AdminReasonInput, AdminSitesQuery, type AdminAccess, type AdminAction, type AdminActionRow, type AdminActivity, type AdminCustomerEmail, type AdminLetters, type AdminOverview, type AdminSiteCheckStarted } from '@sepia/contracts'
 import { readConfig } from '@sepia/agent'
 import { createAdminStore, createCipher, heartbeatKey, type AdminStore } from '@sepia/db'
 import type { Context, Hono, MiddlewareHandler } from 'hono'
-import { adminCases } from './admin-cases.ts'
 import { adminCustomer, adminCustomers, adminMoney, toLogRow } from './admin-customers.ts'
 import { adminSite, adminSites, isSiteKey } from './admin-sites.ts'
 import { errorsSince } from './log.ts'
@@ -26,9 +25,9 @@ import type { Deps } from './wiring.ts'
 const HOUR = 3_600_000
 const DAY = 24 * HOUR
 const SESSION_MS = ADMIN_SESSION_HOURS * HOUR
-/** Lines on a page of either log. */
+/** Lines on a page of the activity. */
 const LINES = 100
-/** Without a day, the log goes back this far. */
+/** What went wrong is shown this far back, unless a day was asked for. The admin log goes back to its first line. */
 const LOG_DAYS = 90
 /** The health check asks other services, so one answer serves everybody for a minute. */
 const ALERTS_FOR_MS = 60_000
@@ -117,9 +116,13 @@ export function adminRoutes(app: Hono<Vars>, deps: Deps, opts: { originAllowed: 
   }
 
   app.get('/api/admin/overview', async (c) => {
+    const q = read(c, AdminOverviewQuery, c.req.query())
+    if (!q.ok) return q.res
     const now = Date.now()
     const start = now - (now % DAY)
-    const [state, today, mailed, list, backup, todayUsd] = await Promise.all([letters(), admin.today(start), store.mailSent(), alerts(now), store.getOpsState(heartbeatKey(HEARTBEAT.backup)), store.spentByAllSince(start)])
+    // The reader's own day, wherever they are. Older than that is no "today".
+    const since = q.data.since !== undefined && q.data.since <= now && q.data.since > now - 26 * HOUR ? q.data.since : start
+    const [state, today, mailed, list, backup, todayUsd, waits] = await Promise.all([letters(), admin.today(since), store.mailSent(), alerts(now), store.getOpsState(heartbeatKey(HEARTBEAT.backup)), store.spentByAllSince(start), store.waitingOnOperator()])
     const { letters: sent, lettersFailed, lastLetterAt, ...counts } = today
     const stop = readConfig(env.raw).caps.globalDayUsd
     return c.json({
@@ -128,6 +131,7 @@ export function adminRoutes(app: Hono<Vars>, deps: Deps, opts: { originAllowed: 
       email: { month: mailed.n, plan: env.mailPlanPerMonth || null },
       alerts: list,
       backup: { lastGoodAt: typeof backup?.value.okAt === 'number' ? backup.value.okAt : null, failed: backup?.value.ok === false },
+      waits: { stuck: waits.stuck, gaveUp: waits.failedListings },
       today: counts,
       ai: { todayUsd, stopUsd: stop > 0 ? stop : null },
     } satisfies AdminOverview)
@@ -165,9 +169,6 @@ export function adminRoutes(app: Hono<Vars>, deps: Deps, opts: { originAllowed: 
     return how === 'started' ? c.json({ started: true } satisfies AdminSiteCheckStarted, 202) : notFound(c)
   })
 
-  // ── the investigator ──
-  app.get('/api/admin/cases', async (c) => c.json(await adminCases(deps, Date.now())))
-
   // ── customers ──
   app.get('/api/admin/customers', async (c) => {
     const q = read(c, AdminCustomersQuery, c.req.query())
@@ -202,32 +203,32 @@ export function adminRoutes(app: Hono<Vars>, deps: Deps, opts: { originAllowed: 
 
   app.get('/api/admin/money', async (c) => c.json(await adminMoney(deps, admin, Date.now())))
 
-  // ── logs ──
-  app.get('/api/admin/logs', async (c) => {
-    const q = read(c, AdminLogsQuery, c.req.query())
+  // ── what happened: the logs and the admin log as one list ──
+  app.get('/api/admin/activity', async (c) => {
+    const q = read(c, AdminActivityQuery, c.req.query())
     if (!q.ok) return q.res
-    const { kind, site, customer, day: from, cursor } = q.data
-    const dot = cursor?.indexOf('.') ?? -1
-    const rows = await admin.trouble({
-      kinds: kind ? [kind] : ADMIN_LOG_KINDS,
-      since: from ?? Date.now() - LOG_DAYS * DAY,
-      ...(from === undefined ? {} : { until: from + DAY }),
-      ...(site === undefined ? {} : { site }),
-      ...(customer === undefined ? {} : { customer }),
-      ...(cursor === undefined ? {} : { before: { at: Number(cursor.slice(0, dot)), id: cursor.slice(dot + 1) } }),
-      limit: LINES + 1,
-    })
-    const page = rows.slice(0, LINES)
-    const last = page.at(-1)
-    const errors = Object.entries(errorsSince(Date.now() - HOUR)).map(([message, n]) => ({ message, n })).sort((a, b) => b.n - a.n)
-    return c.json({ rows: page.map(toLogRow), next: rows.length > LINES && last ? `${last.at}.${last.id}` : null, errors } satisfies AdminLogs)
-  })
-  app.get('/api/admin/admin-log', async (c) => {
-    const q = read(c, AdminLogQuery, c.req.query())
-    if (!q.ok) return q.res
-    const rows = await admin.listAdminLog({ limit: LINES + 1, ...(q.data.cursor === undefined ? {} : { before: q.data.cursor }) })
-    const page = rows.slice(0, LINES) as AdminActionRow[]
-    return c.json({ rows: page, next: rows.length > LINES ? String(page.at(-1)!.id) : null } satisfies AdminActions)
+    const { kind, site, customer, from, until, cursor } = q.data
+    const [shown, tried = '', did = ''] = cursor?.split('~') ?? []
+    const dot = tried.indexOf('.')
+    const about = { ...(site === undefined ? {} : { sites: site }), ...(customer === undefined ? {} : { customer }), limit: LINES + 1 }
+    // Nothing newer than the page before: a line written since then would land in the middle of the list.
+    const end = Math.min(until ?? Infinity, shown === undefined ? Infinity : Number(shown) + 1)
+    const before = end === Infinity ? {} : { until: end }
+    const actions = ADMIN_ACTIONS.filter((k) => !kind || kind.includes(k))
+    const [trouble, own] = await Promise.all([
+      admin.trouble({ ...about, ...before, kinds: ADMIN_LOG_KINDS.filter((k) => !kind || kind.includes(k)), since: from ?? Date.now() - LOG_DAYS * DAY, ...(tried ? { before: { at: Number(tried.slice(0, dot)), id: tried.slice(dot + 1) } } : {}) }),
+      actions.length ? admin.listAdminLog({ ...about, ...before, actions, ...(from === undefined ? {} : { since: from }), ...(did ? { before: Number(did) } : {}) }) : [],
+    ])
+    const rows: AdminActivity['rows'] = []
+    let [t, a] = [0, 0]
+    while (rows.length < LINES && (t < trouble.length || a < own.length)) {
+      if (a >= own.length || (t < trouble.length && trouble[t]!.at >= own[a]!.at)) rows.push({ log: 'trouble', ...toLogRow(trouble[t++]!) })
+      else rows.push({ log: 'admin', ...(own[a++] as AdminActionRow) })
+    }
+    const more = t < trouble.length || a < own.length
+    const [lastTrouble, lastOwn] = [trouble[t - 1], own[a - 1]]
+    const errors = Object.entries(errorsSince(Date.now() - HOUR)).map(([message, n]) => ({ message, n })).sort((x, y) => y.n - x.n)
+    return c.json({ rows, next: more ? `${rows.at(-1)!.at}~${lastTrouble ? `${lastTrouble.at}.${lastTrouble.id}` : tried}~${lastOwn?.id ?? did}` : null, errors } satisfies AdminActivity)
   })
 
   // ── the hold on letters ──

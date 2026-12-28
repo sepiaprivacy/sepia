@@ -223,9 +223,9 @@ with a stop button), `/your-information`.
 
 **The admin panel** (`/admin`, web only, [docs/admin.md](../../docs/admin.md)) is in `src/admin`. `Entry.web.tsx` is its door: it asks the server and
 shows the "not here" page to everybody else. The rest (`Panel.tsx` and what it imports) is a file of its own that only staff
-download, so nothing outside `src/admin` may import from it (`test/admin-app.test.ts` in the root). It runs in browsers only and uses real tables and
-links, with the app's colours, type and buttons (`style.ts`, `parts.tsx`). Its fixtures are in `mock.ts`: open
-`http://localhost:8081/admin` in mock mode, with `?admin=no` or `?admin=again` for somebody who may not come in. Opening a customer
+download, so nothing outside `src/admin` may import from it (`test/admin-app.test.ts` in the root). It runs in browsers only and uses real links, buttons
+and dialogs, with the app's colours and type (`style.ts`, `parts.tsx`). What it says is in `say.ts`, `needs.ts` and `timeline.ts`, as tested functions. Its
+fixtures are in `mock.ts`: open `http://localhost:8081/admin?scene=today` (or `trouble`, `busy`) in mock mode, with `?admin=no` or `?admin=again` for somebody who may not come in. Opening a customer
 is a line in the permanent log, so that page is asked for once and never by itself again. What a try left behind (proof) goes into
 `SiteProof.tsx`.
 

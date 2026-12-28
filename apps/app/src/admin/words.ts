@@ -1,157 +1,135 @@
-import type { AdminAction, AdminActionRow, AdminCases, AdminLetters, AdminLogKind, AdminPage, AdminPlanKind, AdminSite, AdminSiteState, AdminSpendKind, AdminTries, AdminWorkState, SiteCheckReason, SiteCheckResult } from '@sepia/contracts'
+import type { AdminPlanKind, AdminSiteState, AdminSpendKind, SiteCheckReason } from '@sepia/contracts'
 
-// What the admin panel calls things. Short words, the same on every page.
+// What the admin panel calls things, and how it writes a number, an amount and a time. Times are the reader's own.
 
-export type Tone = 'neutral' | 'good' | 'warn' | 'bad'
-export type Said = { label: string; tone: Tone }
+const MIN = 60_000
+const HOUR = 60 * MIN
+const DAY = 24 * HOUR
 
-export const SITE_STATE: Record<AdminSiteState, Said> = {
-  working: { label: 'Working', tone: 'good' },
-  turns_away: { label: 'Turns us away', tone: 'bad' },
-  human_check: { label: 'Asks for a human check', tone: 'warn' },
-  changed: { label: 'Changed or unreadable', tone: 'warn' },
-  not_checked: { label: 'Not checked lately', tone: 'neutral' },
-}
-/** In the order somebody wants to look at them: trouble first. */
-export const SITE_STATES = ['turns_away', 'human_check', 'changed', 'working', 'not_checked'] as const satisfies readonly AdminSiteState[]
+export const nf = (n: number): string => n.toLocaleString('en-US')
+/** "1 letter", "2,000 letters". */
+export const count = (n: number, one: string, many = `${one}s`): string => `${nf(n)} ${n === 1 ? one : many}`
+/** "once", "twice", "12 times". */
+export const times = (n: number): string => (n === 1 ? 'once' : n === 2 ? 'twice' : `${nf(n)} times`)
+/** "a", "a and b", "a, b and c". */
+export const listed = (xs: readonly string[]): string => (xs.length < 2 ? (xs[0] ?? '') : `${xs.slice(0, -1).join(', ')} and ${xs.at(-1)}`)
+export const capital = (s: string): string => s.charAt(0).toUpperCase() + s.slice(1)
+/** A fixed word of the code, for one that has no name here: "timeout_before_start" -> "timeout before start". */
+export const plain = (v: string): string => v.replace(/_/g, ' ').trim()
 
-export const CHECK_RESULT: Record<SiteCheckResult, Said> = {
-  works: { label: 'Opens, form readable', tone: 'good' },
-  unreadable: { label: 'Form not readable', tone: 'warn' },
-  human_check: { label: 'Asks for a human check', tone: 'warn' },
-  turned_away: { label: 'Turns us away', tone: 'bad' },
-  our_error: { label: 'Error on our side', tone: 'neutral' },
-}
-export const CHECK_REASON: Record<SiteCheckReason, string> = {
-  no_form: 'It opens, but no search form was found',
-  page_gone: 'The page is not there (404)',
-  server_error: 'The site answered with an error',
-  not_reached: 'No answer from this address',
-  moved: 'It leads to another site',
-  timeout: 'It took too long to load',
-  check_page: 'A human check stands in front of the page',
-  refused: 'Access was refused',
-  bad_address: 'We have no usable address for it',
-  browser_error: 'Our browser failed',
-  network: 'Our network failed',
-  abandoned: 'The check was cut off',
-  service_down: 'The browser service did not answer',
+/** Dollars, without cents when there are none. An amount too small for cents says so, so that it does not read as nothing. */
+export function usd(n: number, cents = false): string {
+  if (n > 0 && n < 0.005) return 'less than $0.01'
+  const abs = Math.round(Math.abs(n) * 100) / 100
+  const digits = cents || !Number.isInteger(abs) ? 2 : 0
+  const s = abs.toLocaleString('en-US', { minimumFractionDigits: digits, maximumFractionDigits: digits })
+  return n < 0 && abs > 0 ? `−$${s}` : `$${s}`
 }
 
-export const PAGE: Record<AdminPage, string> = { search: 'Search', audit: 'Free audit', opt_out: 'Opt-out', confirm: 'Confirmation', form: 'Form' }
-export const KIND: Record<AdminSite['kind'], string> = { people_search: 'People search', broker_form: 'Broker form' }
+// ───────────── time ─────────────
 
-const OUTCOME: Record<string, Said> = {
-  found: { label: 'Found', tone: 'good' },
-  none: { label: 'Nobody found', tone: 'good' },
-  submitted: { label: 'Sent', tone: 'good' },
-  unconfirmed: { label: 'Sent, not confirmed', tone: 'warn' },
-  captcha_failed: { label: 'Human check', tone: 'warn' },
-  blocked: { label: 'Turned away', tone: 'bad' },
-  needs_id: { label: 'Wants an ID', tone: 'bad' },
-  not_found: { label: 'Form not found', tone: 'warn' },
-  failed: { label: 'Failed', tone: 'bad' },
-}
-export const outcome = (v: string): Said => OUTCOME[v] ?? { label: plain(v), tone: 'neutral' }
-
-/** A fixed word of the code, for one that has no name here: "timeout_before_start" -> "Timeout before start". */
-export function plain(v: string): string {
-  const s = v.replace(/_/g, ' ').trim()
-  return s.charAt(0).toUpperCase() + s.slice(1)
-}
-
-export const PLAN: Record<AdminPlanKind, string> = { bought: 'Paid', code: 'Access code', given: 'Given', test: 'Test purchase', covered: 'On another plan', open: 'Open to all', free: 'Free audit' }
-export const WORK: Record<AdminWorkState, Said> = {
-  setting_up: { label: 'Setting up', tone: 'neutral' },
-  audit_only: { label: 'Audit only', tone: 'neutral' },
-  working: { label: 'Working', tone: 'good' },
-  ai_waits: { label: 'AI work waits', tone: 'warn' },
-  paused: { label: 'Paused', tone: 'neutral' },
-  stopped: { label: 'Stopped', tone: 'bad' },
-  leaving: { label: 'Being deleted', tone: 'neutral' },
-}
-export const STORE = { app_store: 'App Store', play_store: 'Google Play', web: 'Web', other: 'Other' } as const
-export const SPEND: Record<AdminSpendKind, string> = { turn: 'Agent', form: 'Web forms', scan: 'Site searches', opt_out: 'Opt-outs', research: 'Research', lead: 'Case lead' }
-export const CASE_MODE: Record<AdminCases['mode'], string> = { off: 'Off for everybody.', shadow: 'In shadow: its choices are written down, nothing is done.', on: 'On for everybody.' }
-export const CASE_JOB: Record<string, string> = {
-  search_site: 'Search a site', web_search: 'Search the web', open_listing: 'Open a listing', ask_person: 'Ask the customer',
-  opt_out: 'Send an opt-out', confirm_link: 'Open a confirmation link', recheck: 'Look again', send_letter: 'Write a letter', hand_over_removal: 'Hand over a removal', hand_over_search: 'Hand over a search',
-}
-export const HAND_OVER: Record<AdminCases['handOvers'][number]['kind'], string> = { removal: 'Finish a removal', search: 'Search a site themselves' }
-export const AI_STOP = {
-  month: 'their 30-day limit is reached',
-  year: 'their 365-day limit is reached',
-  household_month: 'the shared 30-day limit is reached',
-  household_year: 'the shared 365-day limit is reached',
-  global_day: 'the daily stop for everybody is reached',
-} as const
-
-export const LETTERS: Record<AdminLetters['state'], Said> = {
-  going: { label: 'Going out', tone: 'good' },
-  held: { label: 'On hold', tone: 'warn' },
-  refused: { label: 'Mail provider refuses', tone: 'bad' },
-  waiting: { label: 'Email plan nearly used', tone: 'warn' },
-}
-
-export const LOG_KIND: Record<AdminLogKind, string> = {
-  search_failed: 'Search failed',
-  audit_failed: 'Free audit could not search',
-  opt_out_failed: 'Opt-out failed',
-  confirm_failed: 'Confirmation failed',
-  form_failed: 'Web form failed',
-  agent_error: 'AI call failed',
-  agent_budget: 'Agent run hit its limit',
-  spend_cap: 'AI limit reached',
-  scan_cap: 'Scan limit reached',
-  browser_outage: 'Browser was down',
-  request_stuck: 'Request stuck',
-  letter_failed: 'Letter not sent',
-  letter_bounced: 'Letter bounced',
-  reminder_undelivered: 'Reminder not delivered',
-  reply_address_dead: 'Reply address is dead',
-  mail_unverified: 'Sender not verified',
-  mail_set_aside: 'Mail set aside',
-  reply_held: 'Reply held',
-  reply_unclear: 'Reply unclear',
-  reply_dropped: 'Reply dropped',
-  ps_handoff: 'Opt-out needs a person',
-  ps_opt_out_failed: 'Opt-out given up',
-  ps_opt_out_unconfirmed: 'Opt-out not confirmed',
-  ps_confirmation_missing: 'No confirmation email',
-  ps_id_refused: 'Site wanted an ID',
-}
-
-export const ACTION: Record<AdminAction, string> = { customer_opened: 'Opened a customer', email_revealed: 'Asked for an address', letters_held: 'Put letters on hold', letters_resumed: 'Let letters go again', site_check: 'Checked a site' }
-export const ACTION_OUTCOME: Record<AdminActionRow['outcome'], Said> = {
-  asked: { label: 'Asked', tone: 'neutral' },
-  done: { label: 'Done', tone: 'good' },
-  refused: { label: 'Refused', tone: 'warn' },
-  not_found: { label: 'Not found', tone: 'warn' },
-  failed: { label: 'Failed', tone: 'bad' },
-}
-
-export const TREND = { better: '↑ Better', worse: '↓ Worse', same: 'Same' } as const
-
-const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
-const two = (n: number) => String(n).padStart(2, '0')
-/** "Dec 27, 14:03". The panel counts in UTC days, so it says every time in UTC. */
-export function utc(at: number, now = Date.now()): string {
+export const startOfDay = (at: number): number => {
   const d = new Date(at)
-  const year = d.getUTCFullYear() === new Date(now).getUTCFullYear() ? '' : ` ${d.getUTCFullYear()}`
-  return `${MONTHS[d.getUTCMonth()]} ${d.getUTCDate()}${year}, ${two(d.getUTCHours())}:${two(d.getUTCMinutes())}`
+  return new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime()
 }
-export const clock = (at: number): string => new Date(at).toISOString().slice(11, 16)
-/** "2026-12" -> "Dec 2026". */
-export const month = (ym: string): string => `${MONTHS[Number(ym.slice(5, 7)) - 1] ?? ''} ${ym.slice(0, 4)}`
-
-/** Dollars. An amount too small for cents says so, so that it does not read as nothing. */
-export function usd(n: number): string {
-  if (n > 0 && n < 0.005) return '< $0.01'
-  const s = Math.abs(n).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
-  return n < 0 && s !== '0.00' ? `−$${s}` : `$${s}`
+/** Days between two moments on the reader's calendar: 0 is the same day. A day of 23 or 25 hours counts as one. */
+const daysApart = (a: number, b: number): number => Math.round((startOfDay(b) - startOfDay(a)) / DAY)
+/** "2:53 PM". */
+export const clock = (at: number): string => new Date(at).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }).replace(/\u202f/g, ' ')
+/** "Dec 24", with the year when it is another one. */
+export const date = (at: number, now = Date.now()): string => new Date(at).toLocaleDateString('en-US', { month: 'short', day: 'numeric', ...(new Date(at).getFullYear() === new Date(now).getFullYear() ? {} : { year: 'numeric' }) })
+/** The head of a day in a list: "Today", "Yesterday", "Thursday, Dec 24". */
+export function day(at: number, now = Date.now()): string {
+  const n = daysApart(at, now)
+  return n === 0 ? 'Today' : n === 1 ? 'Yesterday' : n > 1 && n < 7 ? `${new Date(at).toLocaleDateString('en-US', { weekday: 'long' })}, ${date(at, now)}` : date(at, now)
 }
-export const NOT_SET = 'Not set'
+/** "just now", "12 minutes ago", "yesterday", "5 days ago", "on Nov 3". */
+export function ago(at: number, now = Date.now()): string {
+  const ms = now - at
+  const days = daysApart(at, now)
+  if (ms < MIN) return 'just now'
+  if (ms < HOUR) return `${count(Math.floor(ms / MIN), 'minute')} ago`
+  if (days === 0 || ms < 6 * HOUR) return `${count(Math.floor(ms / HOUR), 'hour')} ago`
+  return days === 1 ? 'yesterday' : days < 14 ? `${days} days ago` : `on ${date(at, now)}`
+}
+/** How long something has been so: "for 40 minutes", "since yesterday", "for 6 days", "since Oct 3". */
+export function span(since: number, now = Date.now()): string {
+  const ms = now - since
+  const days = daysApart(since, now)
+  if (ms < HOUR) return `for ${count(Math.max(1, Math.floor(ms / MIN)), 'minute')}`
+  if (days === 0 || ms < 6 * HOUR) return `for ${count(Math.floor(ms / HOUR), 'hour')}`
+  return days === 1 ? 'since yesterday' : days < 60 ? `for ${days} days` : `since ${date(since, now)}`
+}
+/** Has it been so for two days or more? Less says little about how a site does. */
+export const isLong = (since: number | null, now = Date.now()): since is number => since !== null && now - since >= 2 * DAY
+/** Something to come: "today at 9:00 PM", "tomorrow at 3:00 AM", "on Dec 30". */
+export function next(at: number, now = Date.now()): string {
+  const n = daysApart(now, at)
+  return at <= now ? 'in a moment' : n === 0 ? `today at ${clock(at)}` : n === 1 ? `tomorrow at ${clock(at)}` : `on ${date(at, now)}`
+}
+/** "2026-12" -> "December 2026". */
+export const month = (ym: string): string => new Date(Number(ym.slice(0, 4)), Number(ym.slice(5, 7)) - 1, 1).toLocaleDateString('en-US', { month: 'long', year: 'numeric' })
 
-/** "82% of 34". */
-export const tries = (t: AdminTries): string => (t.rate === null ? 'No tries' : `${Math.round(t.rate * 100)}% of ${t.tries.toLocaleString('en-US')}`)
-export const share = (part: number, whole: number): number => (whole > 0 ? Math.min(100, Math.round((part / whole) * 100)) : 0)
+// ───────────── fixed words ─────────────
+
+export const SITE_STATE: Record<AdminSiteState, string> = {
+  working: 'Works',
+  turns_away: 'Turns us away',
+  human_check: 'Asks for a human check',
+  changed: 'Page changed',
+  not_checked: 'Not tried yet',
+}
+
+/** What a visit to the search page met, as a sentence. */
+export const CHECK_REASON: Record<SiteCheckReason, string> = {
+  no_form: 'The page opens, but we find no search form on it.',
+  page_gone: 'The search page is gone.',
+  server_error: 'The site answers with an error.',
+  not_reached: 'The site does not answer.',
+  moved: 'Its address now leads to another site.',
+  timeout: 'The page takes too long to load.',
+  check_page: 'A human check stands in front of the search.',
+  refused: 'The site turned us away.',
+  bad_address: 'We have no usable address for it.',
+  browser_error: 'Our browser failed.',
+  network: 'Our network failed.',
+  abandoned: 'The visit was cut off.',
+  service_down: 'Our browser service did not answer.',
+}
+
+/** Why a try failed, after a colon. The words come from the browser service and the agent; one that is not here is shown as it is. */
+export const FAILED: Record<string, string> = {
+  no_form: 'we found no form',
+  field_missing: 'a field was missing',
+  id_demanded: 'they want an ID',
+  unreachable: 'the page did not open',
+  timeout: 'it took too long',
+  cost_limit: 'it reached its cost limit',
+  browser_error: 'our browser failed',
+  model_error: 'the AI service failed',
+  no_model_key: 'the AI service has no key',
+  abandoned: 'it was cut off',
+  lost: 'our side lost the result',
+}
+
+export const PLAN: Record<AdminPlanKind, string> = { bought: 'Paid', code: 'Access code', given: 'Free from us', test: 'Test purchase', covered: 'On another plan', open: 'Open to all', free: 'Free audit' }
+export const STORE = { app_store: 'the App Store', play_store: 'Google Play', web: 'the website', other: 'another store' } as const
+export const SPEND: Record<AdminSpendKind, string> = { turn: 'reading and answering', form: 'web forms', scan: 'site searches', opt_out: 'removals from sites', research: 'research', lead: 'choosing the next step' }
+
+/** Why code refused a step the agent asked for, after "mostly because". The rules are in apps/api/src/case-work.ts and packages/core/src/web-query.ts. */
+const REFUSED: [string, readonly string[]][] = [
+  ['they were done already', ['already_done', 'already_there', 'asked_already', 'handed_already', 'challenged_already', 'sent_already', 'went_out', 'nothing_new', 'removal_over', 'same_request']],
+  ['the site has to be left alone for now', ['resting', 'site_limit', 'turned_away', 'page_unreachable', 'engines_rest', 'look_turned_away', 'form_shut', 'other_round', 'too_soon']],
+  ['the customer has not allowed them', ['web_off', 'removal_off', 'not_theirs_yet']],
+  ['another step was under way on the same site', ['busy']],
+  ['other work has to come first', ['not_finished', 'must_be_done', 'must_go_now', 'engines_first', 'look_first', 'form_first', 'not_worth_asking']],
+  ['they would have searched for a relative or named one to a search engine', ['relative_as_person', 'relative_not_given']],
+  ['they were about something that is not in the case', ['unknown_fact', 'unknown_site', 'no_such_listing', 'no_such_direction', 'not_a_name']],
+  ['a limit was reached', ['web_used_up', 'enough_handed', 'round_over', 'question_limit', 'no_model', 'no_money']],
+  ['a web search would have been too wide', ['too_wide', 'too_long', 'too_many_parts', 'lead_needs_anchor']],
+]
+/** The reason most of them share. Empty: none we have words for. */
+export function mostlyRefused(rows: readonly { why: string; n: number }[]): string {
+  const sums = REFUSED.map(([say, codes]) => ({ say, n: rows.reduce((t, r) => t + (codes.includes(r.why) ? r.n : 0), 0) })).sort((a, b) => b.n - a.n)
+  return sums[0]!.n * 2 > rows.reduce((t, r) => t + r.n, 0) ? sums[0]!.say : ''
+}

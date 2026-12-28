@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { HANDOVER_ANSWERS, LISTING_ANSWERS, type FillRequest, type FillResult, type ListingStatus, type SearchResult, type Task } from '@sepia/contracts'
 import { call, calls, createFakeBrowser, inbound, say, scriptedModel, type FakeBrowser, type ScriptedModel, type ScriptView } from '@sepia/agent/testing'
 import { getSite, peopleSearchSites } from '@sepia/broker-data/people-search'
-import { adminCases } from '../src/admin-cases.ts'
+import { adminAgent } from '../src/admin-cases.ts'
 import { letterBrokerFor } from '../src/case-file.ts'
 import { caseTick, endOpenRounds } from '../src/case-work.ts'
 import { handleInbound } from '../src/inbound.ts'
@@ -182,7 +182,7 @@ describe.skipIf(!DATABASE_URL)('removal in the case', { timeout: 40_000 }, () =>
   })
 
   it('between rounds the lead is told that nothing new is searched for', async () => {
-    await start({ lead: true, env: { WEB_SEARCH: 'on', WEB_SEARCH_NOTICE_HOURS: '0' } })
+    await start({ lead: true, env: { WEB_SEARCH: 'on' } })
     const id = await found(A)
     const said: string[] = []
     model.always((v) => {
@@ -404,7 +404,7 @@ describe.skipIf(!DATABASE_URL)('removal in the case', { timeout: 40_000 }, () =>
       expect(decodeURIComponent(engine.url)).toContain(`"Dale Lindsey" "Reno, NV" site:${getSite(A)!.domains[0]}`)
       expect(t.handover!.paste).toEqual({ site: getSite(A)!.name, domain: getSite(A)!.domains[0] })
       expect(cards[0]!.title + cards[0]!.body).not.toMatch(/Dale|Lindsey|Reno/)
-      expect((await adminCases(h.deps, Date.now())).handOvers).toMatchObject([{ waiting: 0 }, { kind: 'search', waiting: 1, oldestAt: expect.any(Number) }])
+      expect((await adminAgent(h.deps, Date.now()))!.handedOver).toEqual({ n: 1, oldestAt: expect.any(Number) })
       // Nothing was asked of an engine by us.
       expect(browser.webSearches).toEqual([])
 
@@ -441,6 +441,8 @@ describe.skipIf(!DATABASE_URL)('removal in the case', { timeout: 40_000 }, () =>
     const views: string[] = []
     const said: string[] = []
     model.always((v) => {
+      // The checker reads the page of the other listing before the person is asked about it.
+      if (v.tools.includes('report')) return say('ok')
       views.push(v.prompt)
       said.push(...v.lastResults)
       if (v.lastResults.length) return say('Enough for now.')
@@ -481,13 +483,12 @@ describe.skipIf(!DATABASE_URL)('removal in the case', { timeout: 40_000 }, () =>
     await pass(3)
     expect(browser.calls).toHaveLength(2)
 
-    const seen = await adminCases(h.deps, Date.now())
-    expect(seen).toMatchObject({ mode: 'on', handOvers: [{ kind: 'removal', waiting: 0 }, { kind: 'search', waiting: 0 }], unsettled: { n: 0, oldestAt: null } })
-    expect(seen.jobs.find((j) => j.kind === 'opt_out')).toMatchObject({ n: 2, worked: 0, waiting: 0, outcomes: [{ outcome: 'form_failed', worked: false, n: 2 }] })
+    const seen = (await adminAgent(h.deps, Date.now()))!
+    const lead = (await h.deps.store.caseHealth(0)).cost.leadUsd
+    expect(seen).toMatchObject({ cases: 1, running: 0, stuck: 0, handedOver: { n: 0, oldestAt: null }, unsettled: 0 })
+    expect(seen.steps).toBeGreaterThanOrEqual(2)
     expect(seen.refused.map((r) => r.why)).toContain('not_closed')
-    expect(seen.cost.cases).toBe(1)
-    expect(seen.cost.perCaseUsd).toBeCloseTo(seen.cost.usd)
-    expect(seen.cost.usd).toBeCloseTo(seen.cost.leadUsd + 0.08)
+    expect(seen.usd).toBeCloseTo(lead + 0.08)
     expect(JSON.stringify(seen)).not.toMatch(/Dale|Lindsey|Reno|local|lst_|int_|some days/)
   })
 
@@ -638,6 +639,37 @@ describe.skipIf(!DATABASE_URL)('removal in the case', { timeout: 40_000 }, () =>
     expect(refused.map((j) => [j.kind, j.outcome])).toEqual([['recheck', 'look_turned_away']])
     expect(said.join()).toContain('Nobody goes back there for some weeks')
     expect(await status(id)).not.toBe('removed')
+  })
+
+  it('a removal that went out is not handed to the person because the site does not let us look, by whomever it was sent', async () => {
+    for (const by of ['us', 'them'] as const) {
+      await start({ lead: true, fill: () => (by === 'us' ? { outcome: 'submitted' } : { outcome: 'captcha_failed', reason: 'human_check' }) })
+      const id = await found(A)
+      model.always(() => say('ok'))
+      await yes(id)
+      await settle()
+      if (by === 'us') await siteMails(id)
+      else {
+        // Its form is closed to us too: the lead gives them a card, and they send it.
+        model.always((v) => (v.lastResults.length ? say('ok') : call('hand_over_removal', { listing: 'L1', why })))
+        await h.deps.jobs.enqueueLead(me)
+        await settle()
+        await h.call('POST', `/api/tasks/${(await card((x) => x.kind === 'form_blocked')).id}/resolve`, { answer: LISTING_ANSWERS.done })
+        await settle()
+      }
+      const sent = by === 'us' ? 'opted_out' : 'submitted'
+      expect(await status(id)).toBe(sent)
+      browser.pageScript = () => ({ outcome: 'captcha_failed' })
+      await pass(3.5)
+      const prompts: string[] = []
+      model.always((v) => (prompts.push(v.prompt), v.lastResults.length ? say('ok') : call('hand_over_removal', { listing: 'L1', why })))
+      for (const days of [8, 21]) await pass(days)
+      expect((await tasks()).filter((x) => x.kind === 'form_blocked')).toEqual([])
+      expect(await status(id)).toBe(sent)
+      if (prompts.length) expect((await jobs()).filter((j) => j.status === 'refused' && j.kind === 'hand_over_removal').map((j) => j.outcome)).toContain(by === 'us' ? 'went_out' : 'handed_already')
+      expect(prompts.every((x) => x.includes('the site does not let us look'))).toBe(true)
+      if (by === 'us') await h.close()
+    }
   })
 
   it('a look the lead put off is not made when the site turned us away since, nor twice on one day', async () => {

@@ -1498,7 +1498,7 @@ export const SearchHintsInput = z.object({
    * rules out the listings that are theirs. The relative is never searched for. Absent: not answered.
    */
   sameNameRelative: z.object({ has: z.boolean(), birthYear: z.number().int().min(1850).max(2030).nullable().optional() }).nullable().optional(),
-  /** May search engines be asked about them? Their answer to the card that says so before the first time. Absent: not answered. */
+  /** May search engines be asked about them? Only an explicit yes allows it. Absent: not answered, which counts as no. */
   webSearch: z.boolean().nullable().optional(),
 })
 export type SearchHintsInput = z.infer<typeof SearchHintsInput>

@@ -19,15 +19,15 @@ How to update: [docs/self-host.md](docs/self-host.md#updating).
   site, by the name and place the listing was found under and by those of today. On such a card you can paste the address of a listing you found yourself. With it off, opt-outs run as before.
 - **The case in the app.** Where the investigator is on, the people-search page shows what your agent is doing now and why, every step it took and
   what came of it, what is planned, one question at a time with what the listing shows beside what you told us, how far each removal has come
-  ("its page no longer shows you" and "no longer found on the site" are two steps), what a search engine showed, and a yes or no to
+  ("its page no longer shows you" and "no longer found on the site" are two steps), what a search engine showed, and your details have a yes or no to
   search engines that you can change. `GET /api/people-search` has it as `case`. With it off the page is as before.
 - **A question about a relative with the same first and last name**, at sign-up and under Details. Their birth year, if you know it, rules out the
   listings that are theirs. They are never searched for. It works with the investigator off too.
 - **Web search in our own browser** (`WEB_SEARCH=on`, off by default), as one of the investigator's tools, to find listings on sites that do
-  not let us in. Each person is asked first. Read "The investigator and web search" in [docs/deploy.md](docs/deploy.md) before you turn it on.
-  The browser service gets a new route, `POST /web-search`: update it together with the API. The database gets one table and three columns.
+  not let us in. Only people who say yes are searched for there; no answer is a no. Read "The investigator and web search" in [docs/deploy.md](docs/deploy.md) before you turn it on.
+  The browser service gets a new route, `POST /web-search`: update it together with the API. With the investigator, the database gets five new tables and four new columns.
 - **A trial of the investigator** (`pnpm trial`): invented people on invented sites through the real API, database, queues and browser service, with a count of
-  wrong answers and forbidden actions. [docs/investigator.md](docs/investigator.md) says how to run it and read it.
+  wrong answers and forbidden actions. [docs/investigator.md](docs/investigator.md) says how to run it and read it. It can also run with a real model of OpenRouter, up to a limit in dollars.
 - **An admin panel** at `/admin` in the web app, for a service you host for others: which people-search sites and broker web forms work, customers by number with
   their progress and AI cost, an estimate of the money, what went wrong, and the hold on letters. It is off until you name who may use it in
   `ADMIN_EMAILS`, and it does not exist when you run Sepia for yourself. An address is shown only after a typed reason, and every
@@ -144,6 +144,11 @@ How to update: [docs/self-host.md](docs/self-host.md#updating).
 
 ### Changed
 
+- **Fewer listings are called yours without asking.** This also holds with the investigator off. A name that our lists do not know now needs as much proof as a
+  common one, and an email address or a phone number alone proves less than before. Such a listing is now a question, "Is this you?". The next search
+  judges the listings you have not answered about in this way too.
+- **New OpenRouter models are asked not to think at length,** like the ones Sepia already knew. Before, a model newer than our library was slower and
+  dearer than it had to be. One that cannot do without is asked again without that wish.
 - **Going back to the last release works by hand.** `deploy.sh <older-sha>` goes on without the registry when all images of that release
   are on the server, and the images of the release before the running one are never cleaned up. The steps for a release and for a
   rollback: [docs/deploy.md](docs/deploy.md#releasing-and-going-back).

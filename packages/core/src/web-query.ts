@@ -48,7 +48,7 @@ export interface QuerySite {
 export const WEB_QUERY_LIMITS = { all: 3, any: 4, sites: 6, notSites: 6, words: 2, length: 380 } as const
 
 export type WebQueryRefusal =
-  | 'unknown_fact' | 'not_a_name' | 'relative_as_person' | 'kind_not_shared' | 'unknown_site' | 'too_many_parts' | 'too_wide' | 'lead_needs_anchor' | 'cannot_be_spelled' | 'too_long'
+  | 'unknown_fact' | 'not_a_name' | 'relative_as_person' | 'kind_not_shared' | 'relative_not_given' | 'unknown_site' | 'too_many_parts' | 'too_wide' | 'lead_needs_anchor' | 'cannot_be_spelled' | 'too_long'
 
 const DAY = 86_400_000
 
@@ -125,6 +125,8 @@ export function composeWebQuery(q: WebQuery, facts: readonly QueryFact[], sites:
   if (used.some((f) => f!.kind === 'name')) return no('not_a_name')
   // A phone number or an email address is not given to a search engine.
   if (used.some((f) => !['city', 'relative', 'birth_year'].includes(f!.kind))) return no('kind_not_shared')
+  // Nor is a relative whom only a listing shows: the person said yes to the relatives they named themselves.
+  if (used.some((f) => f!.kind === 'relative' && f!.standing !== 'given')) return no('relative_not_given')
   const byName = new Map(sites.map((s) => [s.id, s]))
   if ([...q.sites, ...q.notSites].some((id) => !byName.has(id))) return no('unknown_site')
   if (o.commonName && !used.length) return no('too_wide')
@@ -153,6 +155,31 @@ export function composeWebQuery(q: WebQuery, facts: readonly QueryFact[], sites:
 export function webQueryKey(q: WebQuery): string {
   const list = (xs: readonly string[]) => [...new Set(xs)].sort().join(',') || '-'
   return ['web_search', q.name, q.spelling, list(q.all), list(q.any), list(q.sites), list(q.notSites), list(q.words)].join('|')
+}
+
+/**
+ * Can this query bring anything an earlier one did not? Not when it has the same words (another order, another way to spell the same
+ * name, a plain word on top), and not when it only narrows a query that nothing on the page fitted. A new fact, another part of the
+ * name or other sites make it a new question. `nameText`: the text of the name facts, by id.
+ */
+export function webAddsNothing(q: WebQuery, earlier: readonly { query: WebQuery; empty: boolean }[], nameText: (id: string) => string | null): boolean {
+  const words = (x: WebQuery) => normalizeText(spellName(nameText(x.name) ?? '', x.spelling) ?? '').split(' ').filter(Boolean)
+  const within = (a: readonly string[], b: readonly string[]) => a.every((x) => b.includes(x))
+  const same = (a: readonly string[], b: readonly string[]) => within(a, b) && within(b, a)
+  /** One of one is that one. */
+  const plain = (x: WebQuery) => (x.any.length === 1 ? { ...x, all: [...x.all, ...x.any], any: [] } : x)
+  const mine = words(q)
+  q = plain(q)
+  return earlier.some(({ query, empty }) => {
+    const p = plain(query)
+    const theirs = words(p)
+    if (!mine.length || !theirs.length) return false
+    if (same(theirs, mine) && same(p.all, q.all) && same(p.any, q.any) && same(p.sites, q.sites) && same(p.notSites, q.notSites)) return true
+    // The open web says little about one site: a query with `site:` after it is a new one.
+    const sites = p.sites.length ? q.sites.length > 0 && within(q.sites, p.sites) : !q.sites.length
+    const any = !p.any.length || q.all.some((x) => p.any.includes(x)) || (q.any.length > 0 && within(q.any, p.any))
+    return empty && within(theirs, mine) && within(p.all, q.all) && any && sites && within(p.notSites, q.notSites)
+  })
 }
 
 /** The site id under which the jobs of all engines run, so that only one web search is out at a time. */

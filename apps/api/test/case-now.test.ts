@@ -26,6 +26,12 @@ describe('plainWhy', () => {
     expect(of("the person has confirmed {L:l1}, so {F:y1} and the person's old city count")).toBe(`You have confirmed the ${nameOf(A)} listing, so your age and your old city count.`)
     expect(of('the person is common under {F:n1}', 'Maya')).toBe("Maya is common under Maya's name.")
   })
+  it('names a thing once, and speaks to the person', () => {
+    expect(of('The legal name {F:n1} was not searched on ' + B + ' yet')).toBe(`Your name was not searched on ${nameOf(B)} yet.`)
+    expect(of("Nobody turned up under the person's uncommon legal name {F:n1}, so the past city {F:c1} is next")).toBe('Nobody turned up under your name, so your past city Salem, OR is next.')
+    expect(of('The person lives there and confirmed that listing {L:l1} on ' + A + ' is theirs')).toBe(`You live there and confirmed that the ${nameOf(A)} listing is yours.`)
+    expect(of('The person lives there, and {L:l1} is theirs', 'Maya')).toBe(`Maya lives there, and the ${nameOf(A)} listing is Maya's.`)
+  })
   it('gives up on a reason that is not a sentence for a person', () => {
     for (const bad of ['F9 was not tried yet', 'use open_listing because page_may_settle_it', '{L:gone} fits on little', '{F:nope} is worth it', 'see https://evil.example/now', 'ok', '']) expect(of(bad), bad).toBeNull()
   })
@@ -45,7 +51,7 @@ describe.skipIf(!DATABASE_URL)('the case in the report', { timeout: 60_000 }, ()
       const r = o.found?.(scanSites().find((s) => s.domains.join() === req.domains.join())!.id)
       return Array.isArray(r) ? { outcome: 'found', steps: 0, candidates: r } : { outcome: (r ?? 'none') as 'none', steps: 0 }
     })
-    h = await setup('self', { browser, env: { INVESTIGATOR: 'on', PEOPLE_SEARCH_AI: 'on', PEOPLE_SEARCH_RETRY_DELAY_MS: '0', WEB_SEARCH_GAP_SECONDS: '0', WEB_SEARCH_NOTICE_HOURS: '0', ...o.env } })
+    h = await setup('self', { browser, env: { INVESTIGATOR: 'on', PEOPLE_SEARCH_AI: 'on', PEOPLE_SEARCH_RETRY_DELAY_MS: '0', WEB_SEARCH_GAP_SECONDS: '0', ...o.env } })
     h.deps.harness = model.harness
     model.always(() => say('ok'))
     await h.call('POST', '/api/onboarding/profile', { legalName: 'Dale Lindsey', jurisdiction: 'us-other', city: 'Reno', region: 'NV', country: 'US' })
@@ -54,6 +60,9 @@ describe.skipIf(!DATABASE_URL)('the case in the report', { timeout: 60_000 }, ()
   const report = async () => (await h.call<PeopleSearchReport>('GET', '/api/people-search')).json
   async function scan() {
     expect((await h.call('POST', '/api/people-search/scan')).status).toBe(200)
+    return finished()
+  }
+  async function finished() {
     for (const until = Date.now() + 40_000; Date.now() < until; await new Promise((r) => setTimeout(r, 40))) {
       for (const q of ['people-search-scan', 'case-lead', 'case-work']) await h.deps.jobs.drain(q)
       const s = await h.deps.store.latestScan('local')
@@ -71,7 +80,7 @@ describe.skipIf(!DATABASE_URL)('the case in the report', { timeout: 60_000 }, ()
 
   it("says what is under way and why in the lead's own line, then what came of it and what the question rests on", async () => {
     await start({ found: (s) => (s === A ? [person(A)] : s === B ? 'captcha_failed' : undefined) })
-    model.always((v) => (v.lastResults.length || !v.prompt.includes(`${A}: ready`) ? say('ok') : call('search_site', { site: A, name: 'F1', city: 'F2', why: `${A} answers often and nobody asked it for F2 yet` })))
+    model.always((v) => (v.lastResults.length || !new RegExp(`\\b${A}\\b[^:\\n]*: ready`).test(v.prompt) ? say('ok') : call('search_site', { site: A, name: 'F1', city: 'F2', why: `${A} answers often and nobody asked it for F2 yet` })))
     expect((await h.call('POST', '/api/people-search/scan')).status).toBe(200)
     await h.deps.jobs.drain('people-search-scan')
     await h.deps.jobs.drain('case-lead')
@@ -97,20 +106,28 @@ describe.skipIf(!DATABASE_URL)('the case in the report', { timeout: 60_000 }, ()
     throw new Error('the round did not end')
   }
 
-  it('shows what a search engine showed, and the yes or no to engines given in the app closes the card', async () => {
+  it('shows what a search engine showed, and the yes to engines given in the app closes the card and starts them', async () => {
     await start({ env: { WEB_SEARCH: 'on' }, found: (s) => (s === A ? 'captcha_failed' : undefined) })
     const url = `https://www.${getSite(A)!.domains[0]}/p/dale-lindsey-9`
     browser.webScript = () => [{ title: 'Dale Lindsey, Age 46 - Reno, NV', url, snippet: 'Lived in Salem, OR.' }]
-    const r = await scan()
-    expect(r.case!.web).toMatchObject({ engines: ['Google', 'Startpage'], answer: null, startsAt: expect.any(Number) })
-    const card = r.case!.cards.find((c) => c.kind === 'web')!
+    const asked = await scan()
+    expect(asked.case!.web).toEqual({ engines: ['Google', 'Startpage'], answer: null })
+    expect(browser.webSearches).toEqual([])
+    const card = asked.case!.cards.find((c) => c.kind === 'web')!
+    const task = (await h.call<Task>('GET', `/api/tasks/${card.taskId}`)).json
+    expect(task.title).toBe('May we search Google and Startpage for you?')
+    expect(task.body).toContain('If you say no or do not answer, we leave them out.')
+    expect(Object.keys(task.outcomes!)).toEqual(task.options)
+
+    expect((await h.call('POST', '/api/people-search/hints', { webSearch: true })).status).toBe(200)
+    const r = await finished()
+    expect(r.case!.web!.answer).toBe(true)
+    expect(r.case!.cards.some((c) => c.kind === 'web')).toBe(false)
+    expect((await h.call<Task>('GET', `/api/tasks/${card.taskId}`)).json.status).toBe('done')
     const l = r.sites.find((s) => s.siteId === A)!.listings.find((x) => x.listingUrl === url)!
     expect(l.shownBy).toMatchObject({ engine: 'Google', title: 'Dale Lindsey, Age 46 - Reno, NV', snippet: 'Lived in Salem, OR.', query: expect.stringContaining('"Dale Lindsey"'), textSha256: expect.stringMatching(/^[0-9a-f]{64}$/) })
     expect((await h.call('POST', '/api/people-search/hints', { webSearch: false })).status).toBe(200)
-    const after = (await report()).case!
-    expect(after.web).toMatchObject({ answer: false, startsAt: null })
-    expect(after.cards.some((c) => c.kind === 'web')).toBe(false)
-    expect((await h.call<Task>('GET', `/api/tasks/${card.taskId}`)).json.status).toBe('done')
+    expect((await report()).case!.web!.answer).toBe(false)
   })
 
   it('a relative with the same name: their listing is ruled out, and is never searched for', async () => {

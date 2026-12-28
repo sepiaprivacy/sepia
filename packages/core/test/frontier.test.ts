@@ -116,6 +116,18 @@ describe('which listings are open', () => {
     expect(why(f, 'ask_person')).toEqual(['question_open'])
   })
 
+  it('a page is read before the question, for the names and places on it, while it can be read', () => {
+    const c = theCase({ readFirst: true, searches: [searched('a')], listings: [listing('L1', 'a', { missing: [ANSWER] })] })
+    const [open] = frontier(c).open
+    expect(lines(frontier(c))).toEqual(['open_listing L1: page_may_show_more'])
+    expect(lines(frontier({ ...c, taken: new Set([open!.key]) }))).toEqual([])
+    expect(lines(frontier({ ...c, taken: new Set([open!.key]), dropped: new Set([open!.key]) }))).toEqual(['ask_person L1: only_person_can_say'])
+    for (const o of [{ pageRead: true }, { openFailures: 3, lastOpenAt: NOW }, { awayUntil: NOW + DAY }]) expect(lines(frontier({ ...c, listings: [{ ...c.listings[0]!, ...o }] }))).toEqual(['ask_person L1: only_person_can_say'])
+    expect(lines(frontier({ ...c, searches: [search('a', 'refused', 1)] }))[0]).toBe('ask_person L1: only_person_can_say')
+    // Never more visits for this than there are questions.
+    expect(frontier({ ...c, listings: [1, 2, 3].map((n) => listing(`L${n}`, 'a', { missing: [ANSWER], score: n })) }, { openQuestions: 2 }).open.map((d) => d.listingId)).toEqual(['L3', 'L2'])
+  })
+
   it('only a few questions wait at once', () => {
     const f = frontier(theCase({ searches: [searched('a')], listings: [listing('open', 'a', { question: 'open', missing: [ANSWER] }), ...[1, 2, 3].map((n) => listing(`L${n}`, 'a', { missing: [ANSWER], score: n }))] }), { openQuestions: 3 })
     expect(f.open.map((d) => d.listingId)).toEqual(['L3', 'L2'])

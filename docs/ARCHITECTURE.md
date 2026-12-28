@@ -477,7 +477,8 @@ money that removal does not need ([spend-limits.md](spend-limits.md#how-often-a-
   - *The lead* (`packages/agent/src/lead.ts`) sees ids and gaps (`case-file.ts` `toView`): "L4 on that site: city agrees, age
     missing". Never a name, an age, a place, an address or page text. It may search a site, compose a web search, open a
     listing, have a doubtful one checked afresh, ask the person, drop a direction, or say that nothing is left. It does not
-    have to follow the default order.
+    have to follow the default order. A line of the case says what can be done with it, so that the lead need not find out by being refused:
+    what a site takes, whether it had its searches, when a listing's next look is planned, what is running. `look` answers in full only when a job ended.
   - *Code decides* what is allowed (`desk` in case-work.ts): sites of the round, facts of the case, one visit per site, no
     repeats, numbers, money, time. A refused job is written down with why and the lead is told. Five refusals end a waking. The
     lead can drop only what leaves no gap in the report, and a round ends early only when every site was asked and every
@@ -485,6 +486,8 @@ money that removal does not need ([spend-limits.md](spend-limits.md#how-often-a-
   - *The checker* (`verifier.ts`) reads the saved page in a run of its own: the page and the name, not who asked or why. A
     value counts only when it stands in the page's main text. Then code judges. "Somebody else" and "several people" delete a listing
     only when plain code reads the same on the page; else the person is asked. Another name needs a line that says so and is never a relative's.
+  - *Page before question:* a listing's own page is read once before the person is asked (`readFirst` in `core.frontier()`), also when it
+    cannot change the verdict. A name on it that proves nothing yet is searched again on that site once the person said yes (`askedTooEarly`).
   - *Default order:* without a lead (a free audit, no model, a model that fails three times, or the money for it used up) the
     open directions of `core.frontier()` are worked through in its order, so a round never depends on a model.
   - *Following facts:* a city or name that only a listing of theirs shows is a `lead` and may start a search. It helps to
@@ -511,7 +514,7 @@ money that removal does not need ([spend-limits.md](spend-limits.md#how-often-a-
   - *What the person sees* (`case-now.ts`, `case` in `GET /api/people-search`, null where the investigator is off): the running step, those that wait,
     those planned for a day, the last finished ones with their result, the open cards, and their answer about search engines. Fixed
     sentences filled with the person's own details. The lead's reason is the one text of a model's. It is kept with ids in brackets
-    (`keepWhy`), which are written out when it is shown (`plainWhy`). One with machine words or an unknown id gives way to the step's fixed reason.
+    (`keepWhy`), which are written out when it is shown (`plainWhy`), without the kind the lead put before them. One with machine words, an unknown id or a doubled word gives way to the step's fixed reason.
     The screen is `apps/app/app/people-search.tsx` with `src/case/`; what it says is worked out in `src/lib/case.ts`.
   - *Letters* are not the lead's to hold back: they start with the signature, in agent turns, whatever the case is doing. A turn
     of somebody whose case is on leaves people-search listings alone (`Turn.caseWork`).
@@ -537,9 +540,9 @@ money that removal does not need ([spend-limits.md](spend-limits.md#how-often-a-
     or "gone".
   - *What is kept:* result pages and the strangers on them go when the round ends. Domains that look like people-search sites
     we do not know are kept for staff (`unknown_sites`, the panel's Sites page): the domain alone, and none with a name in it.
-  - *Consent:* the person gets a card before the first search and `WEB_SEARCH_NOTICE_HOURS` to say no. When the round is over by the time engines may be
-    asked, a short one follows for them (`webFollowUp`), and a ready search is not handed to the person before that. A "no" holds until
-    they change it. The privacy policy names the engines when the site is built with `PUBLIC_WEB_SEARCH_ENGINES`.
+  - *Consent:* only an explicit yes starts it (`webStanding`): on the card that names the engines, or in the person's details. No answer counts as no, without a
+    time limit. When the yes comes after the round, a short one follows for the engines (`webFollowUp`), and a ready search is handed to the person only after that. The
+    answer can be changed at any time, and is read again right before each query. The privacy policy names the engines when the site is built with `PUBLIC_WEB_SEARCH_ENGINES`.
 - **Who may be searched** (`apps/api/src/identity.ts`): the account holder, and dependents an adult vouched for (the
   statement stored is always the server's own text, `contracts ATTESTATION_TEXT`, encrypted; the client only says
   which version it showed, and another version is refused). The legal name locks once the authorization is signed; changing it takes

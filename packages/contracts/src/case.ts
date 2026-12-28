@@ -123,10 +123,10 @@ export interface CaseNow {
   done: CaseStep[]
   cards: CaseCard[]
   /**
-   * Search engines, where they may be asked at all. `answer`: the person's own yes or no. `startsAt`: without an answer
-   * they are asked from then on. Null: not used here.
+   * Search engines, where they may be asked at all. `answer`: the person's own yes or no; null, not answered, counts as no.
+   * Null: not used here.
    */
-  web: { engines: string[]; answer: boolean | null; startsAt: number | null } | null
+  web: { engines: string[]; answer: boolean | null } | null
 }
 
 // ───────────── the browser service: one page as proof ─────────────

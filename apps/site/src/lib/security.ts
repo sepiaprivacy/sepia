@@ -88,8 +88,8 @@ export const recipients: { who: string; gets: string; why: string }[] = [
     ? [
         {
           who: `Search engines: ${WEB_SEARCH_ENGINES.join(' and ')}`,
-          gets: 'The words of a search: your name and, where it helps, your cities, your age and the names of relatives you gave us. Not that the search is for you, and never a phone number or an email address.',
-          why: 'They show pages about you on sites that do not let our browser in. You are told before the first search and can say no.',
+          gets: 'The words of a search: your name, or another name you have used, and, where it helps, your cities, your age and the names of relatives you gave us. Not that the search is for you, and never a phone number or an email address.',
+          why: 'They show pages about you on sites that do not let our browser in. We search there only if you say yes, and you can change your answer at any time.',
         },
       ]
     : []),

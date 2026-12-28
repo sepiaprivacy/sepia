@@ -6,7 +6,7 @@ import type { CaseNow, ListingNeeds, ListingStatus } from '@sepia/contracts'
 import { api, queryKeys, useAuditOnly, usePeopleSearch, type PeopleSearchListing, type PeopleSearchReport, type PeopleSearchSiteRow } from '../src/api'
 import { useBilling } from '../src/billing/useBilling'
 import { useStanding } from '../src/billing/useStanding'
-import { CaseCards, RightNow, SearchEngines } from '../src/case/Now'
+import { CaseCards, RightNow } from '../src/case/Now'
 import { EngineProof, IsThisYou, ListingAnswer, RemovalProgress } from '../src/case/listing'
 import { LinkRow, useOpenLink } from '../src/components/Linked'
 import { config } from '../src/lib/config'
@@ -214,7 +214,6 @@ export default function PeopleSearchScreen() {
               ) : null}
 
               {adding ? null : <Details focus={null} />}
-              {now?.web ? <SearchEngines web={now.web} /> : null}
             </>
           ) : null}
         </Screen>

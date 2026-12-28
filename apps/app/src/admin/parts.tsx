@@ -1,73 +1,69 @@
-import { isValidElement, useEffect, useId, useRef, useState, type MouseEvent, type ReactNode } from 'react'
+import { useEffect, useId, useRef, useState, type MouseEvent, type ReactNode } from 'react'
 import { router } from 'expo-router'
 import { keepPreviousData, useInfiniteQuery, useQuery, useQueryClient, type InfiniteData, type QueryClient, type UseInfiniteQueryResult, type UseQueryResult } from '@tanstack/react-query'
 import { ApiError } from '../api/types'
-import { Button, Chip, ErrorState, Loading } from '../components/ui'
-import { relative } from '../lib/format'
-import { useLayout } from '../theme/ThemeProvider'
 import { DOOR } from './access'
-import type { brokenSince } from './sites'
-import { share, TREND, utc, type Said } from './words'
+import { admin } from './client'
+import type { Said } from './say'
+import { byDay, type Line, type Piece } from './timeline'
+import { ago, clock, day, nf, startOfDay } from './words'
 
-// The panel's own parts. It runs in a browser only, so a table is a table and a link is a link: the browser and a screen reader
-// know what to do with them. Colours, type and buttons are the app's (style.ts).
+// The panel's own parts. It runs in a browser only, so a link is a link, a button a button and a dialog a dialog. Colours and
+// type are the app's (style.ts).
 
 /** A link inside the panel. A plain press stays in this tab; everything else is the browser's. */
-export function A({ to, children, className, current, label }: { to: string; children: ReactNode; className?: string; current?: boolean; label?: string }) {
+export function A({ to, children, className, current }: { to: string; children: ReactNode; className?: string; current?: boolean }) {
   const press = (e: MouseEvent) => {
     if (e.defaultPrevented || e.button || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return
     e.preventDefault()
     router.push(to as never)
   }
   return (
-    <a href={to} onClick={press} className={className} aria-current={current ? 'page' : undefined} aria-label={label}>
+    <a href={to} onClick={press} className={className} aria-current={current ? 'page' : undefined}>
       {children}
     </a>
   )
 }
+/** Another site, in a tab of its own that is not told where it was opened from. */
+export const Out = ({ href, children }: { href: string; children?: ReactNode }) =>
+  /^https?:\/\//.test(href) ? (
+    <a href={href} target="_blank" rel="noopener noreferrer">
+      {children ?? href.replace(/^https?:\/\/(www\.)?/, '').replace(/\/$/, '')}
+      <span className="unseen"> (opens in a new tab)</span>
+    </a>
+  ) : (
+    <>{children ?? href}</>
+  )
 
 export const siteAt = (key: string) => `/admin/sites/${encodeURIComponent(key)}`
 export const customerAt = (n: number) => `/admin/customers/${n}`
-export const CustomerLink = ({ n }: { n: number | null }) => (n === null ? <None /> : <A to={customerAt(n)} label={`Customer ${n}`}>{n}</A>)
 
-/** Nothing to show here. Read out as "none" and not as a dash. */
-export const None = () => (
-  <span className="quiet">
-    <span aria-hidden>–</span>
-    <span className="unseen">none</span>
-  </span>
-)
-
-/** How long ago, with the time in UTC when it is pointed at. */
-export function When({ at, never = 'Never' }: { at: number | null; never?: string }) {
-  if (at === null) return <span className="quiet">{never}</span>
+export function Button({ children, onPress, kind = 'plain', busy, disabled, type = 'button' }: { children: ReactNode; onPress?: () => void; /** `main`: filled. `plain`: outlined. `text`: a quiet one among text. */ kind?: 'main' | 'plain' | 'text'; busy?: boolean; disabled?: boolean; type?: 'button' | 'submit' }) {
   return (
-    <time dateTime={new Date(at).toISOString()} title={`${utc(at)} UTC`}>
-      {relative(at)}
-    </time>
+    <button type={type} className={`btn ${kind}`} onClick={busy ? undefined : onPress} disabled={disabled} aria-disabled={busy || undefined} aria-busy={busy || undefined}>
+      {children}
+    </button>
   )
 }
-export const Exactly = ({ at }: { at: number }) => <time dateTime={new Date(at).toISOString()} className="num">{utc(at)}</time>
 
-export const State = ({ is }: { is: Said }) => (
-  <div className="state">
-    <Chip label={is.label} tone={is.tone} />
-  </div>
-)
-/** Since when a site is broken (sites.ts `brokenSince`). */
-export const Since = ({ is }: { is: ReturnType<typeof brokenSince> }) =>
-  is ? (
+/** Copies instructions, for whoever, or whatever, looks after the server. */
+export function Copy({ text, label }: { text: string; label: string }) {
+  const [said, setSaid] = useState('')
+  const copy = () => navigator.clipboard.writeText(text).then(() => setSaid('Copied. Paste it to Claude, or to whoever runs the server.'), () => setSaid(text))
+  return (
     <>
-      <When at={is.at} never="On and off" />
-      {is.optOut ? <div className="quiet small">Opt-out form</div> : null}
+      <Button kind="text" onPress={() => void copy()}>
+        {label}
+      </Button>{' '}
+      <span role="status" className="quiet copied">
+        {said}
+      </span>
     </>
-  ) : (
-    <None />
   )
-export const Trend = ({ is }: { is: keyof typeof TREND | null }) => (is ? <span className="num">{TREND[is]}</span> : <None />)
+}
 
-/** The head of a page: its name, what belongs beside it, and one quiet line. */
-export function Head({ title, note, right, children }: { title: string; note?: ReactNode; right?: ReactNode; children?: ReactNode }) {
+/** The answer on ink, and below it on paper what supports it. `title` names the tab. */
+export function Page({ title, said, actions, children }: { title: string; /** null: not known yet. */ said: Said | null; actions?: ReactNode; children?: ReactNode }) {
   useEffect(() => {
     // After the router, which puts the route's own title there.
     const t = setTimeout(() => {
@@ -76,143 +72,81 @@ export function Head({ title, note, right, children }: { title: string; note?: R
     return () => clearTimeout(t)
   }, [title])
   return (
-    <header className="head">
-      <div>
-        <h1>{title}</h1>
-        {note ? <p className="quiet">{note}</p> : null}
-        {children}
-      </div>
-      {right ? <div className="actions">{right}</div> : null}
-    </header>
+    <>
+      <header className="top">
+        <div className="wrap">
+          <h1 tabIndex={-1} className={said ? undefined : 'waiting'}>{said ? said.lead : title}</h1>
+          {said?.more ? <p>{said.more}</p> : null}
+          {actions ? <div className="row">{actions}</div> : null}
+        </div>
+      </header>
+      <div className="wrap body">{children}</div>
+    </>
   )
 }
 
-export function Part({ title, note, right, children }: { title: string; note?: ReactNode; right?: ReactNode; children: ReactNode }) {
+export function Section({ title, note, children }: { title: string; note?: ReactNode; children: ReactNode }) {
   const id = useId()
   return (
-    <section aria-labelledby={id} className="part">
-      <div className="part-head">
-        <h2 id={id}>{title}</h2>
-        {right}
-      </div>
-      {note ? <p className="quiet small">{note}</p> : null}
+    <section aria-labelledby={id}>
+      <h2 id={id}>{title}</h2>
+      {note ? <p className="quiet note">{note}</p> : null}
       {children}
     </section>
   )
 }
 
-export interface Col<T> {
-  head: string
-  cell: (row: T) => ReactNode
-  /** Set to the right, in figures of one width. */
-  num?: boolean
-}
+/** Something there is little reason to look at, closed until it is asked for. */
+export const Fold = ({ title, open, children }: { title: string; open?: boolean; children: ReactNode }) => (
+  <details open={open}>
+    <summary>{title}</summary>
+    <div>{children}</div>
+  </details>
+)
 
-/** A table where there is room for one, and below that a list with every value beside its name. The first column names the row. */
-export function Table<T>({ name, cols, rows, id, empty }: { name: string; cols: readonly Col<T>[]; rows: readonly T[]; id: (row: T, i: number) => string | number; empty: string }) {
-  const { wide } = useLayout()
-  if (!rows.length) return <p className="quiet">{empty}</p>
-  const [first, ...rest] = cols
-  if (!wide) {
-    return (
-      <ul className="stack" aria-label={name}>
-        {rows.map((r, i) => (
-          <li key={id(r, i)}>
-            <div className="stack-name">{first!.cell(r)}</div>
-            <dl>
-              {rest.map((c) => {
-                const v = c.cell(r)
-                // Without columns to keep in line, a value that is not there needs no place.
-                return isValidElement(v) && v.type === None ? null : (
-                  <div key={c.head}>
-                    <dt>{c.head}</dt>
-                    <dd>{v}</dd>
-                  </div>
-                )
-              })}
-            </dl>
+/** Text with its links in it. */
+export const Say = ({ of }: { of: readonly Piece[] }) => (
+  <>{of.map((p, i) => (typeof p === 'string' ? p : 'customer' in p ? <A key={i} to={customerAt(p.customer)}>{p.bare ? p.customer : `customer ${p.customer}`}</A> : <A key={i} to={siteAt(p.site)}>{p.name}</A>))}</>
+)
+
+/** What happened, by day in the reader's own time, the newest first. */
+export function Timeline({ lines, first = Infinity }: { lines: readonly Line[]; /** Show so many, and the rest on a press. */ first?: number }) {
+  const [all, setAll] = useState(false)
+  // Two more are not worth a press.
+  const shown = all || lines.length <= first + 2 ? lines : lines.slice(0, first)
+  return (
+    <>
+      <ol className="days">
+        {byDay(shown).map((d) => (
+          <li key={d.day}>
+            <h3>{day(d.day)}</h3>
+            <ul>
+              {d.lines.map((l, i) => (
+                <li key={i}>
+                  <time dateTime={new Date(l.at).toISOString()} title={ago(l.at)}>
+                    {clock(l.at)}
+                  </time>
+                  <p>
+                    <Say of={l.say} />
+                    {l.note ? <span className="quiet"> {l.note}</span> : null}
+                  </p>
+                </li>
+              ))}
+            </ul>
           </li>
         ))}
-      </ul>
-    )
-  }
-  return (
-    <div className="table">
-      <table>
-        <caption className="unseen">{name}</caption>
-        <thead>
-          <tr>
-            {cols.map((c) => (
-              <th key={c.head} scope="col" className={c.num ? 'num' : undefined}>
-                {c.head}
-              </th>
-            ))}
-          </tr>
-        </thead>
-        <tbody>
-          {rows.map((r, i) => (
-            <tr key={id(r, i)}>
-              <th scope="row">{first!.cell(r)}</th>
-              {rest.map((c) => (
-                <td key={c.head} className={c.num ? 'num' : undefined}>
-                  {c.cell(r)}
-                </td>
-              ))}
-            </tr>
-          ))}
-        </tbody>
-      </table>
-    </div>
+      </ol>
+      {shown.length < lines.length ? <Button kind="text" onPress={() => setAll(true)}>Show {nf(lines.length - shown.length)} more</Button> : null}
+    </>
   )
 }
 
-export function Facts({ items }: { items: readonly (readonly [string, ReactNode] | null)[] }) {
-  return (
-    <dl className="facts">
-      {items.map((x) =>
-        x ? (
-          <div key={x[0]}>
-            <dt>{x[0]}</dt>
-            <dd>{x[1]}</dd>
-          </div>
-        ) : null,
-      )}
-    </dl>
-  )
-}
-
-/** How much of a limit is used. The words beside it say the same. */
-export function Bar({ used, of, label }: { used: number; of: number; label: string }) {
-  const pct = share(used, of)
-  return (
-    <div className="bar" role="meter" aria-label={label} aria-valuemin={0} aria-valuemax={100} aria-valuenow={pct} aria-valuetext={`${pct}%`}>
-      <div style={{ width: `${pct}%` }} data-full={pct >= 80 || undefined} />
-    </div>
-  )
-}
-
-export function Choose<T extends string>({ label, value, options, all, onChange }: { label: string; value: string; options: readonly { id: T; label: string }[]; /** The words for "no filter". */ all?: string; onChange: (v: string) => void }) {
-  return (
-    <label className="field">
-      <span>{label}</span>
-      <select value={value} onChange={(e) => onChange(e.target.value)}>
-        {all ? <option value="">{all}</option> : null}
-        {options.map((o) => (
-          <option key={o.id} value={o.id}>
-            {o.label}
-          </option>
-        ))}
-      </select>
-    </label>
-  )
-}
-
-/** A field that filters while somebody types, a moment after the last key. */
-export function Find({ label, value, onChange, type = 'search', placeholder, digits }: { label: string; value: string; onChange: (v: string) => void; type?: 'search' | 'date'; placeholder?: string; /** A customer's number. */ digits?: boolean }) {
+/** A field that searches while somebody types, a moment after the last key. */
+export function Find({ label, value, onChange, placeholder, digits }: { label: string; value: string; onChange: (v: string) => void; placeholder?: string; /** A customer's number. */ digits?: boolean }) {
   const [text, setText] = useState(value)
   const said = useRef(value)
   useEffect(() => {
-    // Changed from outside: a filter was cleared, or the browser's way back.
+    // Changed from outside: a link, or the browser's way back.
     if (value !== said.current) {
       said.current = value
       setText(value)
@@ -228,13 +162,19 @@ export function Find({ label, value, onChange, type = 'search', placeholder, dig
     }, 250)
     return () => clearTimeout(t)
   }, [text])
-  return (
-    <label className="field">
-      <span>{label}</span>
-      <input type={type} value={text} placeholder={placeholder} inputMode={digits ? 'numeric' : undefined} autoComplete="off" maxLength={digits ? 9 : 100} onChange={(e) => setText(digits ? e.target.value.replace(/\D/g, '').replace(/^0+/, '') : e.target.value)} />
-    </label>
-  )
+  return <input className="find" type="search" aria-label={label} placeholder={placeholder ?? label} value={text} inputMode={digits ? 'numeric' : undefined} autoComplete="off" maxLength={digits ? 9 : 100} onChange={(e) => setText(digits ? e.target.value.replace(/\D/g, '').replace(/^0+/, '') : e.target.value)} />
 }
+
+/** One of a few ways to look at a list. */
+export const Views = ({ label, now, views, onPick }: { label: string; now: string; views: readonly { id: string; label: string }[]; onPick: (id: string) => void }) => (
+  <div className="views" role="group" aria-label={label}>
+    {views.map((v) => (
+      <button key={v.id} type="button" aria-pressed={v.id === now} onClick={() => onPick(v.id)}>
+        {v.label}
+      </button>
+    ))}
+  </div>
+)
 
 /** When the server says the panel is closed to this person, the door is asked again (Entry.web.tsx). */
 const asking = <T,>(qc: QueryClient, ask: () => Promise<T>): Promise<T> =>
@@ -256,25 +196,23 @@ export function useAdmin<T>(key: readonly unknown[], ask: () => Promise<T>, opts
   })
 }
 
+/** Today's figures and the health check. Sites asks too, whether our browser is up. */
+export const useOverview = () => useAdmin(['overview'], () => admin.overview(startOfDay(Date.now())), { every: 60_000 })
+
 type Pages<T> = UseInfiniteQueryResult<InfiniteData<T, string | undefined>>
-/** A log: a page of lines at a time, the older ones when asked for. */
-export function usePages<T extends { next: string | null }>(key: readonly unknown[], ask: (cursor?: string) => Promise<T>): Pages<T> {
+/** A page of lines at a time, the older ones when asked for. */
+export function usePages<T extends { next: string | null }>(key: readonly unknown[], ask: (cursor?: string) => Promise<T>, enabled: boolean): Pages<T> {
   const qc = useQueryClient()
-  return useInfiniteQuery({ queryKey: ['admin', ...key], queryFn: ({ pageParam }) => asking(qc, () => ask(pageParam)), initialPageParam: undefined as string | undefined, getNextPageParam: (last) => last.next ?? undefined, placeholderData: keepPreviousData })
-}
-export const LoadedPages = <T,>({ q, children }: { q: Pages<T>; children: (pages: T[]) => ReactNode }) => <Loaded q={q}>{(d) => children(d.pages)}</Loaded>
-
-/** What stands in for a page until its answer is there. */
-export function Loaded<T>({ q, children }: { q: Pick<UseQueryResult<T>, 'data' | 'error' | 'refetch'>; children: (data: T) => ReactNode }) {
-  if (q.data !== undefined) {
-    return (
-      <>
-        {q.error ? <ErrorState error={q.error} onRetry={() => void q.refetch()} /> : null}
-        {children(q.data)}
-      </>
-    )
-  }
-  return q.error ? <ErrorState error={q.error} onRetry={() => void q.refetch()} /> : <Loading />
+  return useInfiniteQuery({ queryKey: ['admin', ...key], queryFn: ({ pageParam }) => asking(qc, () => ask(pageParam)), initialPageParam: undefined as string | undefined, getNextPageParam: (last) => last.next ?? undefined, placeholderData: keepPreviousData, enabled })
 }
 
-export const More = ({ label = 'Show older', busy, onPress }: { label?: string; busy: boolean; onPress: () => void }) => <Button label={label} variant="secondary" size="sm" loading={busy} onPress={onPress} style={{ alignSelf: 'flex-start' }} />
+/** What went wrong, and a way to try again. Empty while nothing did. */
+export const Trouble = ({ q }: { q: Pick<UseQueryResult, 'error' | 'refetch' | 'isFetching'> }) =>
+  q.error ? (
+    <div className="row" role="alert">
+      <p className="bad">{q.error.message || 'The server did not answer.'}</p>
+      <Button busy={q.isFetching} onPress={() => void q.refetch()}>
+        Try again
+      </Button>
+    </div>
+  ) : null

@@ -2,14 +2,14 @@
 
 import { describe, expect, it } from 'vitest'
 import type { PageLine } from '@sepia/contracts'
-import { checkedFacts, givesOrders, refuseHostedSearch, renderCase, runLead, verifyPage, type CaseView, type LeadAction, type LeadDesk } from '../src/index.ts'
+import { checkedFacts, givesOrders, refuseHostedSearch, renderCase, runLead, shortWhy, verifyPage, type CaseView, type LeadAction, type LeadDesk } from '../src/index.ts'
 import { createPiHarness } from '../src/harness.ts'
 import { call, calls, say, scriptedModel } from '../src/testing/index.ts'
 
 const view: CaseView = {
   name: 'common',
   facts: [{ id: 'F1', kind: 'name', role: 'legal', standing: 'given', seenOn: [] }, { id: 'F2', kind: 'city', role: 'past', standing: 'lead', seenOn: ['radaris'] }],
-  sites: [{ id: 'radaris', state: 'searched', answers: 'often', searches: ['F1: found'] }, { id: 'spokeo', state: 'turned_away', answers: 'rarely', searches: [] }],
+  sites: [{ id: 'radaris', state: 'searched', takes: 'name_and_city', answers: 'often', searches: ['F1 found somebody'] }, { id: 'spokeo', state: 'turned_away', takes: 'name', answers: 'rarely', searches: [] }],
   listings: [{ id: 'L1', siteId: 'radaris', state: 'possible', agrees: ['name', 'current_city'], conflicts: [], missing: ['age'], seen: 'on_the_site', opened: 0, removal: null }],
   open: [{ id: 'D1', kind: 'open_listing', reason: 'page_may_settle_it', siteId: 'radaris', nameId: null, cityId: null, listingId: 'L1' }],
   running: [],
@@ -17,7 +17,7 @@ const view: CaseView = {
   web: { state: 'on', left: 5, engines: [{ name: 'Google', state: 'resting' }, { name: 'Startpage', state: 'ready' }] },
   removal: 'on', left: { jobs: 20, questions: 5 },
 }
-function desk(answer: (a: LeadAction, n: number) => { ok: boolean; said: string } = () => ({ ok: true, said: 'Handed out.' })): LeadDesk & { acts: LeadAction[] } {
+function desk(answer: (a: LeadAction, n: number) => Awaited<ReturnType<LeadDesk['act']>> = () => ({ ok: true, said: 'Handed out.' })): LeadDesk & { acts: LeadAction[] } {
   const acts: LeadAction[] = []
   return { acts, view: async () => view, act: async (a) => (acts.push(a), answer(a, acts.length)) }
 }
@@ -73,6 +73,39 @@ describe('the lead', () => {
     m.queue(call('finish', { why: 'nothing left to try' }), call('finish', { why: 'nothing left to try now' }), call('search_site', { site: 'x', name: 'F1', why: 'after the end of it' }))
     const r = await run(m, d)
     expect([r.finished, r.sent, d.acts.length, m.pending()]).toEqual([true, 0, 2, 1])
+  })
+
+  it('a finish while its jobs run is a waking that rests, not a refusal and not the end of the round', async () => {
+    const m = scriptedModel()
+    const d = desk((a) => (a.do === 'finish' ? { ok: true, said: '1 job still runs.', then: 'rest' } : { ok: true, said: 'Handed out.' }))
+    m.queue(calls(['search_site', { site: 'x', name: 'F1', why: 'never searched so far' }], ['finish', { why: 'nothing left to try' }]), call('search_site', { site: 'y', name: 'F1', why: 'never searched so far' }))
+    expect(await run(m, d)).toMatchObject({ sent: 1, refused: 0, finished: false, stop: 'done' })
+    expect([d.acts.length, m.requests.length]).toEqual([2, 1])
+  })
+
+  it('a long reason is cut and an id is found among words: the step itself was right', async () => {
+    const m = scriptedModel()
+    const d = desk((a) => (a.do === 'wait' ? { ok: true, said: 'Nothing to put off.', then: 'noted' } : { ok: true, said: 'Handed out.' }))
+    m.queue(calls(['wait', { direction: 'L1, until the site has worked on it', days: 30, why }], ['open_listing', { listing: 'L1', why: `L1 fits on the name and the city. ${'Its page may say more. '.repeat(20)}` }]), say('ok'))
+    expect(await run(m, d)).toMatchObject({ sent: 1, dropped: 0, refused: 0 })
+    expect(d.acts[0]).toEqual({ do: 'wait', direction: 'L1', days: 14, why })
+    expect(d.acts[1]!.why.length).toBeLessThanOrEqual(240)
+    expect(d.acts[1]!.why).toMatch(/^L1 fits on the name and the city\..*may say more$/)
+    expect(shortWhy('word '.repeat(80))).toMatch(/word$/)
+  })
+
+  it('a look shows the case again only when something came back', async () => {
+    const m = scriptedModel()
+    let now = view
+    const seen: string[] = []
+    m.queue(call('look'), (v) => {
+      seen.push(...v.lastResults)
+      now = { ...view, recent: [{ what: 'web_search F1', result: 'none', why: null, fresh: true }, ...view.recent] }
+      return call('look')
+    }, (v) => (seen.push(...v.lastResults), say('ok')))
+    await run(m, { view: async () => now, act: async () => ({ ok: true, said: '' }) })
+    expect(seen[0]).toMatch(/^Nothing new/)
+    expect(seen[1]).toContain('- NEW web_search F1 -> none')
   })
 
   it('stops at its money, on a model error and when it is told to', async () => {

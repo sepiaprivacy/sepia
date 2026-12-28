@@ -162,7 +162,7 @@ async function present(deps: Deps, profileId: string, task: Task, ctx: CardConte
     }
     case 'question':
       if (isWebQuestion(task)) {
-        say({ [WEB_ANSWERS.yes]: 'We ask them a few times, spaced out, and show you what we find.', [WEB_ANSWERS.no]: 'No search engine is asked about you. The rest of the work goes on.' })
+        say({ [WEB_ANSWERS.yes]: 'We search there a few times and show you what we find.', [WEB_ANSWERS.no]: 'We do not search there. Everything else goes on.' })
         break
       }
       {

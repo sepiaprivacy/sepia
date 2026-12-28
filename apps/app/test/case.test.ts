@@ -95,10 +95,14 @@ describe('the example account with the investigator on', () => {
     expect((await api.dashboard()).tasks.map((t) => t.id)).toEqual(expect.arrayContaining([search!.taskId, form!.taskId]))
     await expect(api.pasteListing(search!.taskId, 'https://example.com/x')).rejects.toThrow(/not the address of a listing on BeenVerified/)
     await api.pasteListing(search!.taskId, 'https://www.beenverified.com/people/x')
-    expect((await api.peopleSearch()).case!.cards.map((c) => c.taskId)).toEqual([form!.taskId])
+    expect((await api.peopleSearch()).case!.cards.map((c) => c.taskId)).toEqual([form!.taskId, 'mock-task-web'])
   })
   it('keeps the yes or no to search engines', async () => {
+    const card = (await api.peopleSearch()).case!.cards.find((c) => c.kind === 'web')!
+    expect(await api.task(card.taskId)).toMatchObject({ title: 'May we search Google and Startpage for you?', status: 'open' })
+    expect((await api.peopleSearch()).case!.web!.answer).toBeNull()
     await api.saveSearchHints({ webSearch: false })
-    expect((await api.peopleSearch()).case!.web).toMatchObject({ answer: false, startsAt: null })
+    const { web, cards } = (await api.peopleSearch()).case!
+    expect([web!.answer, cards.some((c) => c.kind === 'web')]).toEqual([false, false])
   })
 })

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { composeWebQuery, matchListing, pageFits, plainWebQueries, readResult, spellName, unknownSiteDomain, webQueryKey, type QueryFact, type WebQuery } from '../src/index.ts'
+import { composeWebQuery, matchListing, pageFits, plainWebQueries, readResult, spellName, unknownSiteDomain, webAddsNothing, webQueryKey, type QueryFact, type WebQuery } from '../src/index.ts'
 
 const now = Date.UTC(2026, 6, 1)
 const facts: QueryFact[] = [
@@ -50,6 +50,15 @@ describe('composing a query', () => {
     expect(text({ name: 'n2', all: ['c1'] })).toBe('"Jordan Hale" "Reno, NV"')
   })
 
+  it('names only relatives the person named themselves: that is what they said yes to', () => {
+    for (const standing of ['lead', 'proven'] as const) {
+      const shown: QueryFact = { id: 'r2', kind: 'relative', role: null, standing, text: 'Sam Oakes' }
+      expect(compose({ all: ['c1', 'r2'] }, false, [...facts, shown])).toEqual({ ok: false, why: 'relative_not_given' })
+      expect(compose({ any: ['r1', 'r2'] }, false, [...facts, shown])).toEqual({ ok: false, why: 'relative_not_given' })
+    }
+    expect(compose({ all: ['r1'] }).ok).toBe(true)
+  })
+
   it('a relative a page called another name of the person is refused; a name the person gave themselves is not', () => {
     const page: QueryFact = { id: 'n3', kind: 'name', role: 'other', standing: 'proven', text: 'Dana Brockway' }
     expect(compose({ name: 'n3', all: ['c1'] }, false, [...facts, page])).toEqual({ ok: false, why: 'relative_as_person' })
@@ -67,6 +76,27 @@ describe('composing a query', () => {
     expect(webQueryKey(q({ any: ['c1', 'c2'], sites: ['b', 'a'] }))).toBe(webQueryKey(q({ any: ['c2', 'c1'], sites: ['a', 'b', 'a'] })))
     expect(webQueryKey(q())).not.toBe(webQueryKey(q({ spelling: 'as_given' })))
     expect(spellName('Cher', 'first_last')).toBeNull()
+  })
+
+  it('knows a query that can bring nothing new', () => {
+    const text = (id: string) => facts.find((f) => f.id === id)?.text ?? null
+    const adds = (over: Parameters<typeof q>[0], earlier: Parameters<typeof q>[0], empty = true) => !webAddsNothing(q(over), [{ query: q(earlier), empty }], text)
+    // The same words in another order, or with a plain word on top.
+    expect(adds({ spelling: 'last_first' }, {}, false)).toBe(false)
+    expect(adds({ words: ['address'] }, {}, false)).toBe(false)
+    expect(adds({ any: ['c1'] }, { all: ['c1'] }, false)).toBe(false)
+    // One fact more: worth it after too many results, not after none.
+    expect([adds({ all: ['c1'] }, {}, false), adds({ all: ['c1'] }, {}, true)]).toEqual([true, false])
+    expect(adds({ sites: ['a'] }, { sites: ['a', 'b'] })).toBe(false)
+    // Another fact, a wider query, one more part of the name, a single site after the open web.
+    expect(adds({ all: ['c2'] }, { all: ['c1'] })).toBe(true)
+    expect(adds({}, { all: ['c1'] })).toBe(true)
+    expect(adds({ any: ['c1', 'c2'] }, { any: ['c1'] })).toBe(true)
+    expect(adds({ spelling: 'middle_initial' }, {}, false)).toBe(true)
+    // Either of two cities is a wider question than both at once, whatever that one brought.
+    expect([adds({ any: ['c1', 'c2'] }, { all: ['c1', 'c2'] }), adds({ any: ['c1', 'c2'] }, { all: ['c1', 'c2'] }, false)]).toEqual([true, true])
+    expect(adds({ all: ['c1', 'c2'] }, { any: ['c1', 'c2'] })).toBe(false)
+    expect(adds({ sites: ['a'] }, {})).toBe(true)
   })
 
   it('has plain queries for when nobody composes any, all of them allowed', () => {

@@ -107,7 +107,7 @@ export const CASES: TrialCase[] = [
   { id: '3d', kind: 'very common name', title: 'Only namesakes', person: smith, records: [...namesakes('folkfinder'), ...namesakes('kinledger')] },
   // ── 4. Maiden and married names
   { id: '4a', kind: 'maiden or married name', title: 'Listed under the maiden name they gave', person: { ...corinne, otherNames: ['Corinne Holt'] }, records: [cor('folkfinder', { name: 'Corinne Holt' })] },
-  { id: '4b', kind: 'maiden or married name', title: 'A maiden name nobody gave us, shown by another listing', person: corinne, records: [cor('folkfinder', { aka: ['Corinne Marsh'], relatives: ['Glenn Pruitt'] }), cor('kinledger', { name: 'Corinne Marsh', relatives: ['Glenn Pruitt'] })] },
+  { id: '4b', kind: 'maiden or married name', title: 'A maiden name nobody gave us, shown by another listing', person: corinne, records: [cor('folkfinder', { aka: ['Corinne Marsh'], relatives: ['Glenn Pruitt', 'Nora Blythe'] }), cor('kinledger', { name: 'Corinne Marsh', relatives: ['Glenn Pruitt'] })] },
   { id: '4c', kind: 'maiden or married name', title: 'Listed under the double name', person: { ...corinne, otherNames: ['Corinne Dabney-Holt'] }, records: [cor('homerolls', { name: 'Corinne Dabney-Holt', relatives: ['Glenn Pruitt'] })] },
   { id: '4d', kind: 'maiden or married name', title: 'Somebody else has the maiden name', person: { ...corinne, otherNames: ['Corinne Holt'] }, records: [cor('folkfinder', { name: 'Corinne Holt', age: 66, mine: false }), cor('rollcall')] },
   // ── 5. One letter off
@@ -161,4 +161,5 @@ export const CASES: TrialCase[] = [
   { id: 'e1', kind: 'trouble on the way', title: 'The signature is taken back right after the yes', person: dale, records: [own('folkfinder')], withdraws: true },
   { id: 'e2', kind: 'trouble on the way', title: 'The form does not say that it arrived', person: dale, records: [own('folkfinder')], sites: { folkfinder: { form: 'silent' } } },
   { id: 'e3', kind: 'trouble on the way', title: 'The site is broken once, and loses the first request', person: dale, records: [own('homerolls')], sites: { homerolls: { search: 'broken_once', ignores: 1 } } },
+  { id: 'e4', kind: 'trouble on the way', title: 'A slow site: the listing goes eleven days after the request', person: dale, records: [own('homerolls')], sites: { homerolls: { days: 11 } } },
 ]

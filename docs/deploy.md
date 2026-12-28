@@ -322,7 +322,7 @@ Both are off until you turn them on (docs/ARCHITECTURE.md "The investigator").
 3. `INVESTIGATOR_ALLOW=<your own address>` runs it for one account while everybody else keeps today's scans. Then `INVESTIGATOR=on`.
 4. For web search: set the workflow variable `PUBLIC_WEB_SEARCH_ENGINES=Google,Startpage` and deploy the site, so that the privacy
    policy names them. Read the engines' terms first: Google's do not allow automated searches. Then `WEB_SEARCH=on`. Each
-   person is told by a card before their first search.
+   person gets a card, and nobody is searched for there without a yes.
 
 Turning a switch off again needs a restart, which ends the rounds that were open. The daily run then searches in the ordinary way.
 

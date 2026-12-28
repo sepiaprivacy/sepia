@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { AI_RECIPIENT, birthValues, disclosureLine, formValues, groupDisclosure, missingBirthDetail, newRequest, PERSONAL_FIELD_IDS, personalFields, validBirthDate, type FieldSite, type PersonalFieldId, type Profile } from '../src/index.ts'
+import { AI_RECIPIENT, birthValues, disclosureLine, formValues, groupDisclosure, missingBirthDetail, newRequest, PERSONAL_FIELD_IDS, personalFields, validBirthDate, withSearchEngines, type FieldSite, type PersonalFieldId, type Profile } from '../src/index.ts'
 
 const SITES: FieldSite[] = [
   { name: 'MyLife', formRequires: ['birthYear'], searchInputs: [] },
@@ -30,13 +30,24 @@ describe('personal field registry', () => {
     for (const id of ['relatives', 'phones'] as const) {
       expect(f[id].sentTo).toEqual([])
       expect(f[id].usedFor).toEqual(['matching'])
-      expect(disclosureLine(f[id]).sentTo).toBe('Never sent to a broker or a site')
+      expect(disclosureLine(f[id]).sentTo).toBe('Not sent to a data broker or a people-search site')
     }
     // Other names and past cities are searched for (apps/api people-search), so the sites' search boxes receive them.
     for (const id of ['otherNames', 'pastCities'] as const) {
       expect(f[id].usedFor).toEqual(['search', 'matching'])
       expect(f[id].sentTo).toEqual(['People-search sites, typed into their search to find your listings'])
       expect(f[id].storage).not.toMatch(/Never sent/)
+    }
+  })
+
+  it('names the search engines where they can be asked, on what a web search may be made of and nothing else', () => {
+    const f = personalFields(SITES)
+    const on = (id: PersonalFieldId) => withSearchEngines(f[id], ['Google', 'Startpage'])
+    expect(disclosureLine(on('relatives'))).toEqual({ usedFor: 'Used for recognizing your listings and web searches you allow', sentTo: 'Sent to Google and Startpage, only if you say yes to searching there' })
+    expect(on('birthYear').sentTo.at(-1)).toBe('Google and Startpage, as an age, only if you say yes to searching there')
+    for (const id of PERSONAL_FIELD_IDS) {
+      expect(withSearchEngines(f[id], [])).toEqual(f[id])
+      expect(on(id).sentTo.join(' ').includes('Google'), id).toBe(['legalName', 'place', 'otherNames', 'pastCities', 'relatives', 'birthYear'].includes(id))
     }
   })
 

@@ -3,6 +3,7 @@ import { View } from 'react-native'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import type { SearchHintsInput } from '@sepia/contracts'
 import { validBirthDate } from '@sepia/core'
+import { SearchEngines } from '../case/Now'
 import { api, queryKeys, useAuditOnly, usePeopleSearch } from '../api'
 import { Disclosure } from '../components/Disclosure'
 import { Text } from '../components/Text'
@@ -43,7 +44,7 @@ export function DetailsForm({ focus, onDone, setup = false }: { focus?: 'birthYe
   const qc = useQueryClient()
   const { wide } = useLayout()
   const auditOnly = useAuditOnly()
-  // The lines under the fields speak of brokers and people-search sites. Search engines are asked only here and there, so they are named where they are.
+  // Search engines are asked only here and there: the lines under the fields name them, and the yes or no to them is one of the details.
   const web = usePeopleSearch().data?.case?.web
   const saved = useQuery({ queryKey: queryKeys.hints, queryFn: () => api.searchHints() })
   const [kept] = useState(() => drafts.get<Record<'birthYear' | 'birthDate' | 'pastCities' | 'relatives' | 'otherNames' | 'phones' | 'twinYear', string> & { twin: Twin }>(DRAFT))
@@ -130,11 +131,6 @@ export function DetailsForm({ focus, onDone, setup = false }: { focus?: 'birthYe
 
   return (
     <View style={{ gap: space.xxl }}>
-      {web && web.answer !== false ? (
-        <Text variant="callout" tone="muted">
-          {web.engines.join(' and ')} may also see places, relatives’ names and an age, when we search the web for this person. You can turn that off under “Search engines” on the People search page.
-        </Text>
-      ) : null}
       {/* A full date of birth is only for a site's opt-out form, and an audit submits none. */}
       {setup || auditOnly ? birthYearField : focus === 'birthDate' ? [birthDateField, birthYearField] : [birthYearField, birthDateField]}
       <View style={{ gap: space.sm }}>
@@ -165,6 +161,7 @@ export function DetailsForm({ focus, onDone, setup = false }: { focus?: 'birthYe
         <Field label="Phone numbers" value={phones} onChangeText={typing(setPhones)} keyboardType="phone-pad" placeholder="(510) 555-0142" help="Separated by commas." error={short.length ? `${short.join(', ')} is too short for a phone number. Include the area code.` : null} />
         <Disclosure field="phones" />
       </View>
+      {web && !setup ? <SearchEngines web={web} /> : null}
       {setup ? (
         <Button size="lg" label={empty ? 'Skip for now' : 'Save and continue'} variant={empty ? 'secondary' : 'primary'} loading={save.isPending} disabled={!yearOk || !twinYearOk || !!short.length || (!empty && !loaded)} onPress={() => (empty ? onDone?.() : save.mutate())} style={wide ? { alignSelf: 'center' } : undefined} />
       ) : (

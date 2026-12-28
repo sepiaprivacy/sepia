@@ -18,15 +18,16 @@ import type { AgentHarness, HarnessStop, HarnessTool } from './harness.ts'
 export interface CaseView {
   /** How many people share the legal name, as far as known. */
   name: 'common' | 'uncommon' | 'unknown'
-  facts: { id: string; kind: string; role: string | null; standing: string; seenOn: string[] }[]
-  sites: { id: string; state: 'ready' | 'busy' | 'searched' | 'turned_away' | 'not_searchable'; answers: 'often' | 'sometimes' | 'rarely' | 'unknown'; searches: string[] }[]
-  listings: { id: string; siteId: string; state: string; agrees: string[]; conflicts: string[]; missing: string[]; seen: 'on_the_site' | 'own_page_read' | 'search_engine_only' | 'given_by_the_person'; opened: number; removal: string | null }[]
+  facts: { id: string; kind: string; role: string | null; standing: string; seenOn: string[]; /** What cannot be done with it, such as a spelling. */ note?: string }[]
+  /** `full`: it had as many searches as one round makes there. `other_round`: this round does not ask it. */
+  sites: { id: string; state: 'ready' | 'busy' | 'searched' | 'full' | 'turned_away' | 'not_searchable' | 'other_round'; takes: 'name' | 'name_and_city'; answers: 'often' | 'sometimes' | 'rarely' | 'unknown'; searches: string[]; /** The person has, or had, a ready search for it. */ handed?: boolean; /** How an earlier round ended there. */ before?: string }[]
+  listings: { id: string; siteId: string; state: string; agrees: string[]; conflicts: string[]; missing: string[]; seen: 'on_the_site' | 'own_page_read' | 'search_engine_only' | 'given_by_the_person'; /** Its own page cannot be opened. */ shut?: boolean; opened: number; removal: string | null }[]
   /** What code would do next, best first. */
   open: { id: string; kind: string; reason: string; siteId: string; nameId: string | null; cityId: string | null; listingId: string | null }[]
   running: string[]
-  /** The newest results, newest first. */
-  recent: { what: string; result: string; why: string | null }[]
-  web: { state: 'on' | 'off' | 'waiting_for_the_person' | 'declined' | 'between_rounds'; left: number; engines: { name: string; state: 'ready' | 'resting' }[] }
+  /** The newest results, newest first. A site that has nobody is said under its site only. `fresh`: since the lead was last asked. */
+  recent: { what: string; result: string; why: string | null; fresh?: boolean }[]
+  web: { state: 'on' | 'off' | 'waiting_for_the_person' | 'declined' | 'between_rounds'; left: number; /** Days since an earlier round asked an engine. */ before?: number; engines: { name: string; state: 'ready' | 'resting' }[] }
   left: { jobs: number; questions: number }
   /** Whether anything may be done in the person's name now, or why not. */
   removal: string
@@ -48,8 +49,11 @@ export type LeadAction =
 
 export interface LeadDesk {
   view(): Promise<CaseView>
-  /** Checks the action and, when it is allowed, hands it out. `said` tells the lead what happened or which rule it met. */
-  act(action: LeadAction): Promise<{ ok: boolean; said: string }>
+  /**
+   * Checks the action and, when it is allowed, hands it out. `said` tells the lead what happened or which rule it met. `rest`: nothing
+   * was handed out and there is nothing to do before the running jobs end. `noted`: nothing had to be done for it.
+   */
+  act(action: LeadAction): Promise<{ ok: boolean; said: string; then?: 'rest' | 'noted' }>
 }
 
 export interface LeadRun {
@@ -69,47 +73,63 @@ export const LEAD_REFUSALS = 5
 
 const SYSTEM = `You lead a case for a privacy service. One person has asked us to find every people-search site that lists them, to get those listings taken down, and to make sure that they stay down. A missed listing leaves their home address online. A stranger's listing taken for theirs is worse.
 
-You work the case step by step from the evidence so far. You are woken when there is something to decide, or when few jobs are left. Look at the case, decide what is worth trying next, hand out jobs with the tools, and stop. You are woken again with the results. You do not need to plan everything now: a small first step whose answer tells you where to go is often better than six guesses.
+You are woken when there is something to decide. Read the case, hand out the jobs worth doing now, all in one answer, and stop. You are woken again with what they brought. If nothing needs you now, just stop: code does what is planned on its day.
 
-You see ids and gaps, not values: F1 is a fact (a name, a city, a relative), L1 a listing, D1 something code would do next. Refer to them by id. Code fills in the values, checks every job and judges every listing. You cannot declare that a listing is or is not the person.
+You see ids and gaps, not values: F1 is a fact (a name, a city, a relative), L1 a listing, D1 something code would do next. Code fills in the values, checks every job and judges every listing. You cannot declare that a listing is or is not the person.
 
-How a good investigator works:
-- Start where an answer is likely and cheap: sites that answer often, the legal name where the person lives now. Then change one thing at a time: another name, an earlier city.
-- Follow what is proven. A listing that is theirs often shows a city or a name nobody gave us (standing "proven", or "lead" when only that listing shows it). That is a new question to put to other sites and to the web.
-- Doubt weak results. When a listing fits on little, or two listings disagree, open it, or use challenge to have the saved facts checked afresh by somebody who has not seen your opinion.
-- Think about why something failed. A site that turned us away stays closed: nobody gets past a human check here. Go around it with a web search for its listing (site:), and let the person be asked.
-- Ask the person only when their answer decides something no page can.
-- Drop what is not worth it, and say why. Do not repeat a job that gave its answer.
+Finding:
+- One job per site at a time. Start with the legal name where the person lives now, on sites that answer. Then change one thing: another name, an earlier city. A site line says what the site takes and what it answered. Do not ask the same again.
+- Before the person is asked about a listing, its own page is read (open_listing). It often shows a city or a name nobody gave us.
+- Follow such a fact (standing "proven", or "lead" when only one listing shows it) to the other sites. This is how the listings are found that a plain search misses.
+- Doubt a weak result: when a listing fits on little, or two disagree, use challenge to have its page read afresh by somebody who does not know your opinion.
+- A site that turned us away stays closed: nobody gets past a human check here. Go around it with a web search for its pages, and if that shows nothing let the person look (hand_over_search).
+- "Theirs" is only what the person said. "Asked, no answer yet" is not a yes, however well a listing fits.
 
-web_search is a search engine, asked by our own browser. You compose the query from fact ids:
-- name (always the person, never a relative) in a spelling; all: facts that must be there; any: facts of which one must be there (OR); sites: only these (site:), up to ${WEB_QUERY_LIMITS.sites} together; not_sites: leave these out; words: extra words.
-- A common name must be narrowed: a city, the age, a relative. A rare name can go wide: no city, the open web, to find sites we do not know.
-- If a query brought nothing, change it: another spelling, fewer facts, an earlier city, other sites. If it brought too much, add a fact.
-- What an engine shows is a lead. It can give a listing's address on a site that is closed to us. It proves nothing by itself.
-- There are only a few searches per person. Spend them where a site search cannot reach.
+Web search asks a search engine from our own browser. You compose the query from fact ids: name (always the person); all: facts that must be there; any: facts of which one must be there; sites: only these; not_sites: not these; words.
+- It is for what a site search cannot reach: sites closed to us, and sites we do not know. The number left is a limit, not a target. One or two good queries are often all there is to ask.
+- A common name needs a city, the age or a relative beside it. A rare name goes alone first, over the open web.
+- A new query needs something new in it: another fact, another name, other sites. The same words in another order bring the same pages, and when a query brought nothing, the same query with a fact more brings nothing too.
+- What an engine shows is a lead and proves nothing by itself.
 
-Removal. Once the person said that a listing is theirs, it has to come down, and the case is not over before a look shows that it is gone:
-- opt_out sends the site's own form. confirm_link opens the link the site mailed afterwards: without it most sites do nothing.
-- A form that was sent is not a listing that is gone. recheck looks at the page: a few days after the form at the earliest, later again if it is still up. When the state says "unclear", nobody knows whether the form went out: look first, nothing is sent before that.
-- When a form fails, think about why. Failed to load: it is tried again on a later day. The site asks for a human check or refuses us: it stays closed to us, so go another way. send_letter writes to the company behind the site, where it has an address and no letter yet. hand_over_removal gives the person a card with the page, what to type and a button: their own browser is let in where ours is not.
-- hand_over_search does the same for finding: a ready search on a site that is closed to us, which the person opens and answers with the listing's address. It costs them time, so use it for sites where a listing is likely and no engine showed one.
-- Do not leave a removal lying. If the right thing is to give a site time, say so with wait and a number of days.
-- A listing that comes back is removed again. Think about why it came back: the same owner may run another site.
+Removal, once the person said that a listing is theirs:
+- opt_out sends the site's form. confirm_link opens the link the site mailed: without it most sites do nothing. Code opens it by itself as soon as it is there.
+- Then sites need days. Each listing says when its next look is planned. Code makes it on that day, so there is nothing to do or to wait for until then. recheck looks earlier, a day after the last step at the soonest.
+- A form that went out is not sent again, by us or by the person, unless a look showed that the listing is still up. That a site does not let us look proves nothing either way.
+- When a form fails, think about why. It did not load: it is tried again on a later day (wait puts such a step off). The site refuses us or asks for a human check: go another way. send_letter writes to the company, where it has an address and no letter yet. hand_over_removal gives the person a card with the page and what to type. It costs them time, so it is for a form that never got through.
+- A listing that comes back is removed again. The same owner may run another site.
 
-Every job needs why: one plain line that a colleague would understand, naming the evidence that led to it. It is kept, and the person reads it in their app: no tool names, F1 and L1 only where a value or a listing is meant (code writes them out), and "the person" when you mean them.
-If code refuses something, read the reason and try something else. If nothing is worth trying any more, call finish. If you only want to wait for running jobs, stop.`
+finish says that nothing is left to try in this round. Use it when no job runs and nothing open is worth it. drop is for one line that is not worth it.
+
+Every job needs why: one plain sentence, 25 words at most, for the person, who reads it in their app. Say what was seen that led to this step, not what the step is and not what an id stands for. Code writes the ids out: F1 becomes "your name", a city "Reno, NV", a relative their name, a birth year "your age", L1 "the Spokeo listing". So put the id where the words would stand, with no kind before it, and call the person "the person".
+Good: "This site was not asked yet."
+Good: "L1 shows F6 as an earlier home, and this site was not asked about F6 yet."
+Good: "Nobody turned up in F2, and old addresses stay listed for years."
+Bad: "The legal name F1 and current city F2 have not been searched on this site."
+State only what the case shows. If code refuses something, read why and do something else.`
 
 // ───────────── the case as text ─────────────
 
 const list = (xs: readonly string[]) => xs.join(', ') || 'none'
+const SITE_STATES: Record<Exclude<CaseView['sites'][number]['state'], 'other_round'>, string> = {
+  ready: 'ready', busy: 'busy', searched: 'searched', full: 'searched, no more searches there this round', turned_away: 'turned away', not_searchable: 'cannot be searched with these details',
+}
 
 export function renderCase(v: CaseView): string {
-  const facts = v.facts.map((f) => `${f.id} ${f.kind}${f.role ? ` (${f.role})` : ''}, ${f.standing}${f.seenOn.length ? `, seen on ${list(f.seenOn)}` : ''}`)
-  const listings = v.listings.map((l) => `${l.id} on ${l.siteId}: ${l.state}. Agrees: ${list(l.agrees)}. Conflicts: ${list(l.conflicts)}. Missing: ${list(l.missing)}. Seen: ${l.seen.replace(/_/g, ' ')}${l.opened ? `, opened ${l.opened}x` : ''}${l.removal ? `. Removal: ${l.removal}` : ''}`)
-  const sites = v.sites.map((s) => `${s.id}: ${s.state.replace(/_/g, ' ')}, answers ${s.answers}${s.searches.length ? `. Searched: ${s.searches.join('; ')}` : ''}`)
+  const facts = v.facts.map((f) => `${f.id} ${f.kind}${f.role ? ` (${f.role})` : ''}, ${f.standing}${f.seenOn.length ? `, seen on ${list(f.seenOn)}` : ''}${f.note ? `, ${f.note}` : ''}`)
+  // Once it is theirs, what fits and what is missing decides nothing any more.
+  const listings = v.listings.map((l) => (l.removal ? `${l.id} on ${l.siteId}: ${l.state}. Removal: ${l.removal}` : `${l.id} on ${l.siteId}: ${l.state}. Agrees: ${list(l.agrees)}. Conflicts: ${list(l.conflicts)}. Missing: ${list(l.missing)}. Seen: ${l.seen.replace(/_/g, ' ')}${l.shut ? ', its own page is closed to us' : ''}${l.opened ? `, opened ${l.opened}x` : ''}`))
+  // Sites of which the same is to be said stand on one line, and those this round does not ask are only counted: a catalog is long.
+  const lines = new Map<string, string[]>()
+  for (const s of v.sites) {
+    if (s.state === 'other_round') continue
+    const text = `${SITE_STATES[s.state]}, takes a ${s.takes.replace(/_/g, ' ')}, answers ${s.answers}${s.handed ? ', the person had a ready search for it' : ''}${s.before ? `. Earlier round: ${s.before}` : ''}${s.searches.length ? `. Searched: ${s.searches.join('; ')}` : ''}`
+    lines.set(text, [...(lines.get(text) ?? []), s.id])
+  }
+  const others = v.sites.filter((s) => s.state === 'other_round').length
+  const sites = [...[...lines].map(([text, ids]) => `${ids.join(', ')}: ${text}`), ...(others ? [`${others} ${lines.size ? 'more ' : ''}not in this round: each is asked again when its turn comes`] : [])]
   const open = v.open.map((d) => `${d.id} ${d.kind} ${d.siteId}${d.nameId ? ` name ${d.nameId}` : ''}${d.cityId ? ` city ${d.cityId}` : ''}${d.listingId ? ` listing ${d.listingId}` : ''} (${d.reason})`)
-  const recent = v.recent.map((r) => `${r.what} -> ${r.result}${r.why ? ` | you said: ${r.why}` : ''}`)
-  const web = v.web.state === 'on' ? `on, ${v.web.left} searches left. ${v.web.engines.map((e) => `${e.name}: ${e.state}`).join(', ')}` : v.web.state === 'between_rounds' ? 'not now, no search is under way' : v.web.state.replace(/_/g, ' ')
+  const recent = v.recent.map((r) => `${r.fresh ? 'NEW ' : ''}${r.what} -> ${r.result}${r.why ? ` | you said: ${r.why}` : ''}`)
+  const web = v.web.state === 'on' ? `on, ${v.web.left} searches left. ${v.web.engines.map((e) => `${e.name}: ${e.state}`).join(', ')}${v.web.before === undefined ? '' : `. An earlier round asked the web ${v.web.before} days ago`}` : v.web.state === 'between_rounds' ? 'not now, no search is under way' : v.web.state === 'waiting_for_the_person' ? 'not yet, the person was asked whether they agree' : v.web.state.replace(/_/g, ' ')
   const part = (title: string, rows: readonly string[]) => `${title}\n${rows.length ? rows.map((r) => `- ${r}`).join('\n') : '- none'}`
   return [
     `The legal name is ${v.name === 'unknown' ? 'of unknown frequency (treat it as common)' : v.name}.`,
@@ -127,7 +147,17 @@ export function renderCase(v: CaseView): string {
 
 // ───────────── its tools ─────────────
 
-const Why = z.string().min(8).max(240).describe('One plain line: what evidence led to this')
+const Why = z.string().min(8).max(4000).describe('One plain sentence, 25 words at most: what was seen that led to this')
+/** Longer ones are cut, not refused: the step may be right. */
+const WHY_LENGTH = 240
+/** As many whole sentences as fit, else as many whole words. */
+export function shortWhy(why: string): string {
+  const text = why.replace(/\s+/g, ' ').trim()
+  if (text.length <= WHY_LENGTH) return text
+  const head = text.slice(0, WHY_LENGTH)
+  const end = Math.max(head.lastIndexOf('. '), head.lastIndexOf('; '))
+  return end > 40 ? head.slice(0, end) : head.slice(0, head.lastIndexOf(' ') > 0 ? head.lastIndexOf(' ') : WHY_LENGTH).replace(/[,;:]$/, '')
+}
 const Id = z.string().min(1).max(60)
 const Ids = (max: number) => z.array(Id).max(max).optional()
 
@@ -143,9 +173,13 @@ const Web = z.object({
   why: Why,
 })
 const Listing = z.object({ listing: Id, why: Why })
-const Wait = z.object({ direction: Id.describe('Like D3'), days: z.number().int().min(1).max(14), why: Why })
+/** An id, also when words stand around it. */
+const Line = z.string().min(1).max(400)
+const lineId = (s: string) => /\b[DL]\d{1,3}\b/i.exec(s)?.[0].toUpperCase() ?? s.slice(0, 60)
+const WAIT_DAYS = 14
+const Wait = z.object({ direction: Line.describe('The step, like D3, or its listing, like L1'), days: z.number().min(1).max(365).describe(`${WAIT_DAYS} at most`), why: Why })
 const Closed = z.object({ site: Id, why: Why })
-const Drop = z.object({ direction: Id.describe('Like D3'), why: Why })
+const Drop = z.object({ direction: Line.describe('Like D3'), why: Why })
 const Finish = z.object({ why: Why })
 
 /** One waking of the lead. */
@@ -153,61 +187,73 @@ export async function runLead(o: { harness: AgentHarness; model: string; desk: L
   const maxJobs = Math.min(o.maxJobs ?? LEAD_JOBS, LEAD_JOBS)
   const out = { sent: 0, dropped: 0, refused: 0, finished: false }
   let over: 'refusals' | 'full' | null = null
+  let rest = false
 
   const act = async (action: LeadAction): Promise<{ ok: boolean; result: string }> => {
-    if (out.finished || over) return { ok: false, result: 'This waking is over. Stop now.' }
+    if (out.finished || over || rest) return { ok: false, result: 'This waking is over. Stop now.' }
     const r = await o.desk.act(action)
     if (!r.ok) {
       if (++out.refused >= LEAD_REFUSALS) over = 'refusals'
       return { ok: false, result: over ? `${r.said} Too many jobs were refused. Stop now; you will be woken again.` : r.said }
     }
-    if (action.do === 'finish') out.finished = true
+    if (r.then === 'rest') rest = true
+    else if (r.then === 'noted') return { ok: true, result: r.said }
+    else if (action.do === 'finish') out.finished = true
     else if (action.do === 'drop' || action.do === 'wait') out.dropped++
     else if (++out.sent >= maxJobs) over = 'full'
     return { ok: true, result: over === 'full' ? `${r.said} That was the last job for now. Stop; you will be woken with the results.` : r.said }
   }
-  const tool = <T>(name: string, description: string, schema: z.ZodType<T>, to: (args: T) => LeadAction): HarnessTool => ({
+  const tool = <T extends { why: string }>(name: string, description: string, schema: z.ZodType<T>, to: (args: T) => LeadAction): HarnessTool => ({
     name,
     description,
     schema,
     async execute(raw) {
       const args = schema.safeParse(raw)
-      if (args.success) return act(to(args.data))
+      if (args.success) return act(to({ ...args.data, why: shortWhy(args.data.why) }))
       if (++out.refused >= LEAD_REFUSALS) over = 'refusals'
       return { ok: false, result: `Not understood: ${args.error.issues.map((i) => `${i.path.join('.')} ${i.message}`).join('; ').slice(0, 300)}` }
     },
   })
+  /** What a new look could tell it: results and facts. Its own jobs, now waiting, are no news. */
+  const newsIn = (v: CaseView) => JSON.stringify([v.facts, v.recent, v.listings.map((l) => [l.id, l.state])])
+  const first = await o.desk.view()
+  let shown = newsIn(first)
   const tools: HarnessTool[] = [
-    { name: 'look', description: 'Read the case again as it is now.', schema: z.object({}), execute: async () => ({ ok: true, result: renderCase(await o.desk.view()) }) },
-    tool('search_site', "Search one people-search site with a name and, where it takes one, a city.", Site, (a) => ({ do: 'search_site', site: a.site, name: a.name, city: a.city ?? null, why: a.why })),
-    tool('web_search', 'Ask a search engine. You compose the query from fact ids; code writes it out.', Web, (a) => ({
+    { name: 'look', description: 'Read the case again. Only of use when a job has ended since you were woken; what you hand out now ends later.', schema: z.object({}), execute: async () => {
+      const v = await o.desk.view()
+      if (newsIn(v) === shown) return { ok: true, result: 'Nothing new since you last read it. Your jobs wait or run. Stop here: you are woken with their results.' }
+      shown = newsIn(v)
+      return { ok: true, result: renderCase(v) }
+    } },
+    tool('search_site', "Search one people-search site with a name and, where it takes one, a city. One job per site at a time.", Site, (a) => ({ do: 'search_site', site: a.site, name: a.name, city: a.city ?? null, why: a.why })),
+    tool('web_search', 'Ask a search engine. You compose the query from fact ids; code writes it out. Two at most may wait at once.', Web, (a) => ({
       do: 'web_search',
       query: { name: a.name, spelling: a.spelling ?? 'first_last', all: a.all ?? [], any: a.any ?? [], sites: a.sites ?? [], notSites: a.not_sites ?? [], words: a.words ?? [] },
       why: a.why,
     })),
     tool('open_listing', "Open a listing's own page. A separate checker reads it, and code judges the listing again.", Listing, (a) => ({ do: 'open_listing', ...a })),
     tool('challenge', 'Have a listing you doubt checked afresh: its page is opened again and read by a checker who does not know your opinion. Once per listing.', Listing, (a) => ({ do: 'challenge', ...a })),
-    tool('ask_person', 'Ask the person "Is this you?" about a listing. Code writes the question.', Listing, (a) => ({ do: 'ask_person', ...a })),
+    tool('ask_person', 'Ask the person "Is this you?" about a listing whose own page was read or cannot be read. Code writes the question.', Listing, (a) => ({ do: 'ask_person', ...a })),
     tool('opt_out', "Send a site's own opt-out form for a listing the person said is theirs.", Listing, (a) => ({ do: 'opt_out', ...a })),
     tool('confirm_link', 'Open the confirmation link the site mailed for a listing.', Listing, (a) => ({ do: 'confirm_link', ...a })),
     tool('recheck', "Look at a listing's page again after an opt-out: gone, still there, or not to be seen.", Listing, (a) => ({ do: 'recheck', ...a })),
     tool('send_letter', 'Write to the company behind a listing. Code writes the letter.', Listing, (a) => ({ do: 'send_letter', ...a })),
     tool('hand_over_removal', "Give the person the last step of a removal that our browser cannot take: the site's page, what to type, and a button.", Listing, (a) => ({ do: 'hand_over_removal', ...a })),
     tool('hand_over_search', 'Give the person a ready search on a site that turns our browser away. They hand in the address of the listing they find.', Closed, (a) => ({ do: 'hand_over_search', ...a })),
-    tool('wait', 'Leave something code would do next for some days, and say why. It is done then.', Wait, (a) => ({ do: 'wait', ...a })),
-    tool('drop', 'Say that something code would do next is not worth it. It is not offered again.', Drop, (a) => ({ do: 'drop', ...a })),
-    tool('finish', 'Say that nothing more is worth trying in this round. Code checks whether that is so.', Finish, (a) => ({ do: 'finish', ...a })),
+    tool('wait', 'Put off a step of a removal that is open now, after a form that failed, and say why. It is done then. Not for running jobs or answers: just stop, and you are woken.', Wait, (a) => ({ do: 'wait', direction: lineId(a.direction), days: Math.min(WAIT_DAYS, Math.round(a.days)), why: a.why })),
+    tool('drop', 'Say that something code would do next is not worth it. It is not offered again.', Drop, (a) => ({ do: 'drop', direction: lineId(a.direction), why: a.why })),
+    tool('finish', 'Say that nothing more is worth trying in this round. Not while jobs run. Code checks whether that is so.', Finish, (a) => ({ do: 'finish', ...a })),
   ]
   const run = await o.harness.run({
     model: o.model,
     system: SYSTEM,
-    prompt: `Something changed in the case. This is where it stands.\n\n${renderCase(await o.desk.view())}`,
+    prompt: `Something changed in the case. This is where it stands.\n\n${renderCase(first)}`,
     tools,
     maxSteps: maxJobs + 6,
     maxToolCalls: maxJobs + LEAD_REFUSALS + 6,
     maxCostUsd: o.maxCostUsd,
     halt: o.halt ?? (async () => false),
-    finished: () => out.finished || over !== null,
+    finished: () => out.finished || rest || over !== null,
     onRejected: async () => {
       if (++out.refused >= LEAD_REFUSALS) over = 'refusals'
     },

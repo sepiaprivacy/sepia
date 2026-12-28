@@ -228,6 +228,9 @@ async function diskPercentOf(path: string): Promise<number | null> {
   }
 }
 
+/** Rounds of the investigator that should have ended long ago (INVESTIGATOR_ROUND_HOURS). The lead looks at each every quarter of an hour. */
+export const stuckRounds = <R extends { startedAt: number }>(env: Pick<Deps['env'], 'investigator'>, rounds: readonly R[], now: number): R[] => rounds.filter((r) => now - r.startedAt > (env.investigator.roundHours + 2) * HOUR)
+
 /** Everything that is wrong right now. An empty list means the service is doing its work. */
 export async function checkOps(deps: Pick<Deps, 'env' | 'store' | 'mail' | 'outbound' | 'log'> & Partial<Pick<Deps, 'siteChecks'>>, now = Date.now(), probes: OpsProbes = {}): Promise<OpsAlert[]> {
   const { env, store } = deps
@@ -252,6 +255,10 @@ export async function checkOps(deps: Pick<Deps, 'env' | 'store' | 'mail' | 'outb
   }
   const tick = queue(QUEUES.tick)?.lastCompletedAt ?? null
   if (now - (tick ?? watchedSince) > 26 * HOUR) add('tick_missed', 'The daily run did not happen', `The daily agent run last finished ${tick ? ago(tick, now) : 'never'}. No customer is being woken for letters or deadlines.`)
+
+  // ── the investigator: a round ends by itself at its time limit, unless nothing wakes it ──
+  const stuck = stuckRounds(env, await store.runningRounds(), now)
+  if (stuck.length) add('cases_stuck', 'The investigator does not get on with its cases', `${stuck.length} ${stuck.length === 1 ? 'round of searching is' : 'rounds of searching are'} past the limit of ${env.investigator.roundHours} hours, the oldest started ${ago(Math.min(...stuck.map((r) => r.startedAt)), now)}. Nothing wakes them. See the API log for "case-lead" and "case-tick", then restart the API.`)
 
   // ── the model, letters, spend ──
   if (sum(lastHour, WATCHED_EVENTS.ai, 'n') >= 3) add('ai_failing', 'AI calls are failing', `${sum(lastHour, WATCHED_EVENTS.ai, 'n')} agent turns stopped on a model error in the last hour (${sum(lastHour, WATCHED_EVENTS.ai, 'profiles')} profiles). Check the OpenRouter key, credit and provider settings.`)

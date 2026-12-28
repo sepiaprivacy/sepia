@@ -78,6 +78,7 @@ const reasons = (w: Who): Record<DirectionReason, string> => ({
   only_person_can_say: 'No page can settle this one.',
   page_did_not_settle_it: 'Its own page did not settle it.',
   page_cannot_be_read: 'Its own page could not be read.',
+  page_may_show_more: 'Its own page may name another place or name to search for.',
   page_may_settle_it: `Its own page may show whether it is ${w.you}.`,
   never_searched: 'This site was not searched yet.',
   other_name: 'Sites also file people under another name.',
@@ -153,6 +154,27 @@ const NO_STEP: ReadonlySet<string> = new Set(['called_off', 'round_ended', 'swit
 /** Words of the machine room, and ids that stand for nothing. A reason with one of these is not shown. */
 const NOT_PLAIN = /\b[FLD]\d+\b|[a-z]_[a-z]|[{}<>]|https?:/
 
+const DET = "(?:the|your|their|his|her|a|an|this|that)"
+const KIND = "(?:(?:the )?person's|given|uncommon|common|rare|full|legal|exact)"
+/** The lead often names the kind before the id ("the legal name F1"). Written out, the id says it alone. */
+function withoutKinds(why: string, kindOf: (id: string) => 'legal' | 'birth_year' | 'city' | 'relative' | null): string {
+  const before = (words: string, kind: ReturnType<typeof kindOf>, to = '') => (s: string) => s.replace(new RegExp(`${words}(?=\\{F:([^}]+)\\})`, 'gi'), (all: string, ...m: unknown[]) => (kindOf(m.at(-3) as string) === kind ? to : all))
+  return [
+    before(`(?:\\b${DET} )?(?:\\b${KIND} )*(?:\\b(?:legal name|full name|name|person) )?`, 'legal'),
+    before(`(?:\\b${DET} )?(?:\\bperson's )?(?:\\b(?:birth year|year of birth|age) )?`, 'birth_year'),
+    before(`\\b${DET} (?:person's )?city `, 'city'),
+    (s: string) => s.replace(/\b(?:the person's|the|their|your|an?) (?:person's )?(current|past|earlier|former|previous|old|other) (city|home|address) (?=\{F:)/gi, "the person's $1 $2 "),
+    (s: string) => s.replace(/\b(?:the person's|the|their|your|a) relative (?=\{F:)/gi, "the person's relative "),
+    (s: string) => s.replace(/\b(?:(?:the|a|this) (?:confirmed )?|their |your )?listing (?=\{L:)/gi, ''),
+  ].reduce((s, f) => f(s), why)
+}
+
+/** "The person lives" becomes "you live". */
+const VERBS = 'lives|gives|says|confirms|uses|needs|wants|knows|appears|shares|names|asks|answers|agrees|adds|goes|does|matches'
+const plural = (verb: string) => verb.replace(/(?<=go|do|match)es$|s$/, '')
+/** Two words for one thing beside each other: not a sentence after all. */
+const GARBLED = /\b(?:name|uncommon|common|legal|full|the|an?) your\b|\byour (?:your|the)\b|\byou (?:is|has|was)\b|\bthe the\b/i
+
 /**
  * The lead's reason with its ids written out (case-file.ts `keepWhy`). Null when it is not a sentence for a person.
  * `name`: a dependent's, on their profile.
@@ -163,7 +185,11 @@ export function plainWhy(why: string | null, c: { facts: ReadonlyMap<string, Pic
   const siteName = (id: string | null) => (id && getSite(id)?.name) || null
   let gap = false
   const lost = () => ((gap = true), '')
-  const out = why
+  const fact = (id: string) => c.facts.get(id)
+  const out = withoutKinds(why, (id) => {
+    const f = fact(id)
+    return f?.kind === 'name' ? (f.role === 'legal' ? 'legal' : null) : f?.kind === 'city' || f?.kind === 'birth_year' || f?.kind === 'relative' ? f.kind : null
+  })
     .replace(/\{(\w+):([^}]+)\}/g, (_, kind: string, id: string) => {
       if (kind === 'S') return siteName(id) ?? lost()
       if (kind === 'L') {
@@ -179,13 +205,20 @@ export function plainWhy(why: string | null, c: { facts: ReadonlyMap<string, Pic
     // "listing the Spokeo listing", "city Reno": the lead often names the kind before the id.
     .replace(/\b(listing|the listing) (the [^.,;]+? listing)\b/gi, '$2')
     // A site's id, as the lead knows it, is one word like "peoplefinders".
-    .replace(/\b[a-z][a-z0-9-]{4,}\b/g, (id) => siteName(id) ?? id)
+    .replace(/\b[a-z][a-z0-9-]{4,}\b/gi, (id) => (/^.[a-z0-9-]+$/.test(id) ? siteName(id.toLowerCase()) : null) ?? id)
+    .replace(/\bthe the\b/gi, 'the')
+    // "the Spokeo listing on Spokeo".
+    .replace(/\bthe ([^.,;{}]+?) listing (?:on|at|from) \1\b/gi, 'the $1 listing')
     .replace(/\bthe person's\b/gi, w.your)
     .replace(/\bthe person (is|has|was)\b/gi, (_, verb: string) => (name ? `${name} ${verb}` : `you ${{ is: 'are', has: 'have', was: 'were' }[verb.toLowerCase() as 'is']}`))
+    .replace(new RegExp(`\\bthe person (${VERBS})\\b`, 'gi'), (_, verb: string) => `${w.you} ${name ? verb : plural(verb)}`)
     .replace(/\bthe person\b/gi, w.you)
+    .replace(/\btheirs\b/gi, name ? w.your : 'yours')
+    .replace(/\btheir (?=(?:legal|current|past|earlier|former|own|given|other)\b|(?:name|age|city|relatives?|answer|yes|word|birth year)\b)/gi, `${w.your} `)
+    .replace(/\bthey (said|confirmed|gave|told|answered)\b/gi, `${w.you} $1`)
     .replace(/\s+/g, ' ')
     .trim()
-  if (gap || out.length < 8 || NOT_PLAIN.test(out)) return null
+  if (gap || out.length < 8 || NOT_PLAIN.test(out) || GARBLED.test(out)) return null
   const line = out.slice(0, 300)
   return `${line[0]!.toUpperCase()}${line.slice(1)}${/[.!?]$/.test(line) ? '' : '.'}`
 }
@@ -209,6 +242,8 @@ export async function caseNow(deps: Deps, userId: string, now = Date.now()): Pro
     const sure = up.filter((l) => l.approved || l.verdict === 'match').length
     return { sure, possible: up.length - sure }
   }
+  /** Each round asks every site first: in a later one that is a search made again, not a site nobody asked. */
+  const askedBefore = (j: IntentDetailRecord) => jobs.some((x) => x.kind === 'search_site' && x.siteId === j.siteId && x.finishedAt !== null && x.finishedAt < j.createdAt) || (!!scan?.round && j.createdAt >= scan.round.since && scan.round.again.includes(j.siteId ?? ''))
   const step = (j: IntentDetailRecord): CaseStep => {
     const over = j.status === 'done' || j.status === 'failed'
     const state = j.status === 'running' ? 'now' : over ? (j.status as 'done' | 'failed') : j.runAfter > now + HOUR ? 'later' : 'next'
@@ -219,7 +254,7 @@ export async function caseNow(deps: Deps, userId: string, now = Date.now()): Pro
       siteId: j.siteId === WEB ? null : j.siteId,
       listingId: j.listingId,
       what: state === 'later' ? say.plan : !over ? say.doing : j.status === 'failed' ? (say.tried ?? say.done) : say.done,
-      why: (j.chosenBy === 'lead' ? plainWhy(j.why, { facts, siteOfListing: (id) => siteOfListing.get(id) ?? null }, name) : null) ?? why[j.reason as DirectionReason] ?? null,
+      why: (j.chosenBy === 'lead' ? plainWhy(j.why, { facts, siteOfListing: (id) => siteOfListing.get(id) ?? null }, name) : null) ?? why[j.reason === 'never_searched' && askedBefore(j) ? 'search_again' : (j.reason as DirectionReason)] ?? null,
       chosenBy: j.chosenBy,
       state,
       at: over ? (j.finishedAt ?? j.updatedAt) : state === 'now' ? j.updatedAt : j.runAfter,

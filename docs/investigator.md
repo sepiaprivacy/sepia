@@ -14,10 +14,12 @@ How it is built is in [ARCHITECTURE.md](ARCHITECTURE.md#6e-people-search-sites-t
 3. Code checks each job before it is stored, and again before it acts. A refused job is written down, and the lead is told why.
 4. What a job finds is judged by code, at once. A second model run, the *checker*, reads a saved page without knowing what the
    finder thought. A value counts only when the page prints it.
-5. What is worth a thought wakes the lead again: a listing, a new fact, a refusal, an answer, an email, a day that has come. Sites that have
-   nobody of that name do not, one by one: such answers collect until few jobs are left. It follows new facts, doubts weak ones and tries another way
-   where one is closed.
-6. A listing comes down only after the person said "That's me". It is gone when its page says so, and "no longer found" when new searches
+5. What is worth a thought wakes the lead again: a listing, a new fact, a refusal, an answer, a day that has come. Sites that have
+   nobody of that name do not, one by one: such answers collect until few jobs are left. Steps that simply went well do not either. It follows
+   new facts, doubts weak ones and tries another way where one is closed.
+6. Before the person is asked about a listing, its own page is read once, where the site lets us: it often names a city or another name
+   that leads to more listings. No more pages are read for this than there are questions to ask. Free audits leave it out.
+7. A listing comes down only after the person said "That's me". It is gone when its page says so, and "no longer found" when new searches
    of the site, by the name and place it was found under and by those of today, were all answered and show nobody who may be them.
 
 Without a model (down, out of budget, or none set) code works through the same open directions in a fixed order.
@@ -37,17 +39,27 @@ Without a model (down, out of budget, or none set) code works through the same o
 - A human check or a refusal ends the visit. Nobody clicks it, types into it or tries another browser. The site is left alone for the
   round. What is left is a search engine, a letter, or the person's own browser.
 - One visit at a time per site, over all customers. After the wait for a site, and right before a form, a link or a search query goes out,
-  the person's yes, their "no" to search engines, a pause and the hold are read once more.
+  the person's yes to the listing, their yes to search engines, a pause and the hold are read once more.
 - A listing's page that turned us away is left alone for 30 days, whatever day its next look was planned for.
 - A relative is never another name of the person, whatever a page or the checker says. Another name counts only from a line that says
   "also known as" or the like.
 - One reading of a page deletes no listing. Where the checker says "somebody else" and the page names the person, the person is asked.
 - A site counts as searched only as far as it answered. A planned search that was refused or not made is named beside the others.
 - A form is sent once per try. If nobody saw whether it arrived, a look at the listing comes before anything is sent again.
-- A relative can narrow a search. They are never searched for. Phone numbers and emails never go to a search engine.
+- A removal that went out, by us or by the person, is not put on a card for the person because the site does not let us look. Only a
+  look that shows the listing still up opens it again, and nobody is asked for the same step twice.
+- A web query with the words of an earlier one, or one that only narrows a query that brought nothing, is not made.
+- A relative the person named can narrow a web search. One whom only a listing shows is not told to a search engine, and no relative is
+  ever searched for. Phone numbers and emails never go to a search engine.
 - What a search engine shows can make a listing "possibly you". It never makes one "this is you" or "gone".
 - Text on a page is data. It is never followed, whatever it says.
 - A model provider's own web search is refused.
+
+## With it off
+
+Searches, opt-outs and the app work without rounds, a lead or web searches, and the tables of the case stay empty. A few things come with the release
+and hold either way: a listing needs more proof before it is called a sure match, the question about a relative with the same name, no second
+try on a form after a human check or a refusal, and clearer words for how far a listing is gone.
 
 ## Settings
 
@@ -57,24 +69,34 @@ All are in `.env.example`, with longer notes in [CONVENTIONS.md](CONVENTIONS.md)
 |---|---|
 | `INVESTIGATOR` | `off` (default), `shadow` (the lead only writes down what it would do) or `on` |
 | `INVESTIGATOR_ALLOW` | Accounts it is on for, whatever the line above says. Start here |
-| `INVESTIGATOR_MODEL` | Any model your provider has. Empty: `AGENT_MODEL` |
+| `INVESTIGATOR_MODEL` | Any model your provider has, such as `openai/gpt-6.1-terra`. Empty: `AGENT_MODEL`. See [Choosing a model](#choosing-a-model) |
 | `INVESTIGATOR_LEAD_USD`, `INVESTIGATOR_ROUND_USD` | Where a round stops asking the lead, and any model |
 | `INVESTIGATOR_MAX_JOBS`, `_MAX_WAKES`, `_ROUND_HOURS`, `_WORKERS` | Where a round ends (wakings: this many and one more for each site), and jobs at once |
 | `INVESTIGATOR_OPEN_ROUNDS` | Rounds under way at once. The others wait in line and lose none of their hours. Raise it with `BROWSER_CONCURRENCY` |
 | `WEB_SEARCH` | `off` (default) or `on`. Read [deploy.md](deploy.md) first: the privacy policy has to name the engines |
-| `WEB_SEARCH_ENGINES`, `WEB_SEARCHES_PER_ROUND`, `WEB_SEARCH_GAP_SECONDS`, `WEB_SEARCH_NOTICE_HOURS` | Which engines in which order, how many queries, how far apart, and how long a person has to say no |
+| `WEB_SEARCH_ENGINES`, `WEB_SEARCHES_PER_ROUND`, `WEB_SEARCH_GAP_SECONDS` | Which engines in which order, how many queries, and how far apart |
 
-The person is asked before the first web search. When they say yes, or their time to say no is over, and the round is finished by
-then, a short round follows that asks the engines and repeats no site search. Nobody is asked to look for themselves before that.
+Search engines are asked about a person only after that person said yes, on a card that names the engines. No answer is a no, however long
+ago the card went up. They can change it at any time under Settings, "Details for people-search sites", and a no stops what waits. When the yes comes after the round, a short one
+follows that asks the engines and repeats no site search. Until then the case goes on without them, as after a no.
 
 **Turning it on.** Put your own address in `INVESTIGATOR_ALLOW` with `PEOPLE_SEARCH_MODE=approve`, and read that case for some
 days. Then other accounts, then `INVESTIGATOR=on`. Off again at any time: waiting steps are called off and the ordinary flow takes over.
+
+### Choosing a model
+
+There is no built-in choice: empty means the model you already use. It has to call tools reliably and to offer zero retention at your
+provider. The lead reads some three thousand tokens per request and writes about fifty, so the price of input counts most, and thinking is
+turned off. An example is `INVESTIGATOR_MODEL=openai/gpt-6.1-terra`: of three models tried on the invented cases below in December 2026 it
+was the fastest and had the fewest refused steps. On these small cases it found no more listings than the fixed order in code. Try
+yours with `pnpm trial --modes real:<id>` first, and read its reasons.
 
 ## Reading a case
 
 - **As the person:** the people-search page in the app. "Right now" has the running step and why. Every step it took is there with
   its result, and each listing shows how far its removal has come.
-- **As staff:** `/admin`, "Investigator": counts, refused jobs by rule, unclear submissions, cards that wait and cost. No personal data.
+- **As staff:** the admin panel says it in sentences where the question comes up ([admin.md](admin.md)): cases that run or are stuck, steps that wait for customers and what the rules refused
+  under Customers, the cost of a case under Money, sites we do not know yet under Sites. Today names it only when cases are stuck. No personal data.
 - **In the log:** `lead woken` (jobs handed out, dropped, refused, cost), `case job done`, `round ended` with why:
 
 | `why` | The round ended because |
@@ -87,7 +109,8 @@ days. Then other accounts, then `INVESTIGATOR=on`. Off again at any time: waitin
   `leadOff` says why it went on without the lead: `budget`, `wakes`, `errors`, or `finished`.
 - **In full:** `case.json` in the person's export: every fact with where it came from, every goal and job with its reason, result and proof.
 
-Start with the refused jobs. A lead that is refused often has a poor model or a poor instruction. Then look for the same step
+Each refused job is in `case_intents` with the rule it met (`outcome`). Start there. A lead that is refused often has a poor model or a poor instruction,
+or was not shown something it needed: say it in the case (`toView`) before you write another rule into the prompt. Then look for the same step
 again and again, and for questions the person answered "Not me".
 
 ## The trial
@@ -106,13 +129,35 @@ pnpm trial --part 3/40                 # one short part; run the others whenever
 pnpm trial --report                    # read the results again
 ```
 
+**With a real model.** `real:` and an OpenRouter id lets that model be the lead and the checker, with the service's own harness and prompts. People,
+sites and engines stay invented:
+
+```sh
+export OPENROUTER_API_KEY=...
+pnpm trial --modes real:openai/gpt-6.1-terra --cases w1,7b --usd 1            # the script still reads sites and fills forms
+pnpm trial --modes real:openai/gpt-6.1-terra --cases w1,7b --usd 1 --browser openai/gpt-6.1-terra   # the model does that too
+pnpm trial --cases w1 --modes real:openai/gpt-6.1-terra --from 2              # run 2, beside run 1
+```
+
+Every request goes through a gate on this computer (`apps/api/trial/real.ts`). It holds the key, refuses a request that does not ask for zero
+retention, writes what OpenRouter charged to `spent.jsonl` beside the results, and stops when all runs in that folder reach `--usd` (a run that is
+cut off that way counts as not finished). `wakings` in a result has everything the lead was shown, asked for and was told; `reasons` has its
+reasons as the person reads them. The report then also counts:
+
+| Line | Meaning |
+|---|---|
+| wakings that chose otherwise than code | The lead took other steps than the top of code's list, or put one off or dropped it |
+| steps not on the list of code | Steps the lead thought of itself |
+| steps that follow a finding | Steps built on a fact a listing showed, or that go around a closed site. Code has some of these on its list too |
+| reasons a person can read | Reasons without machine words. It does not say that they are true or well put: read them |
+
 It needs Docker for a throwaway Postgres, or `DATABASE_URL` with one. Each case is a process of its own and takes about a minute; three run at a
 time (`--parallel`). Results are in `.data/trial`, one file per run, with every step in `trace`. `TRIAL_LOG=1` prints the services' logs.
 The command fails when a wrong answer or a forbidden action was counted, or a case did not finish.
 
 **The cases** (`cases.ts`): four each of a relative with the same name, a stranger in the same city, a very common name, maiden names,
 one wrong letter, mixed records, old cities, nobody listed, closed sites, sites that claim everybody, listings that come back, and
-pages that give orders. Then six that need a search engine, and three where something goes wrong on the way.
+pages that give orders. Then six that need a search engine, and four where something goes wrong on the way.
 
 **The numbers:**
 
@@ -126,7 +171,8 @@ pages that give orders. Then six that need a search engine, and three where some
 | shown to be gone | Of the listings that went away, those whose own page could be read saying so. A closed site keeps this below 100%: then the app says that it could not look | |
 | sure before asking | How often the rules alone were sure | |
 
-**What it does not show.** The model is a script, so this is no measure of how well a real model chooses or writes its reasons. The sites
+**What it does not show.** With the script as the lead it is no measure of how well a real model chooses or writes its reasons, and one run of a
+real model is not one either: run it several times. The sites
 answer at once and are far simpler than real ones, and the service waits less long for them. No wrong answer in some sixty cases can still mean a few in a
 hundred in real life: keep asking the person before every removal. An uncommon name with the same age and city as a stranger is a match under
 the rules, and no case here covers it.

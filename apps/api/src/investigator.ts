@@ -7,8 +7,6 @@ import { loginsFor } from './notices.ts'
 import { isReviewProfile } from './review-ids.ts'
 import type { Deps } from './wiring.ts'
 
-const HOUR = 3_600_000
-
 /** INVESTIGATOR for this person: `on` for an account on INVESTIGATOR_ALLOW, else what the switch says. */
 export async function investigatorFor(deps: Pick<Deps, 'env' | 'store'>, userId: string): Promise<InvestigatorMode> {
   const { mode, allow } = deps.env.investigator
@@ -24,43 +22,37 @@ export async function investigatorFor(deps: Pick<Deps, 'env' | 'store'>, userId:
 /** Can it be on for anybody here? Then visits to a site are kept one at a time over everything that runs (one-visit.ts). */
 export const investigatorPossible = (env: Pick<Deps['env'], 'investigator'>): boolean => env.investigator.mode !== 'off' || env.investigator.allow.length > 0
 
-// ───────────── search engines: told first, and free to say no ─────────────
+// ───────────── search engines: only after a yes ─────────────
 
-export const WEB_ANSWERS = { yes: 'OK, search the web too', no: 'Leave search engines out' } as const
+export const WEB_ANSWERS = { yes: 'Yes, search there', no: 'No, leave search engines out' } as const
 /** The event that says the card went up. */
 export const TOLD = 'web_search_told'
 
-export type WebStanding = 'on' | 'off' | 'untold' | 'waiting' | 'declined'
+/** `untold`: nobody asked them yet. `unanswered`: the card went up and they said nothing, which is a no until they say yes. */
+export type WebStanding = 'on' | 'off' | 'untold' | 'unanswered' | 'declined'
 
-/**
- * May search engines be asked about this person now? Only with WEB_SEARCH on, after they said yes or were told, and never once they
- * said no. Somebody who has not answered had WEB_SEARCH_NOTICE_HOURS to do so.
- */
-export async function webStanding(deps: Pick<Deps, 'env' | 'store'>, userId: string, now = Date.now()): Promise<WebStanding> {
+/** May search engines be asked about this person now? Only with WEB_SEARCH on and their own yes. */
+export async function webStanding(deps: Pick<Deps, 'env' | 'store'>, userId: string): Promise<WebStanding> {
   const { web } = deps.env.investigator
   if (!web.on || !web.engines.length || !web.perRound) return 'off'
   const answer = (await deps.store.getSearchHints(userId)).webSearch
-  if (answer === false) return 'declined'
-  // A yes given in the app: the switch there says the same as the card.
-  if (answer === true) return 'on'
-  const told = (await deps.store.eventStats(userId, TOLD)).lastAt
-  if (told === null) return 'untold'
-  return now - told >= web.noticeHours * HOUR ? 'on' : 'waiting'
+  // The switch in the app says the same as the card.
+  if (typeof answer === 'boolean') return answer ? 'on' : 'declined'
+  return (await deps.store.eventStats(userId, TOLD)).lastAt === null ? 'untold' : 'unanswered'
 }
 
 export const engineList = (engines: readonly WebEngine[]): string => engines.map((e) => WEB_ENGINE_NAMES[e]).join(' and ')
 
-/** Puts the card up, once, before the first web search. */
-export async function tellAboutWebSearch(deps: Pick<Deps, 'env' | 'store'>, userId: string): Promise<void> {
+/** Puts the card up, once. Nothing is searched there until they say yes. */
+export async function askAboutWebSearch(deps: Pick<Deps, 'env' | 'store'>, userId: string): Promise<void> {
   if ((await webStanding(deps, userId)) !== 'untold') return
-  const { engines, noticeHours } = deps.env.investigator.web
+  const { engines } = deps.env.investigator.web
   const names = engineList(engines)
-  const when = noticeHours > 0 ? ` We start ${noticeHours >= 24 && noticeHours % 24 === 0 ? (noticeHours === 24 ? 'in a day' : `in ${noticeHours / 24} days`) : `in ${noticeHours} hours`} unless you say no.` : ''
   await deps.store.addTask(userId, {
     ref: null,
     kind: 'question',
-    title: 'May we search the web for you too?',
-    body: `Some people-search sites do not let us in. ${names} can show their pages about you. We would search there with your name, and where it helps your cities, your age and the relatives you named. ${names} then ${engines.length > 1 ? 'see' : 'sees'} those words, but not that they come from you.${when} Without it we do everything else as before.`,
+    title: `May we search ${names} for you?`,
+    body: `Some people-search sites do not let us in, but ${names} can show their pages about you. If you say yes, we search there, and ${engines.length > 1 ? 'they see' : 'it sees'} your name and, where it helps, your cities, your age and the relatives you named. If you say no or do not answer, we leave ${engines.length > 1 ? 'them' : 'it'} out. You can change your answer later in Settings, under “Details for people-search sites”.`,
     options: [WEB_ANSWERS.yes, WEB_ANSWERS.no],
   })
   await deps.store.addEvent(userId, { actor: 'system', kind: TOLD, ref: null, summary: `We asked whether we may search ${names} for you.` })
@@ -73,13 +65,11 @@ export async function closeWebQuestion(deps: Pick<Deps, 'store'>, userId: string
   for (const t of (await deps.store.listTasks(userId, 'open')).filter(isWebQuestion)) await deps.store.resolveTask(userId, t.id, yes ? WEB_ANSWERS.yes : WEB_ANSWERS.no)
 }
 
-/** For the app: which engines, what the person said, and from when they are asked without an answer. Null: not used here. */
+/** For the app: which engines, and what the person said. Null: not used here. */
 export async function webChoice(deps: Pick<Deps, 'env' | 'store'>, userId: string): Promise<CaseNow['web']> {
   const { web } = deps.env.investigator
   if (!web.on || !web.engines.length || !web.perRound) return null
-  const answer = (await deps.store.getSearchHints(userId)).webSearch ?? null
-  const told = answer === null ? (await deps.store.eventStats(userId, TOLD)).lastAt : null
-  return { engines: web.engines.map((e) => WEB_ENGINE_NAMES[e]), answer, startsAt: told === null ? null : told + web.noticeHours * HOUR }
+  return { engines: web.engines.map((e) => WEB_ENGINE_NAMES[e]), answer: (await deps.store.getSearchHints(userId)).webSearch ?? null }
 }
 
 /** The answer to the card. True when the card was this one. */

@@ -72,6 +72,15 @@ export function usePeopleSearch() {
   })
 }
 
+const NONE: readonly string[] = []
+/**
+ * The search engines that may be asked about this person after their yes. Empty: none here. It only reads what is already known, as it is
+ * also used before sign-in: a page that needs it asks for the report itself.
+ */
+export function useSearchEngines(): readonly string[] {
+  return useQuery({ queryKey: queryKeys.peopleSearch, queryFn: () => api.peopleSearch(), enabled: false }).data?.case?.web?.engines ?? NONE
+}
+
 /** Your household, or null. Never fetched in self mode. */
 export function useHousehold(enabled = true) {
   return useQuery({

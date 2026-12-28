@@ -37,7 +37,7 @@ export {
   type SearchVariant,
 } from './people-search.ts'
 export { researchListings, verifiedFacts, type Researched, type ResearchItem } from './research.ts'
-export { LEAD_JOBS, LEAD_REFUSALS, REMOVAL_STEPS, renderCase, runLead, type CaseView, type LeadAction, type LeadDesk, type LeadRun, type RemovalStep } from './lead.ts'
+export { LEAD_JOBS, LEAD_REFUSALS, REMOVAL_STEPS, renderCase, runLead, shortWhy, type CaseView, type LeadAction, type LeadDesk, type LeadRun, type RemovalStep } from './lead.ts'
 export { checkedFacts, givesOrders, plainReport, verifyPage, type CheckedPage } from './verifier.ts'
 export { createRemovalWork, type BeginSubmission, type RemovalEnd, type RemovalWork } from './removal-work.ts'
 export { linksIn } from './tools.ts'

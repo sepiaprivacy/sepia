@@ -10,7 +10,7 @@
 export type PersonalFieldId = 'legalName' | 'emails' | 'place' | 'jurisdiction' | 'phones' | 'otherNames' | 'pastCities' | 'relatives' | 'sameNameRelative' | 'birthYear' | 'birthDate' | 'inviteEmail' | 'productUpdates' | 'waitlistEmail'
 
 /** What a piece of information is used for. */
-export type FieldUse = 'letters' | 'search' | 'matching' | 'opt_out_forms' | 'invitation' | 'product_updates' | 'waitlist'
+export type FieldUse = 'letters' | 'search' | 'matching' | 'opt_out_forms' | 'web_search' | 'invitation' | 'product_updates' | 'waitlist'
 
 /**
  * A birth detail a people-search site's opt-out will not proceed without. `birthDate` means the full date; a site that
@@ -52,6 +52,7 @@ export const FIELD_USE_LABEL: Record<FieldUse, string> = {
   search: 'searching people-search sites',
   matching: 'recognizing your listings',
   opt_out_forms: 'opt-out forms',
+  web_search: 'web searches you allow',
   invitation: 'your household invitation',
   product_updates: 'optional product updates',
   waitlist: 'telling you when Sepia opens',
@@ -250,12 +251,21 @@ export function personalFields(sites: readonly FieldSite[] = []): Record<Persona
   }
 }
 
+/** What a web search may be made of (web-query.ts), and how each is written there. */
+const IN_WEB_SEARCH: Partial<Record<PersonalFieldId, string>> = { legalName: '', place: '', otherNames: '', pastCities: '', relatives: '', birthYear: ', as an age' }
+
+/** The disclosure where search engines can be asked about a person: they receive some fields too, after that person's yes. */
+export function withSearchEngines(d: FieldDisclosure, engines: readonly string[]): FieldDisclosure {
+  const how = IN_WEB_SEARCH[d.id]
+  return !engines.length || how === undefined ? d : { ...d, usedFor: [...d.usedFor, 'web_search'], sentTo: [...d.sentTo, `${listNames(engines)}${how}, only if you say yes to searching there`] }
+}
+
 /** The short line shown under a field or group: what it is used for, and who receives it. */
 export function disclosureLine(d: FieldDisclosure): { usedFor: string; sentTo: string } {
   const uses = d.usedFor.map((u) => FIELD_USE_LABEL[u])
   return {
     usedFor: uses.length ? `Used for ${listNames(uses)}` : 'Not used today',
-    sentTo: d.sentTo.length ? `Sent to ${d.sentTo.map(lowerGeneric).join('; ')}` : 'Never sent to a broker or a site',
+    sentTo: d.sentTo.length ? `Sent to ${d.sentTo.map(lowerGeneric).join('; ')}` : 'Not sent to a data broker or a people-search site',
   }
 }
 

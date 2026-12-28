@@ -46,11 +46,12 @@ export interface World {
   stop(): void
 }
 
-export async function startWorld(modelUrl: string, log: (line: string) => void): Promise<World> {
+/** `real`: a model of OpenRouter reads the sites and fills the forms, through the gate. Without it the script does. */
+export async function startWorld(modelUrl: string, log: (line: string) => void, real?: { gate: string; model: string } | null): Promise<World> {
   const python = join(SERVICE, '.venv/bin/python')
   if (!existsSync(python)) throw new Error('The browser service is not set up: run `uv sync` and `uv run playwright install chromium` in services/browser')
   // Only what it needs: no key or address of this computer's own settings gets in.
-  const env = { PATH: process.env.PATH, HOME: process.env.HOME, TMPDIR: process.env.TMPDIR, MODE: 'dev', BROWSER_CONCURRENCY: '3', BROWSER_MAX_STEPS: '10', MODEL_BASE_URL: modelUrl, BROWSER_MODEL: 'trial-browser', BROWSER_USE_LOGGING_LEVEL: 'result' }
+  const env = { PATH: process.env.PATH, HOME: process.env.HOME, TMPDIR: process.env.TMPDIR, MODE: 'dev', BROWSER_CONCURRENCY: '3', BROWSER_MAX_STEPS: '10', ...(real ? { OPENROUTER_API_KEY: 'held-by-the-gate', BROWSER_MODEL: real.model, TRIAL_GATE: real.gate } : { MODEL_BASE_URL: modelUrl, BROWSER_MODEL: 'trial-browser' }), BROWSER_USE_LOGGING_LEVEL: 'result' }
   const child = spawn(python, ['-m', 'tests.trial_service'], { cwd: SERVICE, env, stdio: ['pipe', 'pipe', 'pipe'] })
   createInterface({ input: child.stderr }).on('line', log)
   const first = await new Promise<string>((ok, no) => {

@@ -10,7 +10,7 @@ import { auditSites, scanSites } from '../src/people-search.ts'
 import { DATABASE_URL, eventsOf, setup, signed, type Harness } from './helpers.ts'
 
 const YEAR = new Date().getUTCFullYear()
-const ON = { INVESTIGATOR: 'on', PEOPLE_SEARCH_AI: 'on', PEOPLE_SEARCH_RETRY_DELAY_MS: '0', WEB_SEARCH_GAP_SECONDS: '0', WEB_SEARCH_NOTICE_HOURS: '0' }
+const ON = { INVESTIGATOR: 'on', PEOPLE_SEARCH_AI: 'on', PEOPLE_SEARCH_RETRY_DELAY_MS: '0', WEB_SEARCH_GAP_SECONDS: '0' }
 /** The site a search request is for. */
 const siteOf = (req: SearchRequest) => scanSites().find((s) => s.domains.join() === req.domains.join())!.id
 const plain = auditSites().map((s) => s.id)
@@ -59,7 +59,7 @@ describe.skipIf(!DATABASE_URL)('the investigator', { timeout: 60_000 }, () => {
   })
 
   /** Every site says it has nobody, unless the script says otherwise. */
-  async function start(o: { env?: Record<string, string>; found?: (site: string, req: SearchRequest) => SearchCandidate[] | string | undefined; lead?: boolean; hints?: Record<string, unknown>; legalName?: string } = {}) {
+  async function start(o: { env?: Record<string, string>; found?: (site: string, req: SearchRequest) => SearchCandidate[] | string | undefined; lead?: boolean; hints?: Record<string, unknown>; legalName?: string; /** They did not say yes to search engines. */ unanswered?: boolean } = {}) {
     model = scriptedModel()
     browser = createFakeBrowser(undefined, (req) => {
       const r = o.found?.(siteOf(req), req)
@@ -68,7 +68,7 @@ describe.skipIf(!DATABASE_URL)('the investigator', { timeout: 60_000 }, () => {
     h = await setup('self', { browser, env: { ...ON, ...o.env } })
     if (o.lead !== false) h.deps.harness = model.harness
     await h.call('POST', '/api/onboarding/profile', { legalName: o.legalName ?? 'Dale Lindsey', jurisdiction: 'us-other', city: 'Reno', region: 'NV', country: 'US' })
-    await h.deps.store.saveSearchHints('local', { birthYear: YEAR - 46, relatives: ['Orla Tarrow'], pastCities: [{ city: 'Salem', region: 'OR' }], ...o.hints })
+    await h.deps.store.saveSearchHints('local', { birthYear: YEAR - 46, relatives: ['Orla Tarrow'], pastCities: [{ city: 'Salem', region: 'OR' }], ...(o.env?.WEB_SEARCH === 'on' && !o.unanswered ? { webSearch: true } : {}), ...o.hints })
   }
   const drain = async () => {
     for (const q of ['people-search-scan', 'case-lead', 'case-work']) await h.deps.jobs.drain(q)
@@ -102,7 +102,7 @@ describe.skipIf(!DATABASE_URL)('the investigator', { timeout: 60_000 }, () => {
     expect(asked.filter((x) => x === B)).toHaveLength(1)
     // The stranger of another age is not kept, not even as somebody set aside.
     expect((await listings()).map((l) => [l.age, l.verdict])).toEqual([[46, 'match']])
-    expect((await jobs()).every((j) => !JSON.stringify(j.detail ?? '').includes('71'))).toBe(true)
+    expect((await jobs()).every((j) => !JSON.stringify(j.detail ?? '').replace(/lst_[0-9a-f]+/g, '').includes('71'))).toBe(true)
     expect((await tasks()).map((t) => t.kind)).toContain('confirm_listing')
     const r = (await h.call('GET', '/api/people-search')).json
     expect(r.sites.find((x: any) => x.siteId === A)).toMatchObject({ status: 'found' })
@@ -204,6 +204,26 @@ describe.skipIf(!DATABASE_URL)('the investigator', { timeout: 60_000 }, () => {
     expect((await listings()).map((x) => x.siteId).sort()).toEqual([A, B].sort())
   })
 
+  it('a lead that asks the person first is sent to the page, and what stands there is searched after the yes', async () => {
+    await start({ legalName: 'Glenn Pruitt', found: (s, req) => (s === A && req.inputs.lastName === 'Pruitt' ? [person(A, 'glenn', { name: 'Glenn Pruitt' })] : s === B && req.inputs.lastName === 'Marsh' ? [person(B, 'glenn-m', { name: 'Glenn Marsh' })] : undefined) })
+    browser.pageScript = (req) => (req.url.includes('glenn-m') ? ['Glenn Marsh', 'Age 46', 'Lives in Reno, NV'] : ['Glenn Pruitt', 'Age 46', 'Lives in Reno, NV', 'Also known as Glenn Marsh'])
+    const said: string[] = []
+    model.always((v) => {
+      if (v.tools.includes('report')) return say('ok')
+      said.push(...v.lastResults)
+      return !v.lastResults.length && /L1 on/.test(v.prompt) ? call('ask_person', { listing: 'L1', why }) : say('ok')
+    })
+    await scan()
+    const [l] = await listings()
+    // Asked once, and only after the page was read. The name on it was searched at once, and could prove nothing before the yes.
+    const order = (await jobs()).filter((j) => j.listingId === l!.id && j.status === 'done').sort((a, b) => a.finishedAt! - b.finishedAt!).map((j) => j.kind)
+    expect(order).toEqual(['open_listing', 'ask_person'])
+    expect(said.join()).not.toMatch(/undefined/)
+    expect((await h.call('POST', `/api/people-search/listings/${l!.id}/confirm`, { isMe: true })).status).toBe(200)
+    await finish()
+    expect((await listings()).map((x) => x.siteId).sort()).toEqual([A, B].sort())
+  })
+
   it('what a listing\'s own page showed is not lost when a later search shows less of it', async () => {
     await start({ lead: false, found: (s) => (s === C ? [person(C, 'dale', { age: null, locations: ['Reno, NV'] })] : undefined) })
     browser.pageScript = () => ['Dale Lindsey', 'Age 46', 'Lives in Reno, NV', 'Used to live in Salem, OR']
@@ -263,6 +283,24 @@ describe.skipIf(!DATABASE_URL)('the investigator', { timeout: 60_000 }, () => {
       expect((await jobs()).every((j) => j.detail === null || j.kind === 'ask_person')).toBe(true)
     })
 
+    it('the same words are not asked twice, and an empty answer is not asked again with a fact more', async () => {
+      await start({ env: web })
+      browser.webScript = () => ({ outcome: 'none' })
+      const ask = (over: Record<string, unknown>) => ['web_search', { name: 'F1', why, ...over }] as [string, Record<string, unknown>]
+      const said: string[] = []
+      let step = 0
+      model.always((v) => {
+        said.push(...v.lastResults)
+        if (v.lastResults.length || !/Web search: on/.test(v.prompt)) return say('ok')
+        if (!step++) return calls(ask({}), ask({ spelling: 'as_given' }))
+        return /web_search F1 \(first_last\) open web -> none/.test(v.prompt) ? calls(ask({ spelling: 'last_first' }), ask({ all: ['F2'] })) : say('ok')
+      })
+      await scan()
+      expect(new Set(browser.webSearches.map((q) => q.query))).toEqual(new Set(['"Dale Lindsey"']))
+      expect((await jobs()).filter((j) => j.kind === 'web_search' && j.status === 'refused').map((j) => j.outcome)).toEqual(['nothing_new', 'nothing_new', 'nothing_new'])
+      expect(said.join()).toContain('Ask with a fact, a name or a site')
+    })
+
     it('an engine that answers something else is dropped for the next one', async () => {
       await start({ env: web, lead: false, found: closed })
       browser.webScript = (req) => (req.engine === 'google' ? [{ title: 'Garden tools', url: 'https://tools.example/', snippet: 'Rakes' }] : { outcome: 'none' })
@@ -274,8 +312,8 @@ describe.skipIf(!DATABASE_URL)('the investigator', { timeout: 60_000 }, () => {
       expect(browser.webSearches.length).toBeLessThanOrEqual(8)
     })
 
-    it('nobody is searched for before they were told, and no means no', async () => {
-      await start({ env: { ...web, WEB_SEARCH_NOTICE_HOURS: '24' }, found: closed })
+    it('nobody is searched for there without a yes, and no means no', async () => {
+      await start({ unanswered: true, env: web, found: closed })
       model.always((v) => (v.lastResults.length ? say('ok') : call('web_search', { name: 'F1', all: ['F2'], why })))
       await scan()
       expect(browser.webSearches).toEqual([])
@@ -291,12 +329,28 @@ describe.skipIf(!DATABASE_URL)('the investigator', { timeout: 60_000 }, () => {
     })
   })
 
+  it('a round that should have ended long ago is on the health check and in the panel, one under way is not', async () => {
+    await start({ lead: false })
+    const { checkOps } = await import('../src/ops.ts')
+    const { adminAgent } = await import('../src/admin-cases.ts')
+    expect(await adminAgent(h.deps, Date.now())).toBeNull()
+    const id = await h.deps.store.createScan('local', { trigger: 'scheduled', mode: 'approve', sitesTotal: 1 })
+    const round = { siteIds: [A], since: Date.now(), plain: false, codeOnly: [], again: [], wakes: 0, byLead: 0, byCode: 0, lastWakeAt: Date.now(), errors: 0 }
+    const seen = async (hours: number) => {
+      await h.deps.store.updateScan('local', id, { status: 'running', startedAt: Date.now() - hours * 3_600_000, round })
+      const a = (await adminAgent(h.deps, Date.now()))!
+      return [a.running, a.stuck, (await checkOps(h.deps)).find((x) => x.id === 'cases_stuck')?.detail.slice(0, 20) ?? null]
+    }
+    expect(await seen(5)).toEqual([1, 0, null])
+    expect(await seen(11)).toEqual([1, 1, '1 round of searching'])
+  })
+
   describe('search engines allowed after the round is over', () => {
-    const web = { WEB_SEARCH: 'on', WEB_SEARCH_NOTICE_HOURS: '24' }
+    const web = { WEB_SEARCH: 'on' }
     const closed = (s: string) => (s === A ? 'captcha_failed' : undefined)
 
     it('a yes takes the search up again there, once, and asks no site a second time', async () => {
-      await start({ env: web, lead: false, found: closed })
+      await start({ unanswered: true, env: web, lead: false, found: closed })
       browser.webScript = () => [{ title: 'Dale Lindsey, Age 46 - Reno, NV', url: urlOn(A, 'p/dale-lindsey-9'), snippet: 'Lived in Salem, OR.' }]
       const first = await scan()
       const searches = browser.searches.length
@@ -316,15 +370,26 @@ describe.skipIf(!DATABASE_URL)('the investigator', { timeout: 60_000 }, () => {
       expect(browser.webSearches.length).toBe(asked)
     })
 
-    it('so does the end of the time to say no', async () => {
-      await start({ env: web, lead: false, found: closed })
+    it('no answer is a no, however long it takes, and only a yes given later starts it', async () => {
+      await start({ unanswered: true, env: web, lead: false, found: closed })
       const first = await scan()
       const { caseTick } = await import('../src/case-work.ts')
-      await caseTick(h.deps, Date.now() + 2 * 3_600_000)
+      const { webStanding } = await import('../src/investigator.ts')
+      // Weeks later, by the clock of the card and by that of the round.
+      for (const days of [2, 15, 60]) {
+        await h.deps.db.$client`update events set at = at - ${days * 86_400_000} where kind = 'web_search_told'`
+        await caseTick(h.deps, Date.now() + days * 86_400_000)
+        await drain()
+        expect(await webStanding(h.deps, 'local')).toBe('unanswered')
+      }
       expect((await h.deps.store.latestScan('local'))!.id).toBe(first.id)
-      await h.deps.db.$client`update events set at = at - ${25 * 3_600_000} where kind = 'web_search_told'`
-      await caseTick(h.deps, Date.now() + 4 * 3_600_000)
-      expect((await finish()).id).not.toBe(first.id)
+      await scan()
+      expect(browser.webSearches).toEqual([])
+      // Asked once, not again.
+      expect((await h.deps.store.listTasks('local')).filter((t) => t.options.includes(WEB_ANSWERS.yes))).toHaveLength(1)
+      expect((await h.call('POST', '/api/people-search/hints', { webSearch: true })).status).toBe(200)
+      expect(await webStanding(h.deps, 'local')).toBe('on')
+      await finish()
       expect(browser.webSearches.length).toBeGreaterThan(0)
     })
   })
@@ -514,7 +579,8 @@ describe.skipIf(!DATABASE_URL)('the investigator', { timeout: 60_000 }, () => {
     let web = 0
     model.always((v) => {
       if (v.tools.includes('report') || v.lastResults.length) return say('ok')
-      const ready = [...v.prompt.matchAll(/^- ([a-z0-9-]+): ready/gm)].map((m) => m[1]!)
+      // Sites of which the same is to be said stand on one line.
+      const ready = [...v.prompt.matchAll(/^- ([a-z0-9, -]+): ready/gm)].flatMap((m) => m[1]!.split(', '))
       pass.push(ready.length)
       if (ready.length) return calls(...ready.slice(0, 6).map((s) => search(s)))
       const boise = /(F\d+) city \(past\), lead, seen on/.exec(v.prompt)?.[1]

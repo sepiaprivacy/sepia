@@ -282,7 +282,7 @@ export interface PeopleSearchStore {
   /** Every look at a listing's own page or at an engine's result for it, oldest first. Nothing is decrypted. */
   pageLooks(userId: string): Promise<{ id: string; listingId: string; outcome: string; at: number }[]>
   /** Rounds that are under way, over all customers. */
-  runningRounds(): Promise<{ userId: string; scanId: string; round: RoundState }[]>
+  runningRounds(): Promise<{ userId: string; scanId: string; round: RoundState; startedAt: number }[]>
   /** What the search engines answered since a time, over all customers: engine, outcome and time. */
   webSearches(since: number, scanId?: string): Promise<{ engine: string; outcome: string; at: number }[]>
   /** The end of a round: result pages of search engines name strangers, so their text and pictures go. That they were asked stays. */
@@ -562,8 +562,8 @@ export function createPeopleSearchStore(
           .insert(peopleSearchProfiles)
           .values({ userId, hints: value, updatedAt: now() })
           .onConflictDoUpdate({ target: peopleSearchProfiles.userId, set: { hints: value, updatedAt: now() } })
-        // Their no to search engines holds from this moment, also for a query that waits or runs.
-        if (hints.webSearch === false) await stopWebSearches(tx, userId, now())
+        // Without their yes to search engines no query goes on from this moment, also one that waits or runs.
+        if (hints.webSearch !== true) await stopWebSearches(tx, userId, now())
       })
     },
 
@@ -763,7 +763,7 @@ export function createPeopleSearchStore(
     },
     async runningRounds() {
       const t = peopleSearchScans
-      const rows = await db.select({ userId: t.userId, scanId: t.id, round: t.round }).from(t).where(and(eq(t.status, 'running'), isNotNull(t.round))).orderBy(asc(t.startedAt))
+      const rows = await db.select({ userId: t.userId, scanId: t.id, round: t.round, startedAt: t.startedAt }).from(t).where(and(eq(t.status, 'running'), isNotNull(t.round))).orderBy(asc(t.startedAt))
       return rows.map((r) => ({ ...r, round: r.round! }))
     },
     async webSearches(since, scanId) {
