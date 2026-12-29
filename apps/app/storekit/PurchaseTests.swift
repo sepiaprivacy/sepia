@@ -403,7 +403,7 @@ final class PurchaseTests: XCTestCase {
     guard let code = env["CODE"], !code.isEmpty else { throw XCTSkip("needs --today") }
     signUp("today")
     setUpToTheAudit()
-    let done = app.buttons["Open my dashboard"].firstMatch
+    let done = app.buttons["Go to Home"].firstMatch
     XCTAssertTrue(done.waitForExistence(timeout: 180), "the audit did not finish")
     XCTAssertFalse(app.buttons["Have Sepia remove them"].exists || app.buttons["Set up removal"].exists, "removal is offered, and cannot be had here")
     shot("today-setup")
@@ -412,8 +412,8 @@ final class PurchaseTests: XCTestCase {
       for word in ["$69", "$49", "website", "See plans", "Restore purchases", "Choose Sepia"] { XCTAssertFalse(self.text(word).exists, "\(page) says \(word)") }
     }
     nothing("setup")
-    press("Open my dashboard")
-    see("You are on the free audit")
+    press("Go to Home")
+    see("Nothing is running")
     shot("today-home")
     nothing("Home")
     plan()

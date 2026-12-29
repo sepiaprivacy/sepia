@@ -22,6 +22,7 @@ import { handleMailEvent } from './mail-events.ts'
 import { mailHealthView } from './mail-health.ts'
 import { mailRefused } from './mail-watch.ts'
 import { handleMarketingMailEvent, isMarketingStream, marketingPublicRoutes, marketingRoutes } from './marketing.ts'
+import { signedInRoutes } from './signed-in.ts'
 import { WebhookError } from '@sepia/mail'
 import { householdErrorResponse, householdRoutes } from './household.ts'
 import { identityRoutes } from './identity.ts'
@@ -311,6 +312,7 @@ export function createApp(deps: Deps) {
   complaintRoutes(app, deps)
   mailboxRoutes(app, deps)
   progressRoutes(app, deps)
+  signedInRoutes(app, deps, input)
 
   // Customer routes below act on c.get('profileId') only: the caller's own profile or a dependent they manage.
 

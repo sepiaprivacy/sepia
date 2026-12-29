@@ -2,11 +2,11 @@ import { useEffect, useState, type ReactNode } from 'react'
 import { Image, Pressable, ScrollView, View, type ImageSourcePropType } from 'react-native'
 import Ionicons from '@expo/vector-icons/Ionicons'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
-import type { PeopleSearchAttempt, PeopleSearchPageCheck, PeopleSearchSiteRow } from '@sepia/contracts'
+import type { PeopleSearchAttempt, PeopleSearchSiteRow } from '@sepia/contracts'
 import { MOCK_SCREENSHOT, MOCK_SEARCH_PAGE } from '../api/mock-people-search'
 import { deliverPicture } from '../lib/files'
 import { shortDate } from '../lib/format'
-import { byScan, checkFacts, deciding, hasProof, proofFacts, type ProofFact } from '../lib/search-proof'
+import { byScan, deciding, hasProof, proofFacts, type ProofFact } from '../lib/search-proof'
 import { useLayout, useTheme } from '../theme/ThemeProvider'
 import { radius, space } from '../theme/tokens'
 import { ApiImage } from './ApiImage'
@@ -29,7 +29,7 @@ export function Shot({ path, label, caption, strip, beside }: { path: string; la
           <ApiImage path={path} fallback={MOCK_IMAGES[path]} style={{ width: '100%', aspectRatio: 16 / 10, backgroundColor: c.sunken }} accessibilityLabel={label} onLoaded={setSource} />
         </View>
         {caption ? (
-          <Text variant="caption" tone="muted" style={{ paddingTop: space.md }}>
+          <Text variant="small" tone="muted" style={{ paddingTop: space.md }}>
             {caption}
           </Text>
         ) : null}
@@ -38,7 +38,7 @@ export function Shot({ path, label, caption, strip, beside }: { path: string; la
         {/* The picture itself says so to a screen reader and takes the keyboard. */}
         {source ? (
           <Pressable aria-hidden accessible={false} focusable={false} tabIndex={-1} onPress={() => setOpen(true)} style={{ minHeight: 44, justifyContent: 'center' }}>
-            <Text variant="caption" style={{ textDecorationLine: 'underline' }}>
+            <Text variant="small" style={{ textDecorationLine: 'underline' }}>
               See it in full
             </Text>
           </Pressable>
@@ -71,7 +71,7 @@ function FullSize({ source, label, name, onClose }: { source: ImageSourcePropTyp
         {uri ? <Button label="Save picture" size="sm" variant="secondary" onPress={() => void deliverPicture(uri, `${name}.png`).then(() => setFailed(false), () => setFailed(true))} /> : null}
       </View>
       {failed ? (
-        <Text variant="caption" tone="danger" role="alert" style={{ padding: space.lg }}>
+        <Text variant="small" tone="danger" role="alert" style={{ padding: space.lg }}>
           The picture could not be saved.
         </Text>
       ) : null}
@@ -128,7 +128,7 @@ export function Searches({ site }: { site: PeopleSearchSiteRow }) {
         byScan(attempts).flatMap((scan, _, scans) => scan.map((a, i) => <Attempt key={a.id} attempt={a} site={site} title={[scan.length > 1 || scans.length > 1 ? `Search ${i + 1} of ${scan.length}` : '', scans.length > 1 ? `scan of ${shortDate(scan[0]!.startedAt)}` : ''].filter(Boolean).join(', ') || null} shown={a === main} />))
       ) : (
         <View style={{ gap: space.md }}>
-          <Text variant="caption" tone="muted">
+          <Text variant="small" tone="muted">
             {`There is no full record of this search${site.searchedAt ? ` from ${shortDate(site.searchedAt)}` : ''}. Sepia keeps one for searches made since that was added.`}
           </Text>
           {site.searched?.length ? <Facts quiet items={[{ k: 'Searched', v: site.searched.join('; ') }]} /> : null}
@@ -154,7 +154,7 @@ function Attempt({ attempt: a, site, title, shown }: { attempt: PeopleSearchAtte
           <SmallLink label="See the screenshot" says={`See the screenshot of ${a.label} on ${site.name}`} onPress={() => setPicture(true)} />
         )
       ) : (
-        <Text variant="caption" tone="muted">
+        <Text variant="small" tone="muted">
           {a.screenshotSha256 ? 'The screenshot has been deleted, as it is after 30 days or when a newer search has its own. Its sha256 stays.' : 'No screenshot was taken.'}
         </Text>
       )}
@@ -167,7 +167,7 @@ function Attempt({ attempt: a, site, title, shown }: { attempt: PeopleSearchAtte
 function SmallLink({ label, says, expanded, onPress }: { label: string; says: string; expanded?: boolean; onPress: () => void }) {
   return (
     <Pressable role="button" aria-expanded={expanded} accessibilityLabel={says} onPress={onPress} style={{ minHeight: 44, justifyContent: 'center', alignSelf: 'flex-start' }}>
-      <Text variant="caption" style={{ textDecorationLine: 'underline' }}>
+      <Text variant="small" style={{ textDecorationLine: 'underline' }}>
         {label}
       </Text>
     </Pressable>
@@ -190,7 +190,7 @@ const factLines = (facts: ProofFact[], says: string, open: (url: string) => unkn
     k,
     v: (
       <>
-        <Text variant="caption" selectable>
+        <Text variant="small" selectable>
           {v}
         </Text>
         {url ? <SmallLink label="Open this page" says={says} onPress={() => void open(url)} /> : null}
@@ -204,23 +204,10 @@ export const hashLine = (sha256: string | null) =>
         {
           k: 'Screenshot sha256',
           v: (
-            <Text variant="caption" mono tone="muted" selectable>
+            <Text variant="small" mono tone="muted" selectable>
               {sha256}
             </Text>
           ),
         },
       ]
     : []
-
-/** The last look at a listing's own page after an opt-out: what "gone" rests on, or why it is not said yet. */
-export function CheckProof({ check, siteName, picture }: { check: PeopleSearchPageCheck; siteName: string; /** False: it is on the page already. */ picture: boolean }) {
-  const openLink = useOpenLink()
-  const facts = checkFacts(check)
-  return (
-    <View style={{ gap: space.md }}>
-      <Facts quiet items={factLines(facts.filter((f) => !f.technical), '', openLink)} />
-      {picture && check.screenshotUrl ? <Shot path={check.screenshotUrl} label={`Screenshot of the listing’s page on ${siteName} when it was checked`} /> : null}
-      <Technical about={`our check of the page on ${siteName}`} items={[...factLines(facts.filter((f) => f.technical), `Open the page checked on ${siteName}`, openLink), ...hashLine(check.screenshotSha256)]} />
-    </View>
-  )
-}

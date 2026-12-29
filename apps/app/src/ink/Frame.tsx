@@ -151,7 +151,7 @@ function Bar() {
             {at.phases.map((p, i) => (
               // Nothing to press, so nothing that looks like the site's links: the line under the bar says how far it is.
               <View key={p} role="listitem" aria-current={i === now ? 'step' : undefined} style={{ height: 36, justifyContent: 'center' }}>
-                <Text variant="micro" color={i === now ? c.ink : i < now ? c.muted : c.faint} numberOfLines={1}>
+                <Text variant="small" color={i === now ? c.ink : i < now ? c.muted : c.faint} numberOfLines={1}>
                   {p}
                 </Text>
               </View>
@@ -162,11 +162,11 @@ function Bar() {
         {wide ? (
           at?.onBack ? (
             <Pressable onPress={at.onBack} role="button" accessibilityLabel="Back" style={({ pressed, hovered }: { pressed: boolean; hovered?: boolean }) => ({ height: 44, paddingHorizontal: space.lg, justifyContent: 'center', borderRadius: radius.sm, backgroundColor: pressed || hovered ? c.sunken2 : c.sunken })}>
-              <Text variant="micro">← Back</Text>
+              <Text variant="small">← Back</Text>
             </Pressable>
           ) : null
         ) : at ? (
-          <Text variant="micro" tone="muted" maxFontSizeMultiplier={1.3} numberOfLines={1} style={{ flexShrink: 1, paddingRight: at.onBack ? MARGIN - space.xs : 0 }}>
+          <Text variant="small" tone="muted" maxFontSizeMultiplier={1.3} numberOfLines={1} style={{ flexShrink: 1, paddingRight: at.onBack ? MARGIN - space.xs : 0 }}>
             {at.phase}
           </Text>
         ) : null}
@@ -296,7 +296,7 @@ function OnInk({ paper, children }: { paper: Palette; children: ReactNode }) {
       </ScrollView>
       {longer && !end ? (
         <View aria-hidden style={{ position: 'absolute', left: 0, right: 0, bottom: 0, height: 36, alignItems: 'center', justifyContent: 'center', backgroundColor: c.bg, borderTopWidth: 1, borderTopColor: c.lineStrong, pointerEvents: 'none' }}>
-          <Text variant="micro" tone="muted">
+          <Text variant="small" tone="muted">
             The letter goes on ↓
           </Text>
         </View>
@@ -385,7 +385,7 @@ function PhonePage({ scene, read, ink = 'mid', children, footer, folds, fills, p
         <View ref={body} collapsable={false} style={{ paddingTop: caption ? space.xs : tall ? space.sm : space.xl, paddingBottom: space.sm }}>
           {/* On the paper and not on the picture, where its own ground would black out what it speaks of. */}
           {caption ? (
-            <Text aria-hidden variant="micro" tone="faint" center maxFontSizeMultiplier={1.6} style={{ fontSize: 11, lineHeight: 15, paddingHorizontal: space.xl, paddingBottom: folded ? space.sm : space.md }}>
+            <Text aria-hidden variant="small" tone="faint" center maxFontSizeMultiplier={1.6} style={{ fontSize: 11, lineHeight: 15, paddingHorizontal: space.xl, paddingBottom: folded ? space.sm : space.md }}>
               {caption}
             </Text>
           ) : null}
@@ -453,7 +453,7 @@ function Reading({ read, wide, bare }: { read: ReadOut; wide?: boolean; bare?: b
     <>
       {read.label ? (
         <View style={[patch, { left: wide ? 18 : 14, maxWidth: wide ? '80%' : bare ? Math.round(width * 0.32) - 6 : '48%' }]} aria-hidden={!read.value}>
-          <Text variant="micro" tone="muted" style={wide ? balanced : { fontSize: 11, lineHeight: 15 }}>
+          <Text variant="small" tone="muted" style={wide ? balanced : { fontSize: 11, lineHeight: 15 }}>
             {read.label}
           </Text>
           {read.value ? (
@@ -466,7 +466,7 @@ function Reading({ read, wide, bare }: { read: ReadOut; wide?: boolean; bare?: b
       {wide && read.state ? (
         <View style={[patch, { right: 18, flexDirection: 'row', alignItems: 'center', gap: space.sm }]}>
           <View aria-hidden style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: c.brand }} />
-          <Text variant="micro">{read.state}</Text>
+          <Text variant="small">{read.state}</Text>
         </View>
       ) : null}
     </>

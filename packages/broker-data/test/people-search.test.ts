@@ -133,10 +133,22 @@ describe('people-search catalog', () => {
 
   it('every active site can be searched, or says why not', () => {
     const cannot = peopleSearchSites.filter((s) => s.active && !searchable(s))
-    expect(cannot.map((s) => s.id).sort()).toEqual(['clustrmaps', 'infotracer', 'nuwber', 'unpan'])
+    expect(cannot.map((s) => s.id).sort()).toEqual(['clustrmaps', 'infotracer', 'nuwber', 'thatsthem', 'unpan'])
     for (const s of cannot) expect(s.noSearch, s.id).toMatch(/\.$/)
     const { noSearch: _, ...silent } = getSite('nuwber')!
     expect(() => validateSite(silent)).toThrow(/noSearch/)
+  })
+
+  it('a site whose owner is searched already is covered by that search, and by nothing more', () => {
+    const covered = peopleSearchSites.filter((s) => s.coveredBy)
+    expect(covered.map((s) => [s.id, s.coveredBy])).toEqual([['thatsthem', 'spokeo']])
+    for (const s of covered) {
+      const by = getSite(s.coveredBy!)!
+      expect([searchable(s), searchable(by), by.parent === s.parent && s.parent !== null]).toEqual([false, true, true])
+      // One search stands for both. One opt-out does not: nobody read that on the owner's own page.
+      expect(coveredWith(s)).toEqual([])
+    }
+    expect(() => validateSite({ ...getSite('thatsthem')!, noSearch: undefined } as never)).toThrow(/coveredBy/)
   })
 
   it('never automates phone-confirmed, account-only or inactive opt-outs', () => {

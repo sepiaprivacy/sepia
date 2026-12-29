@@ -40,7 +40,7 @@ export default function DeleteAccount() {
       (removed ? { profileId: removed.profileId, name: removed.name, role: 'member', kind: 'dependent', status: 'active', inviteEmail: null, isMe: false, canManage: false, onboardingStep: null, totals: null } : null)
     if (!dependent) {
       return (
-        <Screen width="column" topInset={false} title="Delete data">
+        <Screen deep title="Delete data">
           <Notice tone="warn">Only a household owner or admin can delete a dependent's data, and only for someone in their household.</Notice>
           <Button label="Back" variant="secondary" onPress={() => (router.canGoBack() ? router.back() : router.replace('/settings'))} />
         </Screen>
@@ -97,7 +97,7 @@ function DeleteOwnAccount() {
   const genericError = del.error && !(del.error instanceof ApiError && (del.error.code === 'owner_must_transfer_or_remove' || del.error.code === 'dependents_need_confirmation' || del.error.code === 'subscription_active')) ? del.error : null
 
   return (
-    <Screen width="column" topInset={false} title="Delete your account" subtitle="Permanent. Read this first.">
+    <Screen deep title="Delete your account" lead="Permanent. Read this first.">
       <Notice tone="danger">
         Deleting your account can't be undone. We can't restore anything afterwards, and your agent stops for good.
       </Notice>
@@ -194,7 +194,7 @@ function DeleteDependent({ m }: { m: HouseholdMember }) {
   })
 
   return (
-    <Screen width="column" topInset={false} title={`Delete ${first}'s data`} subtitle="Permanent. Read this first.">
+    <Screen deep title={`Delete ${first}'s data`} lead="Permanent. Read this first.">
       <Notice tone="danger">
         This permanently deletes everything Sepia holds for {full}. It can't be undone, and {first}'s agent stops for good.
       </Notice>
@@ -232,7 +232,7 @@ function WhatGoes({ who, dependent }: { who: string; dependent?: boolean }) {
           ...(!dependent && config.mode !== 'self' ? ['Your sign-in, and every session on every device; notifications stop'] : []),
         ]}
       />
-      <Text variant="caption" tone="muted">
+      <Text variant="small" tone="muted">
         Stored files ({your} raw mail and screenshots) are erased with the rest, not just hidden.
       </Text>
     </Section>

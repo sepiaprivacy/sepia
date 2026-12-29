@@ -22,7 +22,7 @@ import { tidyReview } from './review.ts'
 import { isReviewProfile } from './review-ids.ts'
 import { awaitsApproval, runScan, scheduleScans } from './people-search.ts'
 import { caseTick, endOpenRounds, runLeadJob, workCase } from './case-work.ts'
-import { investigatorPossible } from './investigator.ts'
+import { closeWebQuestions, investigatorPossible } from './investigator.ts'
 import { QUEUES, type LeadJobData, type ScanJobData, type TurnJob } from './jobs.ts'
 import type { Deps } from './wiring.ts'
 
@@ -223,6 +223,7 @@ export async function startRuntime(deps: Deps, opts: { schedules?: boolean } = {
   await deps.jobs.start()
   // Before anybody can be signed in to it: switched off, or a new key, and the reviewers' demo account goes.
   await tidyReview(deps).catch((err) => deps.log.error('the demo account could not be tidied up', { err }))
+  await closeWebQuestions(deps).catch((err) => deps.log.error('old cards about search engines could not be closed', { err }))
   if (!investigatorPossible(deps.env)) await endOpenRounds(deps).catch((err) => deps.log.error('open rounds could not be ended', { err }))
   await deps.jobs.startWorkers(
     {

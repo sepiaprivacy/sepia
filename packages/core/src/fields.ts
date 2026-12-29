@@ -52,7 +52,7 @@ export const FIELD_USE_LABEL: Record<FieldUse, string> = {
   search: 'searching people-search sites',
   matching: 'recognizing your listings',
   opt_out_forms: 'opt-out forms',
-  web_search: 'web searches you allow',
+  web_search: 'web searches, unless you turn them off',
   invitation: 'your household invitation',
   product_updates: 'optional product updates',
   waitlist: 'telling you when Sepia opens',
@@ -254,10 +254,10 @@ export function personalFields(sites: readonly FieldSite[] = []): Record<Persona
 /** What a web search may be made of (web-query.ts), and how each is written there. */
 const IN_WEB_SEARCH: Partial<Record<PersonalFieldId, string>> = { legalName: '', place: '', otherNames: '', pastCities: '', relatives: '', birthYear: ', as an age' }
 
-/** The disclosure where search engines can be asked about a person: they receive some fields too, after that person's yes. */
+/** The disclosure where search engines are asked about a person: they receive some fields too, until that person turns it off. */
 export function withSearchEngines(d: FieldDisclosure, engines: readonly string[]): FieldDisclosure {
   const how = IN_WEB_SEARCH[d.id]
-  return !engines.length || how === undefined ? d : { ...d, usedFor: [...d.usedFor, 'web_search'], sentTo: [...d.sentTo, `${listNames(engines)}${how}, only if you say yes to searching there`] }
+  return !engines.length || how === undefined ? d : { ...d, usedFor: [...d.usedFor, 'web_search'], sentTo: [...d.sentTo, `${listNames(engines)}${how}, unless you turn that off`] }
 }
 
 /** The short line shown under a field or group: what it is used for, and who receives it. */

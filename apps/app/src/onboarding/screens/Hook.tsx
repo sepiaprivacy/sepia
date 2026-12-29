@@ -86,7 +86,7 @@ export function NameScreen({ ctl }: { ctl: OnboardingController }) {
         help="Include any middle name used on official documents."
       />
       <Disclosure field="legalName" />
-      <Text variant="callout" tone="muted">
+      <Text variant="small" tone="muted">
         {who.dep ? 'Add only someone you may legally act for.' : 'Use your own name: Sepia works only for you and for people you may legally act for.'}
       </Text>
     </Step>

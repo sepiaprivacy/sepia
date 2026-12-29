@@ -5,9 +5,9 @@
 import { appliesTo, brokers } from '@sepia/broker-data'
 import { coveredWith, getSite as catalogSite, peopleSearchSites, registryBrokerFor, siteForHost, siteNeeds, type PeopleSearchSite } from '@sepia/broker-data/people-search'
 import { firstForm, formDoor, formHandedOver, isPeopleSearchRef, listingIdOfRef, OPT_OUT_ROUNDS, searchVariants, type CaseView, type SearchVariant } from '@sepia/agent'
-import { LOOK_ANSWERS, WEB_ENGINE_NAMES, type RoundState, type SearchHintsInput, type WebEngine } from '@sepia/contracts'
+import { LOOK_ANSWERS, WANTS_FIRST, WEB_ENGINE_NAMES, wantsFirst, type RoundState, type SearchHintsInput, type WantsFirst, type WebEngine } from '@sepia/contracts'
 import {
-  composeWebQuery, ENGINE_REST_MS, FRONTIER_LIMITS, factProves, frontier, isCommonName, isRelativeName, listingGaps, matchListing, nameCommonness, nameParts, plainWebQueries, recheckDueAt, RECHECK_DAYS, relatedName, sameRecord, webAddsNothing, webDirection, webQueryKey,
+  composeWebQuery, directionKey, ENGINE_PAUSE_MS, ENGINE_REST_MS, engineTurns, FRONTIER_LIMITS, factProves, frontier, isCommonName, isRelativeName, isShut, listingGaps, matchListing, nameCommonness, nameParts, plainWebQueries, recheckDueAt, RECHECK_DAYS, relatedName, sameRecord, webAddsNothing, webDirection, webQueryKey, WEB_QUERY_LIMITS,
   type Direction, type DirectionKind, type FactStanding, type Frontier, type FrontierCase, type FrontierListing, type FrontierSearch, type Judgement, type MatchCandidate, type MatchProfile, type QueryFact, type SearchEnd, type WebQuery,
 } from '@sepia/core'
 import { normalizeFact, normalizeListingUrl, type FactRecord, type FactValue, type IntentDetailRecord, type ListingRecord, type SubmissionRecord, type VerdictInput } from '@sepia/db'
@@ -56,7 +56,19 @@ export interface JobDetail {
   /** For the lead: counts, site ids and codes. Listing and fact ids stand in brackets, {like:this}, and are shortened for it. */
   said?: string
   others?: SetAside[]
+  /** Of a site's search that got an answer: how the site closed on the page after it. */
+  shut?: ShutBy
 }
+
+/** A search the lead planned. Code starts it when its turn comes and it is still allowed (case-work.ts `workPlan`). */
+export interface PlanStep {
+  siteId: string
+  nameId: string
+  cityId: string | null
+  /** The lead's reason, as `keepWhy` keeps it. */
+  why: string
+}
+export const planKey = (s: PlanStep): string => directionKey.search(s.siteId, s.nameId, s.cityId)
 
 export interface CaseFile {
   userId: string
@@ -73,6 +85,9 @@ export interface CaseFile {
   hints: SearchHintsInput
   facts: FactRecord[]
   listings: ListingRecord[]
+  /** What is still to come of the lead's plan for this round, in its order, and the goal it is kept on. */
+  plan: readonly PlanStep[]
+  goalId: string | null
   /** Jobs of this round, newest first. */
   jobs: IntentDetailRecord[]
   /** Every job of the last `HISTORY_MS`, newest first. */
@@ -93,10 +108,11 @@ export interface CaseFile {
   letters: ReadonlyMap<string, 'available' | 'sent' | 'none'>
   /** When that company's letter went out. */
   lettersSentAt: ReadonlyMap<string, number>
-  web: { standing: WebStanding; used: number; engines: { id: WebEngine; ready: boolean }[] }
+  /** `ready`: may be asked in this round, now or after a short pause (`pauses`). One that asked for a human check or refused flatly rests. */
+  web: { standing: WebStanding; used: number; engines: { id: WebEngine; ready: boolean; pauses?: boolean }[] }
   answerRates: ReadonlyMap<string, number>
-  /** Sites that turned our browser away every time lately, whoever was searched for (`shutSites`). */
-  shut: ReadonlySet<string>
+  /** Sites that showed nobody anything lately, whoever was searched for, and how the last search there ended. */
+  shut: ReadonlyMap<string, ShutBy>
 }
 
 // ───────────── facts ─────────────
@@ -290,7 +306,19 @@ export function awayUntil(c: Pick<CaseFile, 'history' | 'pageLooks' | 'listings'
 export const pagesShut = (c: Pick<CaseFile, 'listings' | 'pageLooks' | 'now'>, site: Pick<PeopleSearchSite, 'id'>): boolean =>
   c.pageLooks.some((x) => ['blocked', 'captcha_failed', 'unreadable'].includes(x.outcome) && x.at > c.now - 20 * HOUR && c.listings.some((l) => l.id === x.listingId && l.siteId === site.id))
 
-const END: Record<string, SearchEnd> = { found: 'answered', none: 'answered', refused: 'refused', human_check: 'human_check' }
+/** Why a site shows us nothing: the outcome of a job there. What it wants first is named as what it is. */
+export type ShutBy = 'refused' | 'human_check' | WantsFirst
+const SHUT_BY: ReadonlySet<string> = new Set<ShutBy>(['refused', 'human_check', ...WANTS_FIRST])
+export const isShutBy = (outcome: string | null): outcome is ShutBy => outcome !== null && SHUT_BY.has(outcome)
+/** The same from what the browser service said. Null: the site did not close. */
+export const shutBy = (r: { outcome: string; why?: string | null | undefined }): ShutBy | null => (r.outcome === 'captcha_failed' ? 'human_check' : r.outcome === 'blocked' ? (wantsFirst(r) ?? 'refused') : null)
+/** For the lead: what is in the way, in fixed words. */
+export const SHUT_WORDS: Record<ShutBy, string> = {
+  refused: 'refused us', human_check: 'asked for a human check', wants_agreement: 'wants a legal agreement accepted first', wants_email: 'wants an email address first',
+  wants_card: 'wants a payment card first', wants_account: 'wants an account first', left_site: 'sends the search on to another company',
+}
+
+const END: Record<string, SearchEnd> = { found: 'answered', none: 'answered', refused: 'refused', human_check: 'human_check', ...Object.fromEntries(WANTS_FIRST.map((w) => [w, 'wants_first' as const])) }
 
 /**
  * A search with a name that only a listing showed, made before the person confirmed that listing: whoever it brought up could not be
@@ -398,8 +426,8 @@ function toFrontier(c: CaseFile, readFirst: boolean): FrontierCase {
         optOutGroup: s.optOutGroup ?? null,
       }]
     }),
-    // A site that lets nobody in is treated like one that turned this search away: its pages are not opened.
-    searches: [...searchesOf(c), ...(legal ? [...closed].map((siteId) => ({ siteId, nameId: legal.id, cityId: null, end: 'refused' as const, at: c.now })) : [])],
+    // A site that shows nobody anything is treated like one that closed in this round: its pages are not opened.
+    searches: [...searchesOf(c), ...(legal ? [...closed].map(([siteId, by]) => ({ siteId, nameId: legal.id, cityId: null, end: END[by]!, at: c.now })) : [])],
     listings: c.listings.map((l) => listingState(l, c)),
     readFirst: readFirst && !c.round.plain,
     taken: new Set(c.taken.flatMap((j) => (j.key ? [j.key] : []))),
@@ -427,10 +455,28 @@ export interface Board {
 export const queryFacts = (c: Pick<CaseFile, 'facts' | 'listings' | 'legalName'>): QueryFact[] => usableFacts(c).map((f) => ({ id: f.id, kind: f.kind, role: f.role, standing: f.standing, text: f.text, region: f.region }))
 export const nameIsCommon = (legalName: string): boolean => nameCommonness(legalName) === 'common'
 
-/** Sites whose listings only a search engine could show us: they turned our browser away in this round, or do so to everybody. */
-export function closedSites(c: Pick<CaseFile, 'jobs' | 'shut'>): Set<string> {
-  const away = c.jobs.flatMap((j) => (j.siteId && ['refused', 'human_check'].includes(j.outcome ?? '') && (j.kind === 'search_site' || j.kind === 'open_listing' || j.kind === 'recheck') ? [j.siteId] : []))
-  return new Set([...away, ...allSites().filter((s) => c.shut.has(s.id) && !c.jobs.some((j) => j.siteId === s.id && j.status === 'done')).map((s) => s.id)])
+/**
+ * Sites whose listings only a search engine could show us, and why: in this round they asked for a human check, refused, or want something
+ * first that nobody gets from Sepia, or they do so to everybody.
+ */
+export function closedSites(c: Pick<CaseFile, 'jobs' | 'shut'>): Map<string, ShutBy> {
+  // `jobs` has the newest first, and a map keeps the last: what the site did last counts.
+  const away = c.jobs
+    .flatMap((j): [string, ShutBy][] => {
+      const how = isShutBy(j.outcome) ? j.outcome : (j.detail as JobDetail | null)?.shut
+      return j.siteId && how && (j.kind === 'search_site' || j.kind === 'open_listing' || j.kind === 'recheck') ? [[j.siteId, how]] : []
+    })
+    .reverse()
+  return new Map([...allSites().flatMap((s): [string, ShutBy][] => (c.shut.has(s.id) && !c.jobs.some((j) => j.siteId === s.id && j.status === 'done') ? [[s.id, c.shut.get(s.id)!]] : [])), ...away])
+}
+
+/** Sites many people are found on, and which let no program in: a search engine is asked for them before the other closed ones. */
+const WEB_FIRST: readonly string[] = ['fastpeoplesearch', 'whitepages']
+/** The closed sites in the order the engines are asked for them. One that is searched through another (`coveredBy`) is closed with it. */
+export function closedForWeb(c: Pick<CaseFile, 'jobs' | 'shut'>): string[] {
+  const closed = closedSites(c)
+  const ids = allSites().filter((s) => closed.has(s.id) || (s.coveredBy && closed.has(s.coveredBy))).map((s) => s.id)
+  return [...WEB_FIRST.filter((id) => ids.includes(id)), ...ids.filter((id) => !WEB_FIRST.includes(id))]
 }
 
 export function boardOf(deps: Pick<Deps, 'env'>, c: CaseFile, kinds: ReadonlySet<string>, o: { allowModel: boolean; /** Off when a round ends: then the person is asked with what is known. */ readFirst?: boolean }): Board {
@@ -439,7 +485,9 @@ export function boardOf(deps: Pick<Deps, 'env'>, c: CaseFile, kinds: ReadonlySet
   const sure = fc.listings.filter((l) => l.verdict === 'match' && (l.question === 'none' || l.question === 'open')).length
   const f = frontier(fc, { searchesPerSite: searchesPerSite(deps), failedRestDays: 0.75, openQuestions: QUESTIONS + sure })
   const extraAi = 1 + extraSearches(deps as Deps, false)
-  const searched = (siteId: string) => fc.searches.filter((s) => s.siteId === siteId).length + c.taken.filter((j) => j.kind === 'search_site' && j.siteId === siteId).length
+  // One the lead dropped was never made: it takes nothing from what the site gets.
+  const searched = (siteId: string) => fc.searches.filter((s) => s.siteId === siteId).length + c.taken.filter((j) => j.kind === 'search_site' && j.siteId === siteId && j.status !== 'dropped').length
+  const offered = new Map<string, number>()
   const open = f.open.filter((d) => {
     if (!kinds.has(d.kind) || REMOVAL_KINDS.has(d.kind)) return false
     // Between rounds nothing new is looked for. A question about what was found may still be put.
@@ -448,7 +496,11 @@ export function boardOf(deps: Pick<Deps, 'env'>, c: CaseFile, kinds: ReadonlySet
     const site = catalogSite(d.siteId)
     if (!d.needsModel) return true
     // Without a model such a site can still be asked in a plain round only when code can read it.
-    return o.allowModel && !c.round.plain && !c.round.codeOnly.includes(d.siteId) && !!site && searched(d.siteId) < extraAi
+    if (!o.allowModel || c.round.plain || c.round.codeOnly.includes(d.siteId) || !site) return false
+    // No more of its searches than it may still get, the best first: a second one beside its only one would never be made.
+    const n = (offered.get(d.siteId) ?? 0) + 1
+    offered.set(d.siteId, n)
+    return searched(d.siteId) + n <= extraAi
   })
   const made = new Set([...c.jobs, ...c.taken].flatMap((j) => (j.query ? [webQueryKey(j.query)] : [])))
   const facts = queryFacts(c)
@@ -465,11 +517,22 @@ export function boardOf(deps: Pick<Deps, 'env'>, c: CaseFile, kinds: ReadonlySet
   })
   const web = !c.searching || c.round.plain || c.web.standing !== 'on' || !kinds.has('web_search') || c.web.used >= deps.env.investigator.web.perRound || !c.web.engines.some((e) => e.ready)
     ? []
-    : plainWebQueries(facts, [...closedSites(c)]).flatMap((query, i) => {
+    : plainWebQueries(facts, closedForWeb(c), askedOnWeb(c).map((x) => x.query)).flatMap((query, i) => {
         const ok = !made.has(webQueryKey(query)) && !webAddsNothing(query, askedOnWeb(c), nameTextOf(c)) && composeWebQuery(query, facts, queryable(), { commonName: nameIsCommon(c.legalName), now: c.now }).ok
-        return ok ? [{ query, direction: webDirection(query, 3500 - i) }] : []
+        return ok ? [{ query, direction: webDirection(query, 4999 - i) }] : []
       })
   return { frontier: f, case: fc, open, removal, web }
+}
+
+/**
+ * The web query code starts next, beside the searches of the sites. A group of closed sites that is not full waits as long as sites are still
+ * being asked: more of them may close, and one query names six.
+ */
+export function nextOnWeb(c: Pick<CaseFile, 'plan' | 'taken'>, b: Pick<Board, 'web' | 'open'>): Direction[] {
+  const [first] = b.web
+  if (!first) return []
+  const asking = c.plan.length > 0 || b.open.some((d) => d.kind === 'search_site') || c.taken.some((j) => j.kind === 'search_site' && (j.status === 'queued' || j.status === 'running'))
+  return asking && first.query.sites.length > 0 && first.query.sites.length < WEB_QUERY_LIMITS.sites ? [] : [first.direction]
 }
 
 /** The web queries of this round that were answered, or wait. `empty`: nothing on the page fitted. */
@@ -483,7 +546,7 @@ export const nameTextOf = (c: Pick<CaseFile, 'facts'>) => (id: string): string |
 export const searchesThere = (deps: Pick<Deps, 'env'>, site: PeopleSearchSite): number => 1 + extraSearches(deps as Deps, !!site.plainSearch)
 
 /**
- * May an engine still show what the person would be asked to look for? Only after their yes. In a round: while an engine can be asked. After one:
+ * May an engine still show what the person would be asked to look for? Not after their no. In a round: while an engine can be asked. After one:
  * until the short round has run that asks the engines (case-work.ts `webFollowUp`).
  */
 export function enginesFirst(deps: Pick<Deps, 'env'>, c: CaseFile): boolean {
@@ -521,7 +584,13 @@ export async function loadCase(deps: Deps, userId: string, scanId: string, open:
     store.getSearchHints(userId), store.listFacts(userId), store.listListings(userId), store.listIntents(userId), store.pageLooks(userId), store.listTasks(userId, 'open'),
     webStanding(deps, userId), store.webSearches(round.since, scanId), store.webSearches(now - ENGINE_REST_MS), store.siteAnswers(now - 30 * DAY),
   ])
-  const resting = new Set([...mine, ...lately].filter((s) => s.outcome === 'captcha_failed' || s.outcome === 'blocked').map((s) => s.engine))
+  // Too many questions (429) is a pause. A human check or a flat no is a rest: for hours, and for all of the round it happened in.
+  const flat = new Set(mine.filter((s) => s.outcome === 'captcha_failed' || (s.outcome === 'blocked' && s.httpStatus !== 429)).map((s) => s.engine))
+  const turns = new Map(engineTurns(web.engines, lately, { now, gapMs: web.gapSeconds * 1000 }).map((t) => [t.engine, t]))
+  const engineNow = (id: WebEngine) => {
+    const t = turns.get(id)!
+    return { id, ready: !flat.has(id) && (!t.rests || t.readyAt <= now + ENGINE_PAUSE_MS), ...(t.rests ? { pauses: true } : {}) }
+  }
   const measured = answers.filter((s) => s.answered + s.turnedAway >= 3)
   const rate = new Map(measured.map((s) => [s.siteId, s.answered / (s.answered + s.turnedAway)]))
   const jobs = all.filter((j) => !j.goal && !j.shadow)
@@ -534,7 +603,10 @@ export async function loadCase(deps: Deps, userId: string, scanId: string, open:
   const theirs = listings.filter((l) => l.approved && l.status !== 'rejected' && l.status !== 'removed')
   const waitsForMail = theirs.some((l) => l.confirmMailAt !== null && SENT.includes(l.status))
   const mail = new Set(waitsForMail ? (await store.unhandledInbound(userId)).flatMap((m) => (m.authentic && isPeopleSearchRef(m.ref) ? [listingIdOfRef(m.ref)] : [])) : [])
+  const goal = open && all.find((j) => j.goal && j.kind === 'find_listings' && j.status === 'open')
+  const planned = (goal || null)?.detail as { scanId: string; steps: PlanStep[] } | null | undefined
   return {
+    plan: planned?.scanId === scanId ? planned.steps : [], goalId: goal ? goal.id : null,
     userId, scanId, round, now, searching: open !== null, ref: open ? scanId : betweenRounds(now), removal, mail, unsettled,
     ...(theirs.length ? await lettersTo(deps, userId, customer, new Set(theirs.map((l) => l.siteId))) : { letters: new Map(), lettersSentAt: new Map() }),
     history: jobs.filter((j) => j.createdAt > now - HISTORY_MS || (j.finishedAt ?? 0) > now - HISTORY_MS).reverse(), legalName: customer.legalName, city: customer.city, region: customer.region, hints, facts, listings,
@@ -544,9 +616,9 @@ export async function loadCase(deps: Deps, userId: string, scanId: string, open:
     openTasks: new Set(openTasks.map((t) => t.id)),
     ownLooks,
     consent: { search: customer.status !== 'paused' && customer.status !== 'deleting' && customer.stoppedByPersonAt == null, remove: removal.state === 'on' },
-    web: { standing, used: mine.length, engines: web.engines.map((id) => ({ id, ready: !resting.has(id) })) },
+    web: { standing, used: mine.length, engines: web.engines.map(engineNow) },
     answerRates: rate,
-    shut: new Set(measured.filter((s) => !s.answered && s.lastAt > now - SHUT_MS).map((s) => s.siteId)),
+    shut: new Map(measured.flatMap((s): [string, ShutBy][] => (!s.answered && s.lastAt > now - SHUT_MS ? [[s.siteId, shutBy({ outcome: s.last, why: s.why }) ?? 'refused']] : []))),
   }
 }
 
@@ -596,13 +668,19 @@ function shorten(ids: readonly string[], letter: string): Map<string, string> {
   return new Map(ids.map((id, i) => [id, `${letter}${i + 1}`]))
 }
 
+/** What is open and not in the lead's plan already. */
+export function unplanned(c: Pick<CaseFile, 'plan'>, open: readonly Direction[]): Direction[] {
+  const planned = new Set(c.plan.map(planKey))
+  return open.filter((d) => !planned.has(d.key))
+}
+
 /** `before`: the ids the lead was shown earlier in this waking. A line keeps its number for as long as it is there. */
 export function shortIds(c: CaseFile, b: Board, before?: ShortIds): ShortIds {
   const fact = shorten(c.facts.map((f) => f.id), 'F')
   const listing = shorten([...c.listings].sort((a, z) => a.firstSeenAt - z.firstSeenAt || (a.id < z.id ? -1 : 1)).map((l) => l.id), 'L')
   const direction = new Map(before?.direction)
   const next = () => direction.size + 1
-  for (const d of [...b.removal, ...b.open, ...b.web.map((w) => w.direction)].slice(0, OPEN_SHOWN)) if (!direction.has(d.key)) direction.set(d.key, `D${next()}`)
+  for (const d of [...b.removal, ...unplanned(c, b.open), ...b.web.map((w) => w.direction)].slice(0, OPEN_SHOWN)) if (!direction.has(d.key)) direction.set(d.key, `D${next()}`)
   const back = (m: ReadonlyMap<string, string>) => (short: string) => [...m].find(([, s]) => s === short.trim().toUpperCase())?.[0] ?? null
   return { fact, listing, direction, factId: back(fact), listingId: back(listing), directionKey: back(direction) }
 }
@@ -669,7 +747,21 @@ function sayRemoval(l: ListingRecord, s: FrontierListing, c: CaseFile): string |
   return `${now}${looked}${own}${next}${back}${c.letters.get(l.siteId) === 'available' ? ', a letter can be sent' : c.letters.get(l.siteId) === 'sent' ? ', the company has a letter' : ''}`
 }
 
-export function toView(deps: Pick<Deps, 'env'>, c: CaseFile, b: Board, ids: ShortIds, left: { jobs: number }): CaseView {
+/** Those that answer often first. One nobody measured yet stands between them and those that mostly refuse. */
+export const byAnswers = <T>(xs: readonly T[], rate: (x: T) => number | null | undefined): T[] => [...xs].sort((a, b) => (rate(b) ?? 0.5) - (rate(a) ?? 0.5))
+
+/** The plan by what is asked, in the order in which each first comes. */
+function grouped(plan: readonly PlanStep[]): { nameId: string; cityId: string | null; sites: string[] }[] {
+  const out = new Map<string, { nameId: string; cityId: string | null; sites: string[] }>()
+  for (const { nameId, cityId, siteId } of plan) {
+    const same = out.get(`${nameId}|${cityId}`)
+    if (same) same.sites.push(siteId)
+    else out.set(`${nameId}|${cityId}`, { nameId, cityId, sites: [siteId] })
+  }
+  return [...out.values()]
+}
+
+export function toView(deps: Pick<Deps, 'env'>, c: CaseFile, b: Board, ids: ShortIds, left: { jobs: number; /** Jobs that may start now, and more searches than that may be planned. */ places?: number }): CaseView {
   const live = c.taken.filter((j) => j.status === 'queued' || j.status === 'running')
   const usable = new Set(usableFacts(c).map((f) => f.id))
   // Not the stand-in for a site that lets nobody in.
@@ -682,7 +774,7 @@ export function toView(deps: Pick<Deps, 'env'>, c: CaseFile, b: Board, ids: Shor
   const earlier = c.history.filter((j) => c.searching && j.createdAt < c.round.since && j.finishedAt !== null && (j.status === 'done' || j.status === 'failed'))
   const before = (siteId: string) => {
     const j = earlier.find((x) => x.kind === 'search_site' && x.siteId === siteId)
-    return j && `asked ${daysAgo(j.finishedAt!)} days ago, ${j.outcome === 'none' ? 'nobody' : j.outcome === 'found' ? 'showed somebody' : END[j.outcome ?? ''] ? 'turned us away' : 'no answer'}`
+    return j && `asked ${daysAgo(j.finishedAt!)} days ago, ${j.outcome === 'none' ? 'nobody' : j.outcome === 'found' ? 'showed somebody' : isShutBy(j.outcome) ? SHUT_WORDS[j.outcome] : 'no answer'}`
   }
   const webBefore = earlier.find((x) => x.kind === 'web_search')
   const jobOf = (x: FrontierSearch) => c.jobs.find((j) => j.kind === 'search_site' && j.siteId === x.siteId && j.nameId === x.nameId && j.cityId === x.cityId && j.finishedAt === x.at)
@@ -702,18 +794,20 @@ export function toView(deps: Pick<Deps, 'env'>, c: CaseFile, b: Board, ids: Shor
   return {
     name: nameCommonness(c.legalName),
     facts: c.facts.filter((f) => usable.has(f.id)).map((f) => ({ id: ids.fact.get(f.id)!, kind: f.kind, role: f.role, standing: f.standing, seenOn: [...new Set(f.sources.flatMap((s) => (s.siteId ? [s.siteId] : [])))], ...(f.kind === 'name' && !nameParts(f.text!)?.middle.length ? { note: 'no middle name' } : f.kind === 'relative' && f.standing !== 'given' ? { note: 'not for web searches' } : {}) })),
-    sites: b.case.sites.map((s) => {
+    sites: byAnswers(b.case.sites, (s) => s.answerRate).map((s) => {
       const mine = searches.filter((x) => x.siteId === s.id)
-      const last = mine.at(-1)?.end
+      const shut = closed.get(s.id) ?? (isShut(mine.at(-1)?.end) ? 'refused' : null)
       const rate = s.answerRate
       return {
         id: s.id,
-        state: busy.has(s.id) ? 'busy' as const : closed.has(s.id) || last === 'refused' || last === 'human_check' ? 'turned_away' as const : !c.round.siteIds.includes(s.id) ? 'other_round' as const : !s.searchable ? 'not_searchable' as const : full(s.id, mine) ? 'full' as const : mine.length ? 'searched' as const : 'ready' as const,
+        state: busy.has(s.id) ? 'busy' as const : shut ? 'closed' as const : !c.round.siteIds.includes(s.id) ? 'other_round' as const : !s.searchable ? 'not_searchable' as const : full(s.id, mine) ? 'full' as const : mine.length ? 'searched' as const : 'ready' as const,
+        ...(shut && !busy.has(s.id) ? { shut: SHUT_WORDS[shut] } : {}),
+        ...(getSite(s.id) && searchesThere(deps, getSite(s.id)!) === 1 ? { once: true } : {}),
         takes: s.takesPlace ? 'name_and_city' as const : 'name' as const,
         ...(c.history.some((j) => j.kind === 'hand_over_search' && j.siteId === s.id && j.status === 'done') ? { handed: true } : {}),
         ...(c.round.siteIds.includes(s.id) && before(s.id) ? { before: before(s.id)! } : {}),
         answers: rate === null ? 'unknown' as const : rate >= 0.7 ? 'often' as const : rate >= 0.3 ? 'sometimes' as const : 'rarely' as const,
-        searches: mine.map((x) => `${ids.fact.get(x.nameId) ?? '?'}${x.cityId ? `+${ids.fact.get(x.cityId) ?? '?'}` : ''} ${x.end === 'answered' ? showed(x) : x.end.replace(/_/g, ' ')}`),
+        searches: mine.map((x) => `${ids.fact.get(x.nameId) ?? '?'}${x.cityId ? `+${ids.fact.get(x.cityId) ?? '?'}` : ''} ${x.end === 'answered' ? showed(x) : isShutBy(jobOf(x)?.outcome ?? null) ? SHUT_WORDS[jobOf(x)!.outcome as ShutBy] : x.end.replace(/_/g, ' ')}`),
       }
     }),
     listings: c.listings.filter((l) => l.status !== 'rejected' && !l.ruledOut).map((l) => {
@@ -730,14 +824,15 @@ export function toView(deps: Pick<Deps, 'env'>, c: CaseFile, b: Board, ids: Shor
       }
     }),
     open: [
-      ...[...b.removal, ...b.open].map((d) => ({ id: ids.direction.get(d.key), kind: d.kind as string, reason: d.reason === 'never_searched' && before(d.siteId) ? 'search_again' : (d.reason as string), siteId: d.siteId, nameId: d.nameId && (ids.fact.get(d.nameId) ?? null), cityId: d.cityId && (ids.fact.get(d.cityId) ?? null), listingId: d.listingId && (ids.listing.get(d.listingId) ?? null) })),
+      ...[...b.removal, ...unplanned(c, b.open)].map((d) => ({ id: ids.direction.get(d.key), kind: d.kind as string, reason: d.reason === 'never_searched' && before(d.siteId) ? 'search_again' : (d.reason as string), siteId: d.siteId, nameId: d.nameId && (ids.fact.get(d.nameId) ?? null), cityId: d.cityId && (ids.fact.get(d.cityId) ?? null), listingId: d.listingId && (ids.listing.get(d.listingId) ?? null) })),
       ...b.web.map((w) => ({ id: ids.direction.get(w.direction.key), kind: sayQuery(w.query, ids), reason: 'plain_query', siteId: '', nameId: null, cityId: null, listingId: null })),
     ].flatMap((d) => (d.id ? [{ ...d, id: d.id }] : [])),
     running: live.map((j) => `${sayJob(j, ids)}${j.runAfter > c.now + HOUR ? ` (in ${Math.max(1, Math.round((j.runAfter - c.now) / DAY))} days)` : ''}`),
     removal: c.removal.state === 'on' && !c.removal.model ? 'yes, but the money for forms and links is used up for now' : REMOVAL_WORDS[c.removal.state],
     recent: c.jobs.filter((j) => j.finishedAt !== null && !told(j)).sort((a, z) => z.finishedAt! - a.finishedAt!).slice(0, RECENT).map((j) => ({ what: sayJob(j, ids), result: [j.status === 'done' ? j.outcome : `${j.status}: ${j.outcome}`, why((j.detail as JobDetail | null)?.said ?? null)].filter(Boolean).join('. '), why: j.status === 'refused' ? null : why(j.why), ...(c.searching && j.status !== 'refused' && j.finishedAt! > c.round.lastWakeAt ? { fresh: true } : {}) })),
-    web: { state: !c.searching ? 'between_rounds' : c.web.standing === 'on' ? 'on' : c.web.standing === 'declined' ? 'declined' : c.web.standing === 'off' ? 'off' : 'waiting_for_the_person', left: Math.max(0, deps.env.investigator.web.perRound - c.web.used), ...(webBefore ? { before: daysAgo(webBefore.finishedAt!) } : {}), engines: c.web.engines.map((e) => ({ name: WEB_ENGINE_NAMES[e.id], state: e.ready ? 'ready' : 'resting' })) },
-    left: { jobs: left.jobs, questions: Math.max(0, QUESTIONS - b.case.listings.filter((l) => l.question === 'open').length) },
+    web: { state: !c.searching ? 'between_rounds' : c.web.standing === 'on' ? 'on' : c.web.standing, left: Math.max(0, deps.env.investigator.web.perRound - c.web.used), ...(webBefore ? { before: daysAgo(webBefore.finishedAt!) } : {}), engines: c.web.engines.map((e) => ({ name: WEB_ENGINE_NAMES[e.id], state: !e.ready ? 'resting' : e.pauses ? 'pausing' : 'ready' })) },
+    ...(left.places === undefined ? {} : { plan: grouped(c.plan).map((g) => ({ nameId: ids.fact.get(g.nameId) ?? '?', cityId: g.cityId && (ids.fact.get(g.cityId) ?? '?'), sites: g.sites })) }),
+    left: { ...left, questions: Math.max(0, QUESTIONS - b.case.listings.filter((l) => l.question === 'open').length) },
   }
 }
 

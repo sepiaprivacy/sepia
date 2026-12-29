@@ -93,7 +93,7 @@ that need it.
 | `INVESTIGATOR_MAX_JOBS`, `INVESTIGATOR_MAX_WAKES`, `INVESTIGATOR_ROUND_HOURS`, `INVESTIGATOR_WORKERS`, `INVESTIGATOR_OPEN_ROUNDS` | api | Where one round stops (default 150 jobs, 40 wakings of the lead and one more for each site of the round, 6 hours), jobs at once over all customers (default 2), and rounds under way at once (default 3). Other rounds wait in line, and their hours begin when they open. Free audits never wait |
 | `WEB_SEARCH` | api | `on`: the investigator also asks search engines, in our own browser. Default `off`. Before it goes on: build the site with `PUBLIC_WEB_SEARCH_ENGINES` and read the engines' terms, some of which do not allow automated searches |
 | `WEB_SEARCH_ENGINES` | api | The engines in the order they are asked (default `google,startpage`; also `duckduckgo`, `bing`, `brave`, `mojeek`) |
-| `WEB_SEARCHES_PER_ROUND`, `WEB_SEARCH_GAP_SECONDS` | api | Queries per person per round (default 8), and seconds between two queries to one engine over all customers (45). Nobody is searched for there without their own yes |
+| `WEB_SEARCHES_PER_ROUND`, `WEB_SEARCH_GAP_SECONDS` | api | Queries per person per round (default 8), and seconds between two queries to one engine over all customers (45). On for everybody with removal until they turn it off under Information. An engine that says "too many" (429) is left alone for half an hour, one that asks for a human check for at least six |
 | `PUBLIC_WEB_SEARCH_ENGINES` | site (build) | The engines the privacy policy and the security page name: `Google,Startpage`. Empty: none |
 | `PLAYBOOK`, `PLAYBOOK_LEARN` | api | The broker playbook ([playbook.md](playbook.md)). `PLAYBOOK` (default `on`): agents read what is known about each company. `PLAYBOOK_LEARN`: customers' cases add to it, about companies only. Default `on` in cloud, `off` in dev and self. Anything but `on` or `off` is refused at startup |
 | `FAMILY_BETA` | api | `1` gives new households as many seats as a plan can have (5) while `BILLING_MODE=beta`. On by default in dev, off in cloud and self |
@@ -181,6 +181,8 @@ that need it.
   (operator only, docs/deploy.md "When something is wrong" and "Restore a backup")
 - `apps/api`: `pnpm --filter @sepia/api store-check` (operator only: reads the RevenueCat project and asks our webhook, docs/billing.md
   "The way to live"); `pnpm --filter @sepia/api local-stack --store` (a stand-in for RevenueCat, apps/app/storekit/README.md)
+- `apps/api`: `pnpm --filter @sepia/api app-scenes [folder] [scene …]` (developers: builds a made-up account for every state of the signed-in app on a local
+  Postgres and writes what the API answers to `apps/app/src/api/scenes`, for the app's mock. Run it after changing a sentence or a shape there)
 - `apps/api`: `pnpm --filter @sepia/api review key|status|reset` (operator only: the store reviewers' demo account)
 - `deploy/backup`: `backup.sh`, `restore.sh <s3://… | file>`, `restore-drill.sh`; `scripts/restore-drill.sh` runs the drill locally,
   `scripts/check-compose.sh` checks the compose files keep secrets from the browser
@@ -204,6 +206,8 @@ that need it.
   fact (CONTRIBUTING.md), and say in the description which contract changed.
 - Letters are only ever produced by `@sepia/core` `letter()`. Models never write legal text.
 - Never upload or request identity documents. Never open links from mail unless `core.linkAllowed()` says so.
+- A sentence the API writes for the signed-in app (`news.ts`, `asks.ts`, `stories.ts`, `information.ts`) holds no date, and claims a page is gone only with the look that showed
+  it. `signed-in-scenes.test.ts` reads them all in every state.
 - Every action that changes a request goes through `core.transition()` and writes an `events` row. A transition that
   sends a letter is carried out with `applyTransition()`, so a failed send is never recorded as sent.
 - A law row in `packages/core/src/laws.ts` is `verified: true` only when a lawyer checked it (`verifiedBy`,

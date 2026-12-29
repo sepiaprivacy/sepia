@@ -1,12 +1,12 @@
-import { Pressable, View } from 'react-native'
+import { useState } from 'react'
+import { View } from 'react-native'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import type { NotificationsInput, UpdatePace } from '@sepia/contracts'
 import { api, queryKeys, useMe, type Me } from '../api'
 import { Text } from '../components/Text'
-import { Button, Notice, Row, Toggle } from '../components/ui'
+import { Radio } from '../asks/Radio'
+import { Button, Link, Notice, Row, Toggle } from '../components/ui'
 import { haptics } from '../lib/haptics'
-import { useLayout, useTheme } from '../theme/ThemeProvider'
-import { space } from '../theme/tokens'
 import { ALWAYS, DISCREET, NOT_HIDDEN, NOT_HIDDEN_ONLY_NEEDS, ONLY_NEEDS, PACES } from './words'
 
 /** The login's own choices, and a way to change them that shows at once and goes back when it was not saved. */
@@ -32,57 +32,27 @@ export function useChoices() {
   return { now, set }
 }
 
-function Mark({ on }: { on: boolean }) {
-  const { c } = useTheme()
-  return <View style={{ width: 20, height: 20, marginTop: 2, borderRadius: 10, borderWidth: 1.5, borderColor: on ? c.ink : c.lineStrong, alignItems: 'center', justifyContent: 'center' }}>{on ? <View style={{ width: 10, height: 10, borderRadius: 5, backgroundColor: c.ink }} /> : null}</View>
-}
-
-function Choice({ label, detail, on, again, onPress, last }: { label: string; detail: string; on: boolean; /** Choosing it once more does something too: it tries an address that did not take our mail. */ again?: boolean; onPress: () => void; last?: boolean }) {
-  const { c } = useTheme()
-  const { large } = useLayout()
-  return (
-    <Pressable
-      role="radio"
-      aria-checked={on}
-      accessibilityState={{ checked: on }}
-      accessibilityLabel={`${label}. ${detail}`}
-      onPress={() => {
-        if (on && !again) return
-        haptics.select()
-        onPress()
-      }}
-      style={({ pressed, hovered }: { pressed: boolean; hovered?: boolean }) => ({ flexDirection: 'row', gap: large ? space.sm : space.md, paddingVertical: space.md, borderBottomWidth: last ? 0 : 1, borderBottomColor: c.line, opacity: pressed || (hovered && !on) ? 0.75 : 1 })}
-    >
-      <Mark on={on} />
-      <View style={{ flex: 1, gap: 2 }}>
-        <Text variant="bodyStrong">{label}</Text>
-        <Text variant="caption" tone="muted">
-          {detail}
-        </Text>
-      </View>
-    </Pressable>
-  )
-}
-
 /** How often Sepia writes. `setup`: at the end of setup, where nothing can be switched off yet. */
 export function PaceChoices({ setup }: { setup?: boolean }) {
   const { now, set } = useChoices()
   const off = now?.email === false
   const pace: UpdatePace = now?.pace ?? 'right'
   return (
-    <View>
-      <View role="radiogroup" accessibilityLabel="How often Sepia writes" style={{ marginTop: -space.md }}>
-        {PACES.map((p, i) => (
-          <Choice key={p.id} label={p.label} detail={p.detail} on={!off && pace === p.id} again={!!now?.trouble} onPress={() => set.mutate({ pace: p.id })} last={setup && i === PACES.length - 1} />
-        ))}
-        {setup ? null : <Choice label="No updates" detail="Every message is still written and kept on the Progress page." on={off} onPress={() => set.mutate({ email: false })} last />}
-      </View>
+    <View style={{ gap: 12 }}>
+      <Radio
+        label="How often Sepia writes"
+        value={off ? 'none' : pace}
+        // Choosing it once more does something too: it tries an address that did not take our mail.
+        again={!!now?.trouble}
+        onChange={(v) => set.mutate(v === 'none' ? { email: false } : { pace: v })}
+        options={[...PACES, ...(setup ? [] : [{ id: 'none' as const, label: 'No updates', detail: 'Every message is still written and kept for you to read here.' }])]}
+      />
       {set.error ? (
-        <Text variant="caption" tone="danger" role="alert">
+        <Text variant="small" tone="danger" role="alert">
           {set.error instanceof Error ? set.error.message : 'That was not saved. Try again.'}
         </Text>
       ) : null}
-      <Text variant="caption" tone="muted" style={{ paddingTop: space.md }}>
+      <Text variant="small" tone="muted">
         {ALWAYS}
       </Text>
     </View>
@@ -97,12 +67,12 @@ export function NeedsOnly() {
   const { now, set } = useChoices()
   const on = now?.email !== false
   return (
-    <Row label="Email when something needs you" detail={ONLY_NEEDS} trailing={<Toggle value={on} onChange={(email) => set.mutate({ email })} label={on ? 'Turn off email when something needs you' : 'Turn on email when something needs you'} />} last>
-      <Text variant="caption" tone="muted">
+    <Row label="Email when something needs you" detail={ONLY_NEEDS} trailing={<Toggle value={on} onChange={(email) => set.mutate({ email })} label={on ? 'Turn off email when something needs you' : 'Turn on email when something needs you'} />}>
+      <Text variant="small" tone="muted">
         {ALWAYS}
       </Text>
       {set.error ? (
-        <Text variant="caption" tone="danger" role="alert">
+        <Text variant="small" tone="danger" role="alert">
           {set.error instanceof Error ? set.error.message : 'That was not saved. Try again.'}
         </Text>
       ) : null}
@@ -110,18 +80,22 @@ export function NeedsOnly() {
   )
 }
 
-/** Email that says nothing to whoever else sees it. What it cannot hide stands right under the switch. */
-export function DiscreetChoice({ last }: { last?: boolean }) {
+/** Email that says nothing to whoever else sees it. What it does and what it cannot hide is one press away, before it is switched on. */
+export function DiscreetChoice() {
   const { now, set } = useChoices()
+  const [open, setOpen] = useState(false)
   const on = now?.discreet === true
   const updatesOn = useUpdatesOn()
   return (
-    <Row label="Keep emails discreet" detail={DISCREET} trailing={<Toggle value={on} onChange={(v) => set.mutate({ discreet: v })} label={on ? 'Turn off discreet emails' : 'Turn on discreet emails'} />} last={last}>
-      <Text variant="caption" tone="muted">
-        {updatesOn ? NOT_HIDDEN : NOT_HIDDEN_ONLY_NEEDS}
-      </Text>
+    <Row label="Discreet email" detail={`${on ? 'On' : 'Off'}. For anybody who shares a phone, a screen or an inbox: an email then says only that there is something to read.`} trailing={<Toggle value={on} onChange={(v) => set.mutate({ discreet: v })} label={on ? 'Turn off discreet email' : 'Turn on discreet email'} />}>
+      <Link role="button" quiet label="What it hides, and what it cannot" expanded={open} onPress={() => setOpen(!open)} style={{ marginTop: -10 }} />
+      {open ? (
+        <Text variant="small" tone="muted">
+          {`${DISCREET} ${updatesOn ? NOT_HIDDEN : NOT_HIDDEN_ONLY_NEEDS}`}
+        </Text>
+      ) : null}
       {set.error ? (
-        <Text variant="caption" tone="danger" role="alert">
+        <Text variant="small" tone="danger" role="alert">
           {set.error instanceof Error ? set.error.message : 'That was not saved. Try again.'}
         </Text>
       ) : null}
@@ -142,5 +116,5 @@ export function MailTrouble() {
         {trouble.why === 'bounced' ? 'Our email to your sign-in address came back, so nothing is emailed. What needs you is on Home.' : 'One of our emails was marked as spam, so we stopped writing. What needs you is on Home.'}
       </Notice>
     )
-  return <Notice tone="warn">{trouble.why === 'bounced' ? 'Our email to your sign-in address came back, so updates are not emailed. Everything is on the Progress page. Choose again below to try once more.' : 'One of our emails was marked as spam, so we stopped the updates. Choose below to get them again.'}</Notice>
+  return <Notice tone="warn">{trouble.why === 'bounced' ? 'Our email to your sign-in address came back, so updates are not emailed. Everything is under What’s new. Choose again below to try once more.' : 'One of our emails was marked as spam, so we stopped the updates. Choose below to get them again.'}</Notice>
 }

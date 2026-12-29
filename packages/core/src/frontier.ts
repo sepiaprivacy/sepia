@@ -57,9 +57,12 @@ export interface FrontierSite {
 
 /**
  * How a search ended. `answered`: people, or the site's own "no results". `refused` and `human_check`: the site turned
- * the browser away. `failed`: it could not be read. `ours`: our side was down or out of budget, so it does not count.
+ * the browser away. `wants_first`: it let us in and wants an agreement, an email address, a card or an account before it shows anything, or
+ * it sends the search on to another company. Sepia gives none of these for anybody, so it is closed for the round like the other two. `failed`: it could not be read. `ours`: our side was down or out of budget, so it does not count.
  */
-export type SearchEnd = 'answered' | 'refused' | 'human_check' | 'failed' | 'ours'
+export type SearchEnd = 'answered' | 'refused' | 'human_check' | 'wants_first' | 'failed' | 'ours'
+/** The site showed nothing and will not in this round. */
+export const isShut = (end: SearchEnd | null | undefined): boolean => end === 'refused' || end === 'human_check' || end === 'wants_first'
 
 export interface FrontierSearch {
   siteId: string
@@ -211,7 +214,7 @@ export interface Direction {
 }
 
 export type ClosedWhy =
-  | 'no_consent' | 'already_taken' | 'already_searched' | 'resting' | 'turned_away' | 'site_not_searchable' | 'site_limit'
+  | 'no_consent' | 'already_taken' | 'already_searched' | 'resting' | 'turned_away' | 'wants_first' | 'site_not_searchable' | 'site_limit'
   | 'no_route' | 'same_request' | 'handed_over' | 'question_limit' | 'question_open' | 'retries_used' | 'not_due' | 'unknown_site'
 
 /** Work that exists and is not open now. `until`: when it opens by itself, when that is known. */
@@ -325,7 +328,7 @@ export function frontier(c: FrontierCase, limits: Partial<FrontierLimits> = {}):
     return true
   }
 
-  // A site that turned the browser away is left alone for a while: no other name, no listing page.
+  // A site that turned the browser away, or wants something first, is left alone for a while: no other name, no listing page.
   const turnedAway = new Map<string, number>()
   const latest = new Map<string, FrontierSearch>()
   for (const s of c.searches) {
@@ -333,7 +336,7 @@ export function frontier(c: FrontierCase, limits: Partial<FrontierLimits> = {}):
   }
   for (const s of latest.values()) {
     const until = s.at + max.refusedRestDays * DAY
-    if ((s.end === 'refused' || s.end === 'human_check') && until > c.now) turnedAway.set(s.siteId, until)
+    if (isShut(s.end) && until > c.now) turnedAway.set(s.siteId, until)
   }
 
   // ── listings ──
@@ -507,8 +510,10 @@ export function frontier(c: FrontierCase, limits: Partial<FrontierLimits> = {}):
     }
     const away = turnedAway.get(site.id)
     if (away !== undefined || !site.searchable) {
-      shut(away !== undefined ? 'turned_away' : 'site_not_searchable', away ?? null)
-      if (away === undefined) continue
+      const wants = latest.get(site.id)?.end === 'wants_first'
+      shut(away === undefined ? 'site_not_searchable' : wants ? 'wants_first' : 'turned_away', away ?? null)
+      // Nobody is sent to a page that wants their agreement, email address or card: that is no search they were asked to make.
+      if (away === undefined || wants) continue
       // The person's own browser may be let in. They open the search themselves and bring back an address.
       const d = { key: directionKey.handOverSearch(site.id), kind: 'hand_over_search' as const, siteId: site.id }
       if (c.handedOver?.has(site.id)) close(d, 'question_open')

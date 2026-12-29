@@ -6,7 +6,7 @@
 import { readConfig, runLead, type LeadAction, type LeadDesk } from '@sepia/agent'
 import type { RoundState } from '@sepia/contracts'
 import { directionKey, webDirection, type Direction } from '@sepia/core'
-import { boardOf, givenFacts, isTheirs, loadCase, queryFacts, shortIds, standings, takesCity, toView, variantsFor, type CaseFile } from './case-file.ts'
+import { boardOf, givenFacts, isTheirs, loadCase, queryFacts, shortIds, shutBy, standings, takesCity, toView, variantsFor, type CaseFile } from './case-file.ts'
 import { ANSWERED, scanMayUseAi, scanSites } from './people-search.ts'
 import { getSite } from './sites.ts'
 import type { Deps } from './wiring.ts'
@@ -57,7 +57,7 @@ export async function runShadow(deps: Deps, userId: string, scanId: string): Pro
   const uncover = (d: Direction): { good: boolean; outcome: string; said: string } => {
     searches++
     const a = recorded(d.siteId, d.nameId!, d.cityId)
-    const outcome = !a ? 'not_recorded' : a.outcome === 'captcha_failed' ? 'human_check' : a.outcome === 'blocked' ? 'refused' : a.outcome
+    const outcome = !a ? 'not_recorded' : (shutBy(a) ?? a.outcome)
     c.jobs = [{ id: `s${searches}`, shadow: true, parentId: null, kind: 'search_site', goal: false, siteId: d.siteId, listingId: null, nameId: d.nameId, cityId: d.cityId, key: d.key, query: null, repeats: 0, chosenBy: 'lead', reason: d.reason, status: a && ANSWERED.has(a.outcome) ? 'done' : 'failed', rank: 0, limits: { attempts: 1, usd: null, seconds: 0, deadlineAt: null }, attempts: 1, runAfter: clock, outcome, evidence: null, costUsd: 0, createdAt: clock, updatedAt: clock, finishedAt: ++clock, why: null, detail: null }, ...c.jobs]
     if (a?.outcome !== 'found') return { good: false, outcome: a ? 'would_find_nothing' : 'not_recorded', said: outcome === 'none' ? 'The site has nobody of that name there.' : outcome === 'not_recorded' ? 'That search was never made, so its answer is not known.' : 'The site did not answer.' }
     // Whatever that site showed the scan. Which of its searches showed a listing is not recorded, so the first gets it.

@@ -109,9 +109,9 @@ describe.skipIf(!DATABASE_URL)('cards, mailbox and notices', () => {
     await refreshComplaints(h.deps, jordan)
     const card = (await dash()).tasks.find((t) => t.kind === 'complaint')!
     expect(card.ref).toBeNull()
-    expect(card.title).toMatch(/1 company did not comply: your complaint packet is ready/)
+    expect(card.title).toMatch(/1 company did not comply: your complaint file is ready/)
     expect(card.body).toMatch(/You file it yourself/)
-    expect(card.body).toMatch(/Sepia never files in your name/)
+    expect(card.body).toMatch(/We never file in your name/)
     expect(card.options).toEqual(['I filed it', 'Not now'])
     for (const o of card.options) expect(card.outcomes?.[o], o).toMatch(/\w+/)
     expect(card.link?.url).toMatch(/^https:\/\//)

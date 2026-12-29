@@ -25,6 +25,8 @@ import { entitlementOf, householdPlanFor, withoutPlace } from './billing.ts'
 import { ATTESTATION_VERSION, clientIp, recordAttestation } from './identity.ts'
 import { invitationMail } from './account-words.ts'
 import { accountMail } from './notice-email.ts'
+import { asksView } from './asks.ts'
+import { factsOf } from './notice-facts.ts'
 import { canAddPeople, canInviteAs, canRemove, INVITE_TTL_MS, INVITES_PER_DAY, visibility, type Vars } from './tenancy.ts'
 import { sendViewLink, VIEW_LINKS_PER_DAY } from './shared-view.ts'
 import { askedRefs, onboardingStep, toRow, totalsFor } from './views.ts'
@@ -68,6 +70,18 @@ export function householdErrorResponse(c: Context, err: unknown): Response | nul
   return c.json({ error: code, message: e.message }, e.status)
 }
 
+/** The same count as the emails and the reports make (notice-facts.ts): gone only with proof. */
+async function pagesOf(deps: Deps, profileId: string): Promise<NonNullable<HouseholdMember['pages']>> {
+  const { standing, possible } = factsOf(await deps.store.progressRecord(profileId), await deps.store.listListings(profileId), Date.now())
+  return { up: standing.pagesUp, gone: standing.pagesGone, maybe: possible.length }
+}
+
+/** What waits for an answer about one of them. Things that can wait themselves (rank 6 and 7) are left out: they are no reason to open a page. */
+async function waitsFor(deps: Deps, login: string, profileId: string): Promise<HouseholdMember['asks']> {
+  const open = (await asksView(deps, login, profileId)).items.filter((a) => a.rank <= 5)
+  return open[0] ? { n: open.length, title: open[0].title } : null
+}
+
 export async function buildHousehold(deps: Deps, userId: string): Promise<Household | null> {
   const me = await deps.store.membershipOf(userId)
   if (!me || me.status !== 'active') return null
@@ -81,6 +95,7 @@ export async function buildHousehold(deps: Deps, userId: string): Promise<Househ
       const v = visibility(me, m)
       const customer = m.status === 'active' ? await deps.store.getCustomer(m.profileId) : null
       let totals: HouseholdMember['totals'] = null
+      const pages = v.canManage && m.status === 'active' ? await pagesOf(deps, m.profileId) : null
       if (v.progress) {
         const [requests, open] = await Promise.all([deps.store.listRequests(m.profileId), deps.store.listTasks(m.profileId, 'open')])
         const asked = askedRefs(open)
@@ -101,6 +116,7 @@ export async function buildHousehold(deps: Deps, userId: string): Promise<Househ
         onboardingStep: v.progress && customer ? onboardingStep(customer, deps.env.mode) : null,
         totals,
         ...(v.canManage && m.kind === 'dependent' ? { relationship: m.relationship } : {}),
+        ...(pages ? { pages, asks: await waitsFor(deps, userId, m.profileId) } : {}),
         ...(v.progress && noPlace.ids.has(m.profileId) ? { covered: false as const } : {}),
       }
     }),

@@ -1,9 +1,7 @@
 import { useContext, useEffect, useState } from 'react'
 import { View } from 'react-native'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import type { CaseNow, SearchHintsInput } from '@sepia/contracts'
-import { validBirthDate } from '@sepia/core'
-import { useWebAnswer } from '../case/Ask'
+import type { SearchHintsInput } from '@sepia/contracts'
 import { api, queryKeys, useAuditOnly, usePeopleSearch } from '../api'
 import { Disclosure } from '../components/Disclosure'
 import { Text } from '../components/Text'
@@ -13,6 +11,7 @@ import { drafts } from '../lib/drafts'
 import { haptics } from '../lib/haptics'
 import { hasDetails, shortPhones } from '../lib/words'
 import { useDependentName } from './ProfileProvider'
+import { parseBirthDate } from './save'
 import { useLayout } from '../theme/ThemeProvider'
 import { space } from '../theme/tokens'
 
@@ -25,13 +24,6 @@ const split = (s: string, sep: string) =>
     .map((x) => x.trim())
     .filter(Boolean)
 
-/** "03/14/1988" or "1988-03-14" -> "1988-03-14"; null when it is not a real date of birth. */
-export function parseBirthDate(input: string): string | null {
-  const s = input.trim()
-  const us = s.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/)
-  const iso = us ? `${us[3]}-${us[1]!.padStart(2, '0')}-${us[2]!.padStart(2, '0')}` : s
-  return validBirthDate(iso) ? iso : null
-}
 /** The answer about a relative with the same name, as typed. '': not answered. */
 type Twin = '' | 'yes' | 'no'
 const showDate = (iso: string | null | undefined) => (iso ? `${iso.slice(5, 7)}/${iso.slice(8, 10)}/${iso.slice(0, 4)}` : '')
@@ -45,8 +37,9 @@ export function DetailsForm({ onDone, setup = false }: { onDone?: () => void; se
   const qc = useQueryClient()
   const { wide } = useLayout()
   const auditOnly = useAuditOnly()
-  // Search engines are asked only here and there: the lines under the fields name them, and the yes or no to them is one of the details.
+  // Search engines are asked only here and there. Setup says so in one sentence; the switch is on the Information page.
   const web = usePeopleSearch().data?.case?.web
+  const name = useDependentName()
   const saved = useQuery({ queryKey: queryKeys.hints, queryFn: () => api.searchHints() })
   const [kept] = useState(() => drafts.get<Record<'birthYear' | 'birthDate' | 'pastCities' | 'relatives' | 'otherNames' | 'phones' | 'twinYear', string> & { twin: Twin }>(DRAFT))
   const [birthYear, setBirthYear] = useState(kept?.birthYear ?? '')
@@ -143,7 +136,7 @@ export function DetailsForm({ onDone, setup = false }: { onDone?: () => void; se
         <Disclosure field="relatives" />
       </View>
       <View style={{ gap: space.sm }}>
-        <Text variant={ruled ? 'callout' : 'micro'} tone={ruled ? 'ink' : 'muted'} style={ruled ? { fontWeight: '500' } : undefined}>
+        <Text variant={ruled ? 'small' : 'small'} tone={ruled ? 'ink' : 'muted'} style={ruled ? { fontWeight: '500' } : undefined}>
           Does a relative have the same first and last name?
         </Text>
         <Segmented label="Does a relative have the same first and last name?" value={twin} options={[{ id: 'no' as Twin, label: 'No' }, { id: 'yes' as Twin, label: 'Yes' }]} onChange={(v) => (setTyped(true), setTwin(v))} />
@@ -162,7 +155,7 @@ export function DetailsForm({ onDone, setup = false }: { onDone?: () => void; se
         <Field label="Phone numbers" value={phones} onChangeText={typing(setPhones)} keyboardType="phone-pad" placeholder="(510) 555-0142" help="Separated by commas." error={short.length ? `${short.join(', ')} is too short for a phone number. Include the area code.` : null} />
         <Disclosure field="phones" />
       </View>
-      {web && !setup ? <SearchEngines web={web} /> : null}
+      {setup && web?.answer ? <Text variant="small">{webWords(web, name).short}</Text> : null}
       {setup ? (
         <Button size="lg" label={empty ? 'Skip for now' : 'Save and continue'} variant={empty ? 'secondary' : 'primary'} loading={save.isPending} disabled={!yearOk || !twinYearOk || !!short.length || (!empty && !loaded)} onPress={() => (empty ? onDone?.() : save.mutate())} style={wide ? { alignSelf: 'center' } : undefined} />
       ) : (
@@ -172,37 +165,13 @@ export function DetailsForm({ onDone, setup = false }: { onDone?: () => void; se
         </Actions>
       )}
       {save.isSuccess && !setup ? (
-        <Text variant="callout" tone="muted" role="status">
+        <Text variant="small" tone="muted" role="status">
           {save.data.ruledOut ? `${save.data.ruledOut} listing${save.data.ruledOut === 1 ? '' : 's'} did not fit and ${save.data.ruledOut === 1 ? 'is' : 'are'} no longer shown. ` : ''}The listings are in a new order now. Scan again to also search the places and names you added.
         </Text>
       ) : null}
       {save.error ? (
-        <Text variant="callout" tone="danger" role="alert">
+        <Text variant="small" tone="danger" role="alert">
           {save.error instanceof Error ? save.error.message : 'Could not save.'}
-        </Text>
-      ) : null}
-    </View>
-  )
-}
-
-/** The yes or no to search engines, among the details. */
-function SearchEngines({ web }: { web: NonNullable<CaseNow['web']> }) {
-  const save = useWebAnswer()
-  const { question, text } = webWords(web, useDependentName())
-  const answer = save.isPending ? save.variables : web.answer
-  return (
-    <View style={{ gap: space.sm }}>
-      <Text variant="callout" style={{ fontWeight: '500' }}>
-        {question}
-      </Text>
-      <Segmented label={question} value={answer === null ? '' : answer ? 'yes' : 'no'} options={[{ id: 'yes', label: 'Yes' }, { id: 'no', label: 'No' }]} onChange={(v) => save.mutate(v === 'yes')} />
-      <Text variant="caption" tone="muted">
-        {answer === null ? 'Not answered, so we do not search there. ' : ''}
-        {text} Your answer is saved as soon as you choose.
-      </Text>
-      {save.error ? (
-        <Text variant="caption" tone="danger" role="alert">
-          {save.error instanceof Error ? save.error.message : 'Could not save your answer.'}
         </Text>
       ) : null}
     </View>

@@ -1,7 +1,7 @@
 // The investigator's case for the mock API, one scene at a time (EXPO_PUBLIC_MOCK_CASE=middle, on the web also `?case=middle`;
 // the scenes are `MOCK_SCENES` in src/lib/config.ts). Everything here is invented, also what the sites are made to do.
 
-import { HANDOVER_ANSWERS, LISTING_ANSWERS, type CaseNow, type CaseStep, type ListingFact, type PeopleSearchListing, type PeopleSearchSiteRow, type Task } from '@sepia/contracts'
+import { HANDOVER_ANSWERS, LISTING_ANSWERS, WANTS_SAID, type CaseNow, type CaseStep, type ListingFact, type PeopleSearchListing, type PeopleSearchSiteRow, type Task } from '@sepia/contracts'
 import { config } from '../lib/config'
 
 const HOUR = 3_600_000
@@ -9,19 +9,10 @@ const DAY = 24 * HOUR
 const SHA = (x: string) => x.repeat(64 / x.length)
 
 export const MOCK_SEARCH_CARD = 'mock-task-search-beenverified'
-export const MOCK_WEB_CARD = 'mock-task-web'
 export const MYLIFE_TASK = 'mock-task-mylife-birth-year'
 export const MOCK_FORM_CARD = 'mock-task-form-usphonebook'
 
-const st = { searchDone: false, formDone: false, web: null as boolean | null }
-
-/** As apps/api/src/investigator.ts writes it. */
-const WEB_CARD = {
-  title: 'May we search Google and Startpage for you?',
-  body: 'Some people-search sites do not let us in, but Google and Startpage can show their pages about you. If you say yes, we search there, and they see your name and, where it helps, your cities, your age and the relatives you named. If you say no or do not answer, we leave them out. You can change your answer later in Settings, under “Details for people-search sites”.',
-  options: ['Yes, search there', 'No, leave search engines out'],
-  outcomes: { 'Yes, search there': 'We search there a few times and show you what we find.', 'No, leave search engines out': 'We do not search there. Everything else goes on.' },
-}
+const st = { searchDone: false, formDone: false, web: true }
 
 /** What a listing shows beside what the person gave, for the question about it. */
 export function mockFacts(l: Pick<PeopleSearchListing, 'verdict' | 'age' | 'locations'>, home: string, birthYear: number | null): ListingFact[] {
@@ -45,7 +36,7 @@ export const mockShownBy = (name: string, where: string, at: number, screenshotU
   engine: 'Google', query: `"${name}" "${where}" site:whitepages.com`, at, title: `${name}, Age 38 in ${where} | Whitepages`, snippet: `View ${name}'s current address and phone in ${where}. Also lived in Fresno. Related to Sam Rivera.`, screenshotUrl, screenshotSha256: SHA('9b2d'), textSha256: SHA('41ce'),
 })
 
-const RESULT: Record<NonNullable<PeopleSearchSiteRow['outcome']>, string> = { found: '1 listing that may be you.', none: 'It showed no match.', captcha_failed: 'It asked for a human check, and we stop there.', blocked: 'The site did not let us in.', failed: 'The page could not be read.' }
+const RESULT: Record<NonNullable<PeopleSearchSiteRow['outcome']>, string> = { found: '1 listing that may be you.', none: 'It showed no match.', captcha_failed: 'It asked for a human check, and we stop there.', blocked: 'The site refused to let us look.', failed: 'The page could not be read.' }
 
 export function mockCaseNow(o: { name: string; where: string; running: boolean; scannedAt: number; sites: PeopleSearchSiteRow[] }): CaseNow {
   const now = Date.now()
@@ -71,7 +62,7 @@ export function mockCaseNow(o: { name: string; where: string; running: boolean; 
   ].filter((x) => x !== null)
   const searches = o.sites
     .filter((s) => s.outcome && s.attempts?.length)
-    .map((s, i) => step(`s-${s.siteId}`, 'search_site', s.siteId, s.status === 'error' ? 'failed' : 'done', s.attempts!.at(-1)!.finishedAt + i * 90_000, `Searched ${s.name} for ${name} in ${where}`, null, s.outcome === 'found' && s.listings.some((l) => l.status !== 'found') ? '1 listing that fits you.' : RESULT[s.outcome!], null, i % 3 === 1 ? 'code' : 'lead'))
+    .map((s, i) => step(`s-${s.siteId}`, 'search_site', s.siteId, s.status === 'error' ? 'failed' : 'done', s.attempts!.at(-1)!.finishedAt + i * 90_000, `Searched ${s.name} for ${name} in ${where}`, null, s.outcome === 'found' && s.listings.some((l) => l.status !== 'found') ? '1 listing that fits you.' : s.wants ? WANTS_SAID[s.wants] : RESULT[s.outcome!], null, i % 3 === 1 ? 'code' : 'lead'))
     .map((s) => ({ ...s, at: Math.min(s.at, now - 20_000) }))
   const before = middle
     ? [
@@ -88,7 +79,6 @@ export function mockCaseNow(o: { name: string; where: string; running: boolean; 
   const cards: CaseNow['cards'] = [
     ...(middle && !st.formDone ? [{ taskId: MOCK_FORM_CARD, kind: 'removal' as const, title: "Send US Phone Book's removal form yourself", siteId: 'usphonebook', listingId: 'mock-lst-0006' }] : []),
     ...(middle && has('mock-lst-0003', 'manual') ? [{ taskId: MYLIFE_TASK, kind: 'removal' as const, title: 'MyLife won’t remove you without your birth year. Add it?', siteId: 'mylife', listingId: 'mock-lst-0003' }] : []),
-    ...(config.mockCase === 'closed' && st.web === null ? [{ taskId: MOCK_WEB_CARD, kind: 'web' as const, title: WEB_CARD.title, siteId: null, listingId: null }] : []),
     ...(config.mockCase === 'closed' && !st.searchDone ? [{ taskId: MOCK_SEARCH_CARD, kind: 'search' as const, title: 'Look for yourself on BeenVerified?', siteId: 'beenverified', listingId: null }] : []),
   ]
   const asks = cards.length > 0 || listings.some((l) => l.status === 'found')
@@ -121,9 +111,8 @@ export function mockCaseTasks(name: string, where: string): Task[] {
       handover: { links: [{ label: 'See the listing', url: 'https://www.usphonebook.com/' }], values: [{ label: 'Name', value: name }, { label: 'Your Sepia email address', value: 'jordan.k7x2@sepia-mail.com' }, { label: 'City', value: city! }, { label: 'State', value: state ?? '' }], paste: null },
       outcomes: { [LISTING_ANSWERS.done]: "We note that you sent it, watch for US Phone Book's email and check the listing in a few days.", [HANDOVER_ANSWERS.couldNot]: 'We note that and look for another way, such as a letter to the company.' },
     },
-    { id: MOCK_WEB_CARD, ref: null, kind: 'question', status: st.web === null ? 'open' : 'done', createdAt: at - 2 * HOUR, ...WEB_CARD },
   ]
-  const here = config.mockCase === 'middle' ? [MOCK_FORM_CARD] : config.mockCase === 'closed' ? [MOCK_SEARCH_CARD, MOCK_WEB_CARD] : []
+  const here = config.mockCase === 'middle' ? [MOCK_FORM_CARD] : config.mockCase === 'closed' ? [MOCK_SEARCH_CARD] : []
   return cards.filter((t) => here.includes(t.id))
 }
 
@@ -135,10 +124,9 @@ export function mockPaste(id: string, url: string): 'ok' | 'not_a_listing' | nul
   return 'ok'
 }
 
-export function mockCloseCaseTask(id: string, answer?: string): boolean {
+export function mockCloseCaseTask(id: string): boolean {
   if (id === MOCK_SEARCH_CARD) st.searchDone = true
   else if (id === MOCK_FORM_CARD) st.formDone = true
-  else if (id === MOCK_WEB_CARD) st.web = answer === WEB_CARD.options[0]
   else return false
   return true
 }

@@ -102,8 +102,8 @@ describe('composing a query', () => {
   it('has plain queries for when nobody composes any, all of them allowed', () => {
     const plain = plainWebQueries(facts, ['a', 'b'])
     expect(plain.map((x) => (composeWebQuery(x, facts, sites, { commonName: true, now }) as { query: { text: string } }).query.text)).toEqual([
-      '"Jordan Brockway" "Reno, NV" (site:a-people.example OR site:b-people.example)',
       '"Jordan Brockway" "Reno, NV" ("age 46" OR "age 45")',
+      '"Jordan Brockway" "Reno, NV" (site:a-people.example OR site:b-people.example)',
       '"Jordan Brockway" "Salem, OR" ("age 46" OR "age 45")',
       '"Jordan Brockway" "Salem, OR" (site:a-people.example OR site:b-people.example)',
       '"Jordan Brockway" "Dana Brockway"',

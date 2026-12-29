@@ -27,10 +27,10 @@ export function PeoplePicker({ rows, people, onChange, disabled, now = 0 }: { ro
   const size = (n: number) => (n === 1 ? '1 person' : `${n} people`)
   const line = (label: string, amount: string | null, strong = false) => (
     <View style={{ flexDirection: 'row', flexWrap: large ? 'wrap' : undefined, alignItems: 'baseline', justifyContent: 'space-between', gap: space.md, paddingVertical: space.sm, borderTopWidth: 1, borderTopColor: strong ? c.lineStrong : c.line }}>
-      <Text variant={strong ? 'bodyStrong' : 'callout'} tone={strong ? 'ink' : 'muted'} style={{ flexShrink: 1 }}>
+      <Text variant={strong ? 'bodyStrong' : 'small'} tone={strong ? 'ink' : 'muted'} style={{ flexShrink: 1 }}>
         {label}
       </Text>
-      {amount ? <Text variant={strong ? 'bodyStrong' : 'callout'} style={{ fontVariant: ['tabular-nums'] }}>{amount}</Text> : null}
+      {amount ? <Text variant={strong ? 'bodyStrong' : 'small'} style={{ fontVariant: ['tabular-nums'] }}>{amount}</Text> : null}
     </View>
   )
   return (
@@ -38,10 +38,10 @@ export function PeoplePicker({ rows, people, onChange, disabled, now = 0 }: { ro
       {/* The numbers below are a look ahead. Without this they read as the plan somebody has. */}
       {now && now !== row.people ? (
         <View style={{ gap: space.xs }}>
-          <Text variant="callout">
+          <Text variant="small">
             You have: {size(now)}{have ? `, ${have.total} a year` : ''}. You are looking at: {size(row.people)}.
           </Text>
-          <Text variant="callout" tone="muted">
+          <Text variant="small" tone="muted">
             Nothing changes until you confirm it where you bought the plan.
           </Text>
         </View>
@@ -55,7 +55,7 @@ export function PeoplePicker({ rows, people, onChange, disabled, now = 0 }: { ro
         {more ? (
           <Button label={more.step ? `Add a person, ${more.step} a year` : 'Add a person'} size="sm" variant="secondary" disabled={disabled} onPress={() => go(more)} />
         ) : rows.length > 1 ? (
-          <Text variant="caption" tone="muted" style={{ alignSelf: 'center' }}>
+          <Text variant="small" tone="muted" style={{ alignSelf: 'center' }}>
             {MOST_PEOPLE}
           </Text>
         ) : null}

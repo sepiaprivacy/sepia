@@ -26,8 +26,8 @@ const web = `${APP_URL}/sign-in?next=${encodeURIComponent('/delete-account')}`
     <div class="prose">
       <h2>How to do it</h2>
       <ul>
-        {phones && <li><strong>In the app, on iPhone or Android:</strong> Settings, Your data, Delete my account.</li>}
-        <li><strong>{phones ? 'In a browser, without the app:' : 'In the web app:'}</strong> <a href={web}>sign in here</a> with your email address. {phones ? 'The page that opens is the same one.' : 'The page that opens deletes the account. It is also under Settings, Your data, Delete my account.'}</li>
+        {phones && <li><strong>In the app, on iPhone or Android:</strong> Settings, Delete my account.</li>}
+        <li><strong>{phones ? 'In a browser, without the app:' : 'In the web app:'}</strong> <a href={web}>sign in here</a> with your email address. {phones ? 'The page that opens is the same one.' : 'The page that opens deletes the account. It is also under Settings, Delete my account.'}</li>
         <li><strong>By email:</strong> write to <a href={mail}>{legal.email}</a> from the address you sign in with. We delete the account for you and tell you when it is done. We never ask for an ID.</li>
       </ul>
       <p>The page says what will go, offers a copy of your data first, and asks you to type DELETE. The account is then deleted at once.</p>

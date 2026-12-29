@@ -89,6 +89,12 @@ describe('which searches are open', () => {
       expect(lines(frontier({ ...c, now: NOW + 30 * DAY }))[0]).toBe('search_site a/N2/C1: other_name')
     }
   })
+
+  it('a site that wants something first is closed too, and nobody is sent there to give it', () => {
+    const f = frontier(theCase({ searches: [search('a', 'wants_first', 1)], names: [{ id: 'N1', kind: 'legal', standing: 'given' }, { id: 'N2', kind: 'other', standing: 'given' }] }))
+    expect(f.open).toEqual([])
+    expect(f.closed.map((d) => [d.kind, d.why])).toEqual([['search_site', 'wants_first']])
+  })
 })
 
 describe('which listings are open', () => {

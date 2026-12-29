@@ -12,7 +12,6 @@ import { createApp } from '../src/app.ts'
 import { plainWhy } from '../src/case-now.ts'
 import { caseTick } from '../src/case-work.ts'
 import { handleInbound } from '../src/inbound.ts'
-import { WEB_ANSWERS } from '../src/investigator.ts'
 import { createLogger, type Logger } from '../src/log.ts'
 import { scheduleScans } from '../src/people-search.ts'
 import { startRuntime } from '../src/runtime.ts'
@@ -175,8 +174,7 @@ export async function runCase(c: TrialCase, mode: Mode, o: { world: World; model
         const t = await call<Task>('GET', `/api/tasks/${id}`)
         const say_ = (a: string) => call('POST', `/api/tasks/${id}/resolve`, { answer: a })
         const listing = (await deps.store.listListings(me)).find((l) => l.taskId === id)
-        if (t.options.includes(WEB_ANSWERS.yes)) await say_(WEB_ANSWERS.yes)
-        else if (t.kind === 'confirm_listing' && listing) {
+        if (t.kind === 'confirm_listing' && listing) {
           seen.asked++
           const mine = await isMine(listing.listingUrl)
           say(`  asked: ${listing.siteId} ${listing.name} ${listing.age ?? '?'} ${listing.verdict} -> ${mine ? 'yes' : 'no'}`)

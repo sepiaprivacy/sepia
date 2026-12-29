@@ -36,7 +36,12 @@ export interface PeopleSearchSite {
   humanCheck?: 'sometimes'
   /** Plain code reads this site's results (confirmed in a real browser), so the free audit searches it. */
   plainSearch?: boolean
-  /** For an active site that cannot be searched: why, as a sentence the person reads in their report. */
+  /**
+   * The id of the site whose search stands for this one: the same owner, by its own registry filing. It is not searched by itself. A listing
+   * of it that turns up elsewhere is asked about and taken down like any other: this is no word on its opt-out (`optOutGroup`).
+   */
+  coveredBy?: string
+  /** For an active site that is not searched: why, as a sentence the person reads in their report. */
   noSearch?: string
   searchInputs: SearchInputKind[]
   optOutUrl: string | 'unknown'
@@ -94,6 +99,7 @@ export function validateSite(s: PeopleSearchSite): PeopleSearchSite {
     if (!onDomains(u.hostname, s.domains)) throw bad(`${field} is not on the site's domains`)
   }
   if (s.placeUrl !== undefined && (!/\{city/.test(s.placeUrl) || !/\{state/.test(s.placeUrl) || !s.searchInputs.includes('city') || !s.searchInputs.includes('state'))) throw bad('placeUrl needs a city and a state, also in searchInputs')
+  if (s.coveredBy !== undefined && (s.coveredBy === s.id || !s.noSearch)) throw bad('coveredBy names another site, and noSearch says so')
   if (s.humanCheck !== undefined && s.humanCheck !== 'sometimes') throw bad('humanCheck is "sometimes" or absent')
   for (const m of `${s.searchUrl ?? ''}${s.placeUrl ?? ''}`.matchAll(/\{([a-z_]+)\}/g)) if (!PLACEHOLDERS.has(m[1]!)) throw bad(`unknown placeholder {${m[1]}}`)
   const hasSearch = typeof s.searchUrl === 'string' && s.searchUrl !== 'unknown'
@@ -168,7 +174,7 @@ export function registryBrokerFor<B extends { domains: readonly string[] }>(site
 
 /** Searchable without an account, by results URL or through the site's own search form. */
 export function searchable(site: PeopleSearchSite): boolean {
-  return site.active && typeof site.searchUrl === 'string' && site.searchUrl !== 'unknown' && site.needsAccount !== true
+  return site.active && !site.coveredBy && typeof site.searchUrl === 'string' && site.searchUrl !== 'unknown' && site.needsAccount !== true
 }
 
 /**

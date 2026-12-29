@@ -31,11 +31,12 @@ export interface LedgerRow {
   day: string
   told: UpdateTold
   at: number
+  /** The email said only that there is something to read. */
+  discreet: boolean
 }
 
 export interface StoredUpdate extends LedgerRow {
   message: UpdateMessage
-  discreet: boolean
 }
 
 export interface ProgressRecord {
@@ -56,7 +57,7 @@ export interface ProgressRecord {
   back: { id: string; listingId: string; at: number }[]
   scans: { id: string; trigger: string; status: string; sitesTotal: number; sitesSearched: number; startedAt: number; finishedAt: number | null }[]
   /** One row for each site searched in each scan. */
-  sites: { siteId: string; scanId: string; outcome: string; at: number }[]
+  sites: { siteId: string; scanId: string; outcome: string; why?: string | null; at: number }[]
   complaints: { id: string; status: 'ready' | 'filed' | 'resolved'; companies: number; filedAt: number | null }[]
   /** The newest event of each kind that says something on our side stood still. */
   trouble: { limit: number | null; browser: number | null }
@@ -123,7 +124,7 @@ export function createUpdatesStore(db: Db, cipher: Cipher, now: () => number): U
 
     async updateLedger(userId) {
       return db
-        .select({ id: customerUpdates.id, kind: customerUpdates.kind, status: customerUpdates.status, day: customerUpdates.day, told: customerUpdates.told, at: customerUpdates.at })
+        .select({ id: customerUpdates.id, kind: customerUpdates.kind, status: customerUpdates.status, day: customerUpdates.day, told: customerUpdates.told, at: customerUpdates.at, discreet: customerUpdates.discreet })
         .from(customerUpdates)
         .where(eq(customerUpdates.userId, userId))
         .orderBy(desc(customerUpdates.at))
@@ -202,7 +203,7 @@ export function createUpdatesStore(db: Db, cipher: Cipher, now: () => number): U
         db.select({ id: formRuns.id, ref: formRuns.ref, at: formRuns.at }).from(formRuns).where(and(eq(formRuns.userId, profileId), eq(formRuns.outcome, 'submitted'), eq(formRuns.kind, 'form'))).orderBy(asc(formRuns.at)),
         db.select({ listingId: peopleSearchOptOuts.listingId, at: peopleSearchOptOuts.at }).from(peopleSearchOptOuts).where(and(eq(peopleSearchOptOuts.userId, profileId), eq(peopleSearchOptOuts.kind, 'opt_out'), eq(peopleSearchOptOuts.outcome, 'submitted'), eq(peopleSearchOptOuts.dryRun, false))).orderBy(asc(peopleSearchOptOuts.at)),
         db.select().from(peopleSearchScans).where(eq(peopleSearchScans.userId, profileId)).orderBy(asc(peopleSearchScans.startedAt)),
-        db.select({ siteId: peopleSearchResults.siteId, scanId: peopleSearchResults.scanId, outcome: peopleSearchResults.outcome, at: peopleSearchResults.at }).from(peopleSearchResults).where(eq(peopleSearchResults.userId, profileId)).orderBy(asc(peopleSearchResults.at)),
+        db.select({ siteId: peopleSearchResults.siteId, scanId: peopleSearchResults.scanId, outcome: peopleSearchResults.outcome, why: peopleSearchResults.why, at: peopleSearchResults.at }).from(peopleSearchResults).where(eq(peopleSearchResults.userId, profileId)).orderBy(asc(peopleSearchResults.at)),
         db.select({ id: complaints.id, status: complaints.status, refs: complaints.refs, filedAt: complaints.filedAt }).from(complaints).where(eq(complaints.userId, profileId)),
         db.select({ kind: events.kind, at: sql<string>`max(${events.at})` }).from(events).where(and(mine, inArray(events.kind, ['spend_cap', 'browser_outage']))).groupBy(events.kind),
       ])

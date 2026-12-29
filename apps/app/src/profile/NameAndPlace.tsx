@@ -1,0 +1,206 @@
+import { useEffect, useMemo, useState } from 'react'
+import { View } from 'react-native'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { COUNSEL_REVIEWED } from '@sepia/brand'
+import { LAWS, type JurisdictionId } from '@sepia/core'
+import { api, ApiError, queryKeys } from '../api'
+import { Disclosure } from '../components/Disclosure'
+import { SignSheet, useSignature } from '../components/Signature'
+import { Text } from '../components/Text'
+import { Button, Busy, Field, Notice, Row, Rows } from '../components/ui'
+import { haptics } from '../lib/haptics'
+import { placeFor, placeOf, placesFor } from '../onboarding/places'
+import { space } from '../theme/tokens'
+
+/** Matches shown under the search field: few enough that the page does not turn into a list of every place. */
+const SHOWN = 8
+const tidy = (s: string) => s.trim().replace(/\s+/g, ' ')
+
+/** Where somebody lives: the city, and the state or country, which decides the law the letters name. */
+export function Place({ city: savedCity, jurisdiction: saved, region: savedRegion, who }: { city: string; jurisdiction: JurisdictionId; region: string | null; who: string | null }) {
+  const qc = useQueryClient()
+  const [city, setCity] = useState(savedCity)
+  const [jurisdiction, setJurisdiction] = useState<JurisdictionId>(saved)
+  const [region, setRegion] = useState(savedRegion)
+  const [query, setQuery] = useState('')
+  const [picking, setPicking] = useState(false)
+  const list = useMemo(() => placesFor(query), [query])
+  const place = placeFor(jurisdiction, region)
+  const save = useMutation({
+    mutationFn: () => api.editProfile({ jurisdiction, city: city.trim() || null, region: placeOf(jurisdiction, region).region ?? null, country: placeOf(jurisdiction, region).country ?? null }),
+    onSuccess: (next) => {
+      haptics.success()
+      qc.setQueryData(queryKeys.me, next)
+      void qc.invalidateQueries({ queryKey: queryKeys.dashboard })
+      void qc.invalidateQueries({ queryKey: queryKeys.firstLetters })
+    },
+  })
+  const law = LAWS[jurisdiction]
+  const moved = place?.key !== placeFor(saved, savedRegion)?.key
+  const changed = moved || city.trim() !== savedCity.trim()
+  return (
+    <View style={{ gap: space.md }}>
+        <Field label="City (optional)" value={city} onChangeText={setCity} placeholder="e.g. Springfield" help={`Tells ${who ?? 'you'} apart from people with the same name.`} autoComplete="postal-address-locality" textContentType="addressCity" />
+        <Row
+          role="button"
+          label={place?.label ?? law.place}
+          detail={law.binding ? `Your letters name the ${law.name}.${COUNSEL_REVIEWED ? '' : ' A lawyer has not reviewed Sepia’s law table yet.'}` : 'Sepia has no privacy law on file for this place, so letters are polite requests.'}
+          value={picking ? 'Close' : 'Change'}
+          accessibilityLabel={`State or country: ${place?.label ?? law.place}. ${picking ? 'Close the list' : 'Change'}`}
+          onPress={() => setPicking(!picking)}
+        />
+        {picking ? (
+          <View style={{ gap: space.md }}>
+            <Field label="Search" value={query} onChangeText={setQuery} placeholder="State or country" autoCorrect={false} autoCapitalize="none" autoFocus />
+            {query.trim() ? (
+              <View role="radiogroup" accessibilityLabel={who ? `Where ${who} lives` : 'Where you live'}>
+                <Rows>
+                  {list.slice(0, SHOWN).map((l, i, all) => {
+                    const on = place?.key === l.key
+                    return (
+                      <Row
+                        key={l.key}
+                        role="radio"
+                        checked={on}
+                        label={l.label}
+                        detail={l.detail}
+                        value={on ? 'Current' : undefined}
+                        onPress={() => {
+                          setJurisdiction(l.jurisdiction)
+                          setRegion(l.region)
+                          setPicking(false)
+                          setQuery('')
+                        }}
+                      />
+                    )
+                  })}
+                </Rows>
+              </View>
+            ) : null}
+            {!query.trim() || list.length <= SHOWN ? null : (
+              <Text variant="small" tone="muted">
+                {list.length - SHOWN} more. Keep typing to narrow it down.
+              </Text>
+            )}
+            {list.length ? null : <Text tone="muted">No place by that name. Try the full name of the state or country.</Text>}
+          </View>
+        ) : null}
+        <Disclosure field={['place', 'jurisdiction']} />
+        {moved ? (
+          <Notice>Letters not sent yet will go under the rules of the new place. Letters already sent stay as they were sent.</Notice>
+        ) : null}
+        <Button label="Save" disabled={!changed} loading={save.isPending} onPress={() => save.mutate()} style={{ alignSelf: 'flex-start' }} />
+        {save.isSuccess && !changed ? (
+          <Text variant="small" tone="muted" role="status">
+            Saved.
+          </Text>
+        ) : null}
+        {save.error ? (
+          <Text variant="small" tone="danger" role="alert">
+            {save.error instanceof Error ? save.error.message : 'Could not save. Try again.'}
+          </Text>
+        ) : null}
+    </View>
+  )
+}
+
+/** The legal name. It stands in the signed authorization, so a new one is signed for. */
+export function Name({ current, signed, who }: { current: string; signed: boolean; who: string | null }) {
+  const qc = useQueryClient()
+  const [open, setOpen] = useState(false)
+  const [name, setName] = useState(current)
+  const [formerNote, setFormerNote] = useState<string | null>(null)
+  const next = tidy(name)
+  const words = next.split(' ').filter(Boolean)
+  const valid = next.length >= 2 && next.length <= 120 && words.length >= 2 && next !== current
+  // The text for the new name, fetched once the name looks complete (a name is never put in a URL).
+  const preview = useQuery({ queryKey: ['authorization-preview', next], queryFn: () => api.previewAuthorization(next), enabled: open && signed && valid, staleTime: 60_000 })
+  const signature = useSignature(preview.data?.signerName ?? '')
+  const { reset } = signature
+  useEffect(() => reset(), [next])
+  const change = useMutation({
+    mutationFn: (signedName: string | null) => api.changeName(signedName ? { legalName: next, signedName, agree: true, textHash: preview.data!.textHash } : { legalName: next }),
+    onSuccess: (me) => {
+      haptics.success()
+      qc.setQueryData(queryKeys.me, me)
+      void qc.invalidateQueries()
+      setFormerNote(current)
+      setOpen(false)
+    },
+    onError: (e) => {
+      if (e instanceof ApiError && e.code === 'authorization_changed') void preview.refetch()
+    },
+  })
+  const keepFormer = useMutation({
+    mutationFn: async (former: string) => {
+      const hints = await api.searchHints()
+      const names = [...new Set([...(hints.otherNames ?? []), former])].slice(0, 5)
+      await api.saveSearchHints({ otherNames: names })
+    },
+    onSuccess: () => setFormerNote(null),
+  })
+  return (
+    <View style={{ gap: space.md }}>
+        <Text variant="item" selectable>
+          {current}
+        </Text>
+        <Text variant="small" tone="muted">
+          {signed
+            ? `This is the name in the signed authorization, so it is locked. Changing it needs a new signature for the new name. Letters already sent keep the old one.`
+            : 'This is the name on the letters. Letters already sent keep the name they were sent with.'}
+        </Text>
+        {formerNote ? (
+          <Notice
+            action={
+              <View style={{ flexDirection: 'row', gap: space.sm, flexWrap: 'wrap' }}>
+                <Button label="Yes, keep it as a former name" size="sm" variant="secondary" loading={keepFormer.isPending} onPress={() => keepFormer.mutate(formerNote)} />
+                <Button label="No, it was a typo" size="sm" variant="ghost" onPress={() => setFormerNote(null)} />
+              </View>
+            }
+          >
+            The name is changed. Listings found under the old name are no longer treated as {who ? 'theirs' : 'yours'}, and people-search sites are searched again under the new one. Did {who ?? 'you'} really go by “{formerNote}”? Then keep it as a former name: later searches look for it too, and on the People-search screen you can say which of the earlier listings are {who ? 'theirs' : 'yours'}.
+            {keepFormer.error ? ` ${keepFormer.error instanceof Error ? keepFormer.error.message : 'It could not be saved. Try again.'}` : ''}
+          </Notice>
+        ) : null}
+        {!open ? (
+          <Button label="Change the legal name" size="sm" variant="secondary" onPress={() => setOpen(true)} style={{ alignSelf: 'flex-start' }} />
+        ) : (
+          <View style={{ gap: space.md }}>
+            <Field label="New full legal name" value={name} onChangeText={setName} autoCapitalize="words" autoCorrect={false} help="As on official records, with the name." />
+            {signed && valid ? (
+              preview.data ? (
+                <>
+                  <Text variant="small" tone="muted">
+                    The authorization for the new name. It replaces the one in force when you sign.
+                  </Text>
+                  <SignSheet text={preview.data.text} signature={signature} label={who ? 'Type your own full legal name to sign' : 'Type the new name to sign'}>
+                    I have read this authorization and I sign it electronically.
+                  </SignSheet>
+                </>
+              ) : preview.error ? (
+                <Notice tone="danger">The authorization for the new name could not be loaded. Try again.</Notice>
+              ) : (
+                <Busy label="Loading the authorization" />
+              )
+            ) : null}
+            <View style={{ flexDirection: 'row', gap: space.sm, flexWrap: 'wrap' }}>
+              <Button label={signed ? 'Sign and change the name' : 'Change the name'} disabled={!valid || (signed && !preview.data?.signerName)} loading={change.isPending} onPress={() => (signed ? signature.attempt(change.mutate) : change.mutate(null))} />
+              <Button
+                label="Cancel"
+                variant="ghost"
+                onPress={() => {
+                  setOpen(false)
+                  setName(current)
+                }}
+              />
+            </View>
+            {change.error ? (
+              <Notice tone="danger">
+                {change.error instanceof Error ? change.error.message : 'Could not change the name. Try again.'}
+              </Notice>
+            ) : null}
+          </View>
+        )}
+    </View>
+  )
+}

@@ -127,7 +127,7 @@ describe('a text field that keeps its own text while somebody types', () => {
 describe('type on a phone', () => {
   it('keeps the top of the large figure, and leaves ordinary lines as they are', () => {
     // From the foot of the line: 0.295 of the size to the baseline, then up to 0.73 for a round figure.
-    for (const [size, line] of [[104, 104], [184, 176]] as const) expect(uncutLine(size, line)).toBeGreaterThanOrEqual(size * (0.295 + 0.73))
-    for (const v of ['body', 'callout', 'title', 'display', 'number', 'mono'] as const) expect(uncutLine(type[v].fontSize, type[v].lineHeight)).toBe(type[v].lineHeight)
+    for (const [size, line] of [[104, 104], [64, 66], [35, 38]] as const) expect(uncutLine(size, line)).toBeGreaterThanOrEqual(size * (0.295 + 0.73))
+    for (const v of ['body', 'small', 'title', 'answer', 'heading', 'number', 'mono'] as const) expect(uncutLine(type[v].fontSize, type[v].lineHeight)).toBe(type[v].lineHeight)
   })
 })

@@ -9,7 +9,7 @@ import { nameParts, type MissingFact, type UsedFact } from '@sepia/core'
 import { forgetListingsInCase, stopForListing, stopWebSearches, type StopWhy } from './cases.ts'
 import type { Db } from './client.ts'
 import type { Cipher } from './crypto.ts'
-import { brokerStats, dependentAttestations, peopleSearchAttempts, peopleSearchListings, peopleSearchNames, peopleSearchOptOuts, peopleSearchProfiles, peopleSearchResults, peopleSearchScans, tasks, unknownSites } from './schema.ts'
+import { brokerStats, dependentAttestations, peopleSearchAttempts, peopleSearchListings, peopleSearchNames, peopleSearchOptOuts, peopleSearchProfiles, peopleSearchResults, peopleSearchScans, peopleSearchSightings, tasks, unknownSites } from './schema.ts'
 
 /** The site was asked to remove the listing, and nothing has settled it yet. */
 const ASKED: readonly ListingStatus[] = ['submitted', 'awaiting_email', 'opted_out']
@@ -59,6 +59,8 @@ export interface SiteResultRecord {
   finalUrl: string | null
   /** Set when our side failed, not the site. */
   reason: string | null
+  /** Of the search that decided (contracts `SearchWhy`). */
+  why: string | null
   /** The searches run on this site (the legal name, then other names and past cities). */
   queries: SiteQuery[]
   screenshotKey: string | null
@@ -293,7 +295,7 @@ export interface PeopleSearchStore {
   /** Rounds that are under way, over all customers. */
   runningRounds(): Promise<{ userId: string; scanId: string; round: RoundState; startedAt: number }[]>
   /** What the search engines answered since a time, over all customers: engine, outcome and time. */
-  webSearches(since: number, scanId?: string): Promise<{ engine: string; outcome: string; at: number }[]>
+  webSearches(since: number, scanId?: string): Promise<{ engine: string; outcome: string; at: number; /** Of a refusal: 429 is "too many requests", anything else a flat no. */ httpStatus: number | null }[]>
   /** The end of a round: result pages of search engines name strangers, so their text and pictures go. That they were asked stays. */
   forgetWebPages(userId: string, scanId: string): Promise<number>
   /** Domains that look like people-search sites we do not know. Nothing about who was searched for. */
@@ -312,7 +314,7 @@ export interface PeopleSearchStore {
    * How each site met our browser since a time, over all customers: scans it answered, and scans it met with a refusal or a human
    * check. Our own outages, and sites that were put off or could not be read, say nothing about that and are not counted.
    */
-  siteAnswers(since: number): Promise<{ siteId: string; answered: number; turnedAway: number; lastAt: number }[]>
+  siteAnswers(since: number): Promise<{ siteId: string; answered: number; turnedAway: number; lastAt: number; /** How the newest one ended. */ last: string; why: string | null }[]>
   /**
    * When each site was last really searched for this profile, since a time (0: ever). Results with one of `notSearched`
    * outcomes do not count, and neither do searches an outage of ours stopped (`OUTAGES`).
@@ -539,6 +541,7 @@ export function createPeopleSearchStore(
   async function cleanUp(gone: readonly { id: string; userId: string; taskId: string | null }[], why: StopWhy) {
     for (const g of gone) {
       await forgetListingsInCase(db, g.userId, [g.id], why, now())
+      await forgetSightings(g.userId, g.id)
       if (/^[A-Za-z0-9_-]+$/.test(g.userId)) await files.deletePrefix?.(`screenshots/${g.userId}/ps/${g.id}/`)
       if (g.taskId) await closeQuestion(g.userId, g.taskId)
     }
@@ -552,6 +555,14 @@ export function createPeopleSearchStore(
     const details = encJson({ ...decJson<ListingDetails>(row.details), ...patch })
     return (await db.update(peopleSearchListings).set({ details, verdict, updatedAt: now() }).where(open).returning({ k: peopleSearchListings.id })).length > 0
   }
+  /** The scan showed this listing. One row a scan, whatever number of its searches did. */
+  async function sighted(userId: string, l: { scanId: string; listingId: string; siteId: string; verdict: Exclude<MatchVerdict, 'no'>; now: number }) {
+    await db
+      .insert(peopleSearchSightings)
+      .values({ scanId: l.scanId, listingId: l.listingId, userId, siteId: l.siteId, verdict: l.verdict, at: l.now })
+      .onConflictDoUpdate({ target: [peopleSearchSightings.scanId, peopleSearchSightings.listingId], set: { verdict: l.verdict } })
+  }
+  const forgetSightings = (userId: string, listingId: string) => db.delete(peopleSearchSightings).where(and(eq(peopleSearchSightings.userId, userId), eq(peopleSearchSightings.listingId, listingId)))
   const goneFields = { id: peopleSearchListings.id, userId: peopleSearchListings.userId, taskId: peopleSearchListings.taskId }
   async function getListing(userId: string, lid: string) {
     const [row] = await db.select().from(peopleSearchListings).where(and(eq(peopleSearchListings.userId, userId), eq(peopleSearchListings.id, lid)))
@@ -580,8 +591,8 @@ export function createPeopleSearchStore(
           .insert(peopleSearchProfiles)
           .values({ userId, hints: value, updatedAt: now() })
           .onConflictDoUpdate({ target: peopleSearchProfiles.userId, set: { hints: value, updatedAt: now() } })
-        // Without their yes to search engines no query goes on from this moment, also one that waits or runs.
-        if (hints.webSearch !== true) await stopWebSearches(tx, userId, now())
+        // After their no to search engines no query goes on from this moment, also one that waits or runs.
+        if (hints.webSearch === false) await stopWebSearches(tx, userId, now())
       })
     },
 
@@ -693,6 +704,7 @@ export function createPeopleSearchStore(
           .update(peopleSearchListings)
           .set({ details, verdict: l.verdict, screenshotKey, lastScanId: l.scanId, lastSeenAt: l.now, updatedAt: l.now })
           .where(and(eq(peopleSearchListings.userId, userId), eq(peopleSearchListings.id, existing.id)))
+        await sighted(userId, { ...l, listingId })
         // One screenshot per listing: the one a new scan replaced is deleted, not left behind in storage.
         if (fresh && existing.screenshotKey && existing.screenshotKey !== fresh) await files.delete?.(existing.screenshotKey).catch(() => {})
         return { listing: (await getListing(userId, existing.id))!, created: false, previous: existing.status as ListingStatus }
@@ -712,6 +724,7 @@ export function createPeopleSearchStore(
         lastSeenAt: l.now,
         updatedAt: l.now,
       })
+      await sighted(userId, { ...l, listingId })
       return { listing: (await getListing(userId, listingId))!, created: true, previous: null }
     },
 
@@ -804,8 +817,8 @@ export function createPeopleSearchStore(
     },
     async webSearches(since, scanId) {
       const t = peopleSearchAttempts
-      const rows = await db.select({ siteId: t.siteId, outcome: t.outcome, at: t.at }).from(t).where(and(sql`${t.siteId} like 'web-%'`, isNull(t.listingId), gte(t.at, since), scanId ? eq(t.scanId, scanId) : undefined)).orderBy(asc(t.seq))
-      return rows.map((r) => ({ engine: r.siteId.slice(4), outcome: r.outcome, at: r.at }))
+      const rows = await db.select({ siteId: t.siteId, outcome: t.outcome, at: t.at, details: t.details }).from(t).where(and(sql`${t.siteId} like 'web-%'`, isNull(t.listingId), gte(t.at, since), scanId ? eq(t.scanId, scanId) : undefined)).orderBy(asc(t.seq))
+      return rows.map((r) => ({ engine: r.siteId.slice(4), outcome: r.outcome, at: r.at, httpStatus: r.outcome === 'blocked' ? (decJson<AttemptDetails>(r.details).httpStatus ?? null) : null }))
     },
     async forgetWebPages(userId, scanId) {
       const t = peopleSearchAttempts
@@ -830,8 +843,9 @@ export function createPeopleSearchStore(
       if (safe && (r.screenshot || decided?.key)) await forgetEarlierPictures(userId, siteId, scanId)
       const screenshotKey = decided?.key ?? (await shot(userId, safe ? `results/${siteId}/${rid}` : rid, r.screenshot))
       // As the search keeps it: a stranger's own page is not named here either.
-      if (decided) r = { ...r, finalUrl: decJson<AttemptDetails>(decided.details).finalUrl }
-      await db.insert(peopleSearchResults).values({ id: rid, userId, scanId, siteId, outcome: r.outcome, candidates: r.candidates, notes: cipher.encrypt(r.notes), finalUrl: enc(r.finalUrl), queries: r.queries?.length ? encJson(r.queries) : null, screenshotKey, reason: r.reason || null, steps: r.steps ?? null, costUsd: r.costUsd ?? null, at: now() })
+      const proof = decided && decJson<AttemptDetails>(decided.details)
+      if (proof) r = { ...r, finalUrl: proof.finalUrl }
+      await db.insert(peopleSearchResults).values({ id: rid, userId, scanId, siteId, outcome: r.outcome, candidates: r.candidates, notes: cipher.encrypt(r.notes), finalUrl: enc(r.finalUrl), queries: r.queries?.length ? encJson(r.queries) : null, screenshotKey, reason: r.reason || null, why: proof?.why ?? null, steps: r.steps ?? null, costUsd: r.costUsd ?? null, at: now() })
       return rid
     },
     async latestSiteResults(userId) {
@@ -840,7 +854,7 @@ export function createPeopleSearchStore(
         .from(peopleSearchResults)
         .where(eq(peopleSearchResults.userId, userId))
         .orderBy(peopleSearchResults.siteId, desc(peopleSearchResults.at))
-      return rows.map((r) => ({ id: r.id, scanId: r.scanId, siteId: r.siteId, outcome: r.outcome, candidates: r.candidates, notes: cipher.decrypt(r.notes), finalUrl: dec(r.finalUrl), reason: r.reason, queries: r.queries ? decJson<SiteQuery[]>(r.queries) : [], screenshotKey: r.screenshotKey, at: r.at }))
+      return rows.map((r) => ({ id: r.id, scanId: r.scanId, siteId: r.siteId, outcome: r.outcome, candidates: r.candidates, notes: cipher.decrypt(r.notes), finalUrl: dec(r.finalUrl), reason: r.reason, why: r.why, queries: r.queries ? decJson<SiteQuery[]>(r.queries) : [], screenshotKey: r.screenshotKey, at: r.at }))
     },
     async setSiteQueries(userId, resultId, queries) {
       await db.update(peopleSearchResults).set({ queries: encJson(queries) }).where(and(eq(peopleSearchResults.userId, userId), eq(peopleSearchResults.id, resultId)))
@@ -848,12 +862,12 @@ export function createPeopleSearchStore(
     async siteAnswers(since) {
       const r = peopleSearchResults
       const last = db
-        .selectDistinctOn([r.scanId, r.siteId], { siteId: r.siteId, outcome: r.outcome, at: r.at })
+        .selectDistinctOn([r.scanId, r.siteId], { siteId: r.siteId, outcome: r.outcome, why: r.why, at: r.at })
         .from(r)
         .where(and(gte(r.at, since), inArray(r.outcome, ['found', 'none', 'captcha_failed', 'blocked']), or(isNull(r.reason), notInArray(r.reason, [...OUTAGES]))))
         .orderBy(r.scanId, r.siteId, desc(r.at))
         .as('last')
-      const rows = await db.select({ siteId: last.siteId, answered: sql<number>`(count(*) filter (where ${last.outcome} in ('found', 'none')))::int`, turnedAway: sql<number>`(count(*) filter (where ${last.outcome} in ('captcha_failed', 'blocked')))::int`, lastAt: sql<string>`max(${last.at})` }).from(last).groupBy(last.siteId)
+      const rows = await db.select({ siteId: last.siteId, answered: sql<number>`(count(*) filter (where ${last.outcome} in ('found', 'none')))::int`, turnedAway: sql<number>`(count(*) filter (where ${last.outcome} in ('captcha_failed', 'blocked')))::int`, lastAt: sql<string>`max(${last.at})`, last: sql<string>`(array_agg(${last.outcome} order by ${last.at} desc))[1]`, why: sql<string | null>`(array_agg(${last.why} order by ${last.at} desc))[1]` }).from(last).groupBy(last.siteId)
       return rows.map((x) => ({ ...x, lastAt: Number(x.lastAt) }))
     },
     async lastSearchedAt(userId, notSearched, since = 0) {
@@ -915,6 +929,7 @@ export function createPeopleSearchStore(
       if (l.taskId) await scrubListingQuestion(userId, l.taskId)
       await forgetInSearches(userId, l)
       await forgetListingsInCase(db, userId, [lid], 'not_theirs', now())
+      await forgetSightings(userId, lid)
       if (/^[A-Za-z0-9_-]+$/.test(userId) && /^[A-Za-z0-9_-]+$/.test(lid)) await files.deletePrefix?.(`screenshots/${userId}/ps/${lid}/`)
     },
     async expireUnanswered(before) {
@@ -1024,6 +1039,7 @@ export function createPeopleSearchStore(
         peopleSearchResults: await n(peopleSearchResults),
         peopleSearchListings: await n(peopleSearchListings),
         peopleSearchOptOuts: await n(peopleSearchOptOuts),
+        peopleSearchSightings: (await tx.delete(peopleSearchSightings).where(eq(peopleSearchSightings.userId, userId)).returning({ k: peopleSearchSightings.listingId })).length,
         peopleSearchProfiles: (await tx.delete(peopleSearchProfiles).where(eq(peopleSearchProfiles.userId, userId)).returning({ k: peopleSearchProfiles.userId })).length,
         // The names this account had searched go with the account. Deleting a dependent does not take its entry off
         // the account that vouched for it: otherwise one seat could be used to look up person after person. What stays

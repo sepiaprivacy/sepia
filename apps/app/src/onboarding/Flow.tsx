@@ -12,10 +12,10 @@ import { space } from '../theme/tokens'
 import { placeOf } from './places'
 import { AgentScreen, JurisdictionScreen } from './screens/Plan'
 import { AuditScreen } from './screens/Audit'
-import { ApproveScreen, LetterScreen } from './screens/FirstLetters'
-import { LaunchScreen, NotificationsScreen, PlanScreen } from './screens/Finish'
+import { LetterScreen } from './screens/FirstLetters'
+import { NotificationsScreen, PlanScreen } from './screens/Finish'
 import { NameScreen, WelcomeScreen } from './screens/Hook'
-import { AuthorizeScreen, DetailsScreen, EmailsScreen, MailboxScreen } from './screens/Setup'
+import { AuthorizeScreen, DetailsScreen, EmailsScreen } from './screens/Setup'
 import { NO_BACK, phaseOf, phasesOf, useOnboardingState, type OnboardingData } from './state'
 import { SubjectContext, type Subject } from './subject'
 
@@ -114,16 +114,11 @@ export function OnboardingFlow({ initial, auditOnly: onlyAudit = false, planSeen
         return <DetailsScreen ctl={ctl} onDone={ctl.auditOnly ? () => void startAudit().then(ctl.next) : ctl.next} />
       case 'authorize':
         return <AuthorizeScreen ctl={ctl} />
-      case 'mailbox':
-        return <MailboxScreen ctl={ctl} />
       case 'letter':
-        return <LetterScreen ctl={ctl} />
-      case 'approve':
-        return <ApproveScreen ctl={ctl} />
+        // For somebody they look after this is the last step: Home shows the letters going out.
+        return <LetterScreen ctl={ctl} onApproved={dependent ? () => finish() : ctl.next} />
       case 'notifications':
-        return <NotificationsScreen ctl={ctl} />
-      case 'launch':
-        return <LaunchScreen ctl={ctl} onFinish={() => finish()} {...(others ? { onOthers: () => finish(true) } : {})} />
+        return <NotificationsScreen ctl={ctl} onDone={() => finish()} {...(others ? { onOthers: () => finish(true) } : {})} />
     }
   })()
 
@@ -150,11 +145,11 @@ export function OnboardingFlow({ initial, auditOnly: onlyAudit = false, planSeen
 function SetupFor({ name, onLeave }: { name: string | null; onLeave: () => void }) {
   return (
     <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: space.md, minHeight: 44 }}>
-      <Text variant="caption" tone="muted" style={{ flex: 1 }} numberOfLines={1}>
+      <Text variant="small" tone="muted" style={{ flex: 1 }} numberOfLines={1}>
         Setting up {name ?? 'someone you manage'}
       </Text>
       <Pressable role="button" accessibilityLabel="Back to my profile" onPress={onLeave} style={{ minHeight: 44, justifyContent: 'center' }}>
-        <Text variant="caption" style={{ textDecorationLine: 'underline' }}>
+        <Text variant="small" style={{ textDecorationLine: 'underline' }}>
           Back to me
         </Text>
       </Pressable>

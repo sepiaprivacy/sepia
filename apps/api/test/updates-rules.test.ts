@@ -173,9 +173,11 @@ describe('what is counted', () => {
     // The address shows somebody else now: the person's page did not come back.
     expect(newsOf(factsOf(record({ back: [{ id: 'e1', listingId: 'l1', at: back }] }), [listing('l1', { status: 'found', verdict: 'possible', approved: false })], NOW), [], 0, NOW).back).toEqual([])
   })
-  it('a site that turned us away was not searched', () => {
+  it('a site that did not let us look was not searched, and is counted by what it did', () => {
     const f = factsOf(record({ sites: [{ siteId: 'x', scanId: 's', outcome: 'none', at: NOW }, { siteId: 'y', scanId: 's', outcome: 'blocked', at: NOW }, { siteId: 'z', scanId: 's', outcome: 'failed', at: NOW }, { siteId: 'w', scanId: 's', outcome: 'postponed', at: NOW }] }), [], NOW)
-    expect(sitesSeen(f, () => true)).toEqual({ searched: 1, turnedAway: 1, unread: 1 })
+    expect(sitesSeen(f, () => true)).toEqual({ searched: 1, humanCheck: 0, wantsFirst: 0, refused: 1, unread: 1 })
+    const by = factsOf(record({ sites: [{ siteId: 'a', scanId: 's', outcome: 'captcha_failed', at: NOW }, { siteId: 'b', scanId: 's', outcome: 'blocked', why: 'wants_email', at: NOW }, { siteId: 'c', scanId: 's', outcome: 'blocked', why: 'http_status', at: NOW }, { siteId: 'd', scanId: 's', outcome: 'blocked', why: 'left_site', at: NOW }] }), [], NOW)
+    expect(sitesSeen(by, () => true)).toEqual({ searched: 0, humanCheck: 1, wantsFirst: 2, refused: 1, unread: 0 })
   })
   it('answer dates are days where the person lives, and only ones ahead', () => {
     const f = factsOf(record({ requests: [request('a', 'sent', { dueAt: at('2027-03-20T06:30:00Z') }), request('b', 'acknowledged', { dueAt: at('2027-03-20T08:30:00Z') }), request('c', 'sent', { dueAt: NOW - 1 }), request('d', 'deleted', { dueAt: NOW + DAY })] }), [], NOW)
@@ -211,16 +213,22 @@ describe('what is said', () => {
     expect(words.month(scene(record({ requests: sent(1) })), NOW - 20 * DAY, 1)!.subject).toBe('A quiet month')
   })
   it('an audit that found nothing says what that does not mean, and one that was turned away does not count as found nothing', () => {
-    const base = { searched: 12, turnedAway: 0, pages: 0, possible: 0, pictures: false, nothingSent: true }
+    const base = { searched: 12, pages: 0, possible: 0, pictures: false, nothingSent: true }
     expect(all(words.auditReady(base))).toMatch(/No page that looks like you\.[\s\S]*That is good news about those sites only\./)
-    const away = words.auditReady({ ...base, searched: 0, turnedAway: 12 })
-    expect(away).toMatchObject({ subject: 'Your audit could not finish', headline: ['We could not search today.', 'All 12 sites turned us away.'] })
+    const away = words.auditReady({ ...base, searched: 0, humanCheck: 12 })
+    expect(away).toMatchObject({ subject: 'Your audit could not finish', headline: ['We could not search today.', 'All 12 sites asked for a human check.'] })
     expect(all(away)).not.toMatch(/good news|no page|ready|finished|try again/i)
-    expect(all(words.auditReady({ ...base, searched: 0, turnedAway: 12, again: 'March 12' }))).toContain('We try again around March 12.')
+    expect(all(words.auditReady({ ...base, searched: 0, humanCheck: 12, again: 'March 12' }))).toContain('We try again around March 12.')
     expect(all(words.auditReady({ ...base, pages: 2, possible: 1 }))).toMatch(/2 {2}pages look like you\n +1 {2}page might be you, or somebody with the same name\n +12 {2}sites searched/)
     expect(all(words.auditReady({ ...base, pages: 1, nothingSent: false }))).not.toMatch(/Nothing has been sent/)
-    // Two turned us away and five could not be read: that is not "all of them turned us away".
-    expect(all(words.auditReady({ ...base, searched: 0, turnedAway: 2, unread: 5 }))).toMatch(/No site gave an answer\./)
+    // Two refused and five could not be read: that is not "all of them refused".
+    expect(all(words.auditReady({ ...base, searched: 0, refused: 2, unread: 5 }))).toMatch(/No site gave an answer\./)
+    // Each group by what it did. One that wants an email address refused nobody.
+    const mixed = all(words.auditReady({ ...base, humanCheck: 3, wantsFirst: 2, refused: 1 }))
+    expect(mixed).toContain('6 sites did not let us look: 3 asked for a human check; 2 want something first, such as an agreement, an email address or a card; 1 refused. The report names them.')
+    expect(all(words.auditReady({ ...base, wantsFirst: 1 }))).toContain('1 site did not let us look: it wants something first, such as an agreement, an email address or a card. The report names it.')
+    expect(words.auditReady({ ...base, searched: 0, wantsFirst: 4 }).headline[1]).toBe('All 4 sites want something first.')
+    expect(all(words.auditReady({ ...base, searched: 0, wantsFirst: 4 }))).toContain('want something first, such as')
     expect(all(words.auditReady({ ...base, unread: 1 }))).toContain('1 site could not be read. That says nothing about whether it lists you.')
     // Never a price or an offer.
     expect(all(words.auditReady({ ...base, pages: 3 }))).not.toMatch(/plan|price|\$|upgrade/i)

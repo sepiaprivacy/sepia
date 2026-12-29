@@ -241,7 +241,7 @@ export function story(p: Person, o: { pace?: UpdatePace; days?: number; renews?:
     if (!due || due.keys.some((k) => keys.has(k))) continue
     for (const k of due.keys) keys.add(k)
     const emailed = pace !== 'needs_me' || due.message.kind === 'needs_you'
-    told.push({ id: `u${told.length}`, kind: due.message.kind, status: emailed ? 'sent' : 'kept', day: s.local.day, told: due.told, at })
+    told.push({ id: `u${told.length}`, kind: due.message.kind, status: emailed ? 'sent' : 'kept', day: s.local.day, told: due.told, at, discreet: false })
     if (emailed) out.push({ day: Math.floor((at - START) / DAY + 0.1), at, message: due.message })
   }
   return out

@@ -14,6 +14,8 @@ export const audit = {
   /** People-search sites the free audit searches today. How many of them let the search through is not measured. */
   count: read.length,
   names: read.map((s) => s.name),
+  /** Every site a plan with removal searches: all that can be searched at all. */
+  searchable: peopleSearchSites.filter(searchable).length,
   /** "Spokeo, MyLife and 411.com" */
   list: listNames(read.map((s) => s.name)),
   /** Active sites in the catalog: every one is named in the report, scanned or not. */

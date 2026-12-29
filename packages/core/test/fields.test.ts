@@ -40,11 +40,11 @@ describe('personal field registry', () => {
     }
   })
 
-  it('names the search engines where they can be asked, on what a web search may be made of and nothing else', () => {
+  it('names the search engines where they are asked, on what a web search may be made of and nothing else', () => {
     const f = personalFields(SITES)
     const on = (id: PersonalFieldId) => withSearchEngines(f[id], ['Google', 'Startpage'])
-    expect(disclosureLine(on('relatives'))).toEqual({ usedFor: 'Used for recognizing your listings and web searches you allow', sentTo: 'Sent to Google and Startpage, only if you say yes to searching there' })
-    expect(on('birthYear').sentTo.at(-1)).toBe('Google and Startpage, as an age, only if you say yes to searching there')
+    expect(disclosureLine(on('relatives'))).toEqual({ usedFor: 'Used for recognizing your listings and web searches, unless you turn them off', sentTo: 'Sent to Google and Startpage, unless you turn that off' })
+    expect(on('birthYear').sentTo.at(-1)).toBe('Google and Startpage, as an age, unless you turn that off')
     for (const id of PERSONAL_FIELD_IDS) {
       expect(withSearchEngines(f[id], [])).toEqual(f[id])
       expect(on(id).sentTo.join(' ').includes('Google'), id).toBe(['legalName', 'place', 'otherNames', 'pastCities', 'relatives', 'birthYear'].includes(id))

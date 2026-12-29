@@ -2,67 +2,22 @@
 // "me", a guess ends when the person has answered, and nobody in the US is left without their state.
 
 import { describe, expect, it, vi } from 'vitest'
-import { LISTING_ANSWERS, type PeopleSearchReport, type RequestRow } from '@sepia/contracts'
+import { LISTING_ANSWERS     } from '@sepia/contracts'
 import { disclosureLine, LAWS } from '@sepia/core'
 import { peopleSearchSites, stateCode } from '../../../packages/broker-data/src/people-search.ts'
 import { isSafePath, signInAt, worthReturningTo } from '../src/auth/memory'
-import { addressSize, brandName, dueDate } from '../src/lib/format'
-import { AUDIT_ONLY_NOTE, auditConfirmedNote, byInterest, hasDetails, householdLine, needsYouNote, optionLabel, requestsLine, shortPhones, splitLinks, tooManyMaybes } from '../src/lib/words'
+import { brandName  } from '../src/lib/format'
+import { AUDIT_ONLY_NOTE, auditConfirmedNote, hasDetails, householdLine, optionLabel, shortPhones, splitLinks  } from '../src/lib/words'
 import { disclosureFor } from '../src/privacy/fields'
 import { mayKeepProfile } from '../src/profile/keep'
 import { placeFor, placeOf, placesFor } from '../src/onboarding/places'
 import { AUDIT_STEPS, EMPTY, isFinishing, reconcile, stepsFor } from '../src/onboarding/state'
 
-const row = (ref: string, group: RequestRow['group'], over: Partial<RequestRow> = {}): RequestRow => ({ ref, brokerId: ref, broker: ref, site: '', state: 'sent', label: '', group, channel: 'email', sentAt: group === 'queued' ? null : 1, dueAt: null, overdue: false, ...over })
 
 vi.mock('../src/lib/storage', () => ({ kv: {} }))
 vi.mock('react-native', () => ({ Platform: { OS: 'web' } }))
 
-describe('the private address in setup', () => {
-  it('stands on one line of a phone, whole, at a size that can be read', () => {
-    const hosted = 'me0d583b82f.x7af@mail.sepiaprivacy.com' // as long as the real ones
-    for (const width of [360, 375, 390, 412]) {
-      const size = addressSize(hosted, width, false)
-      expect(size * 0.6 * hosted.length, String(width)).toBeLessThanOrEqual(width - 48)
-      expect(size, String(width)).toBeGreaterThanOrEqual(13)
-    }
-    expect(addressSize('box1@mail.localhost', 390, false)).toBe(18)
-    expect(addressSize(hosted, 1280, true)).toBe(22)
-    // Longer than any we make: it breaks over two lines before it gets too small to read.
-    expect(addressSize(`${'x'.repeat(80)}@mail.example.com`, 360, false)).toBe(12)
-  })
-})
-
-describe('"Needs you" on the dashboard', () => {
-  it('says why the number of cards and the companies in the bar differ', () => {
-    const cards = [{ ref: 'a' }, { ref: 'b' }, { ref: 'c' }, { ref: null }]
-    expect(needsYouNote(cards)).toBe('questions below: 3 about a company, 1 about something else')
-    expect(needsYouNote(cards.slice(0, 2))).toBe('one company each, questions below')
-    expect(needsYouNote([{ ref: null }])).toBe('see the question below')
-    expect(needsYouNote([{ ref: null }, { ref: null }])).toBe('see the questions below')
-    expect(needsYouNote([{ ref: 'a' }])).toBe('one company, question below')
-    expect(needsYouNote([])).toBe('nothing right now')
-  })
-  it('two cards about one company are two cards about one company', () => {
-    expect(needsYouNote([{ ref: 'a' }, { ref: 'a' }])).toBe('questions below, about 1 company')
-    expect(needsYouNote([{ ref: 'a' }, { ref: 'a' }, { ref: 'b' }])).toBe('questions below, about 2 companies')
-    expect(needsYouNote([{ ref: 'a' }, { ref: 'a' }, { ref: null }])).toBe('questions below: 2 about a company, 1 about something else')
-  })
-})
-
 describe('requests', () => {
-  it('shows what was sent before hundreds that only wait their turn', () => {
-    const rows = [row('q1', 'queued'), row('w1', 'waiting'), row('q2', 'queued'), row('n1', 'needs_you'), row('late', 'waiting', { overdue: true }), row('s1', 'stuck')]
-    expect(byInterest(rows).map((r) => r.ref)).toEqual(['late', 'n1', 's1', 'w1', 'q1', 'q2'])
-  })
-  it('does not call a queued request a letter', () => {
-    expect(requestsLine([row('a', 'waiting'), row('b', 'queued')])).toBe('2 companies, 1 written to so far')
-    expect(requestsLine([row('b', 'queued')])).toBe('1 company, none written to yet')
-  })
-  it('names the same day a letter names as the deadline, wherever the person is', () => {
-    // 2027-02-06 04:41 UTC: still the evening of the 5th in the US, and the letter says "by 2027-02-06".
-    expect(dueDate(Date.UTC(2027, 1, 6, 4, 41))).toBe('Feb 6')
-  })
   it('uses the name people know a company by', () => {
     expect(brandName('BeenVerified, LLC and its subsidiaries and affiliates')).toBe('BeenVerified')
   })
@@ -73,19 +28,19 @@ describe('listings', () => {
     expect(optionLabel(LISTING_ANSWERS.yes, 'Maya')).toBe("Yes, that's Maya")
     expect(optionLabel(LISTING_ANSWERS.no, 'Maya')).toBe('Not Maya')
     expect(optionLabel(LISTING_ANSWERS.yes, null)).toBe(LISTING_ANSWERS.yes)
-    expect(optionLabel('Skip this broker', 'Maya')).toBe('Skip this broker')
+    expect(optionLabel('Skip this broker', 'Maya')).toBe('Stop writing to this company')
   })
 })
 
 describe('the people on a plan', () => {
   it('counts only people who are set up as covered', () => {
     const m = (status: 'active' | 'invited', onboardingStep: string | null) => ({ status, onboardingStep }) as never
-    expect(householdLine([m('active', 'done'), m('active', 'done'), m('active', 'authorize'), m('invited', null)])).toBe('2 covered · 1 setting up · 1 invite pending')
+    expect(householdLine([m('active', 'done'), m('active', 'done'), m('active', 'authorize'), m('invited', null)])).toBe('2 covered, 1 setting up, 1 invited.')
     // What a plain member gets: their own step, and nothing about how far the others are.
-    expect(householdLine([m('active', 'done'), m('active', null), m('active', null), m('invited', null)])).toBe('3 members · 1 invite pending')
+    expect(householdLine([m('active', 'done'), m('active', null), m('active', null), m('invited', null)])).toBe('3 people, 1 invited.')
     // A smaller plan than there are people: whoever has no place is not called covered.
     const out = { status: 'active', onboardingStep: 'done', covered: false } as never
-    expect(householdLine([m('active', 'done'), m('active', 'done'), out])).toBe('2 covered · 1 without a place')
+    expect(householdLine([m('active', 'done'), m('active', 'done'), out])).toBe('2 covered, 1 without a place.')
   })
 })
 
@@ -163,20 +118,6 @@ describe('the profile that is open', () => {
   })
 })
 
-describe('many people with one name', () => {
-  const l = (id: string) => ({ id, status: 'found', verdict: 'possible' }) as PeopleSearchReport['sites'][number]['listings'][number]
-  const maybes = (n: number) => Array.from({ length: n }, (_, i) => l(`m${i}`))
-  const report = (n: number) => ({ sites: [{ listings: maybes(n) }] }) as unknown as PeopleSearchReport
-
-  it('asks for the details that would narrow it, and only for the ones not given', () => {
-    expect(tooManyMaybes(report(5), {}, null)).toBeNull()
-    expect(tooManyMaybes(report(66), {}, null)).toBe('66 listings could be you. Many people share this name, and the strongest come first. To narrow it down, add your birth year, which rules out people of another age. You can also add past cities, relatives or phone numbers, which move the listings that fit to the top.')
-    expect(tooManyMaybes(report(66), { birthYear: 1961, pastCities: [{ city: 'Evanston' }] }, null)).toMatch(/To narrow it down, add relatives or phone numbers, which move the listings that fit to the top\.$/)
-    expect(tooManyMaybes(report(66), { birthYear: 1961, pastCities: [{ city: 'Evanston' }], relatives: ['Mary Smith'], phones: ['3125550142'] }, null)).toMatch(/what is left needs a look from you\.$/)
-    expect(tooManyMaybes(report(9), {}, 'Maya')).toContain("9 listings could be Maya. Many people share this name, and the strongest come first. To narrow it down, add Maya's birth year")
-  })
-})
-
 describe('what an audit-only install says it does with a detail', () => {
   it('names no letter, form or AI model, and calls a site a receiver only where the search types it in', () => {
     const ids = ['legalName', 'place', 'jurisdiction', 'birthYear', 'pastCities', 'relatives', 'otherNames', 'phones'] as const
@@ -213,7 +154,7 @@ describe('setting up an audit-only install', () => {
   const at = (step: (typeof EMPTY)['step']) => ({ ...EMPTY, step })
   it('asks for the name, the place and the optional details, and ends at the results', () => {
     expect(stepsFor('self', true)).toEqual(['welcome', 'name', 'jurisdiction', 'details', 'audit'])
-    expect(stepsFor('self').at(-1)).toBe('launch')
+    expect(stepsFor('self').at(-1)).toBe('notifications')
   })
   it('resumes where it was, never on a step this install does not have', () => {
     // The API leaves the mailbox step open: there is no mailbox to make.

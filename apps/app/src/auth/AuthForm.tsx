@@ -114,7 +114,7 @@ function Form({ mode, next, onSwitchMode, title, quiet, lead, note, scene = GLOB
         footer={
           <>
             {error ? (
-              <Text variant="callout" tone="danger" role="alert" center style={{ width: '100%' }}>
+              <Text variant="small" tone="danger" role="alert" center style={{ width: '100%' }}>
                 {error}
               </Text>
             ) : null}
@@ -149,13 +149,13 @@ function Form({ mode, next, onSwitchMode, title, quiet, lead, note, scene = GLOB
             })}
           >
             {busy === 'google' ? <ActivityIndicator color={c.ink} /> : <Ionicons name="logo-google" size={16} color={c.ink} />}
-            <Text variant="micro" style={{ fontSize: 13, lineHeight: 17, letterSpacing: 0.13, ...(NATIVE ? { flexShrink: 1, textAlign: 'center' as const } : null) }}>
+            <Text variant="small" style={{ fontSize: 13, lineHeight: 17, letterSpacing: 0.13, ...(NATIVE ? { flexShrink: 1, textAlign: 'center' as const } : null) }}>
               Continue with Google
             </Text>
           </Pressable>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: space.md }} aria-hidden>
             <View style={{ flex: 1, height: 1, backgroundColor: c.line }} />
-            <Text variant="micro" tone="faint">
+            <Text variant="small" tone="faint">
               or with email
             </Text>
             <View style={{ flex: 1, height: 1, backgroundColor: c.line }} />
@@ -184,7 +184,7 @@ function Form({ mode, next, onSwitchMode, title, quiet, lead, note, scene = GLOB
       {mode === 'register' ? (
         <View style={{ gap: space.xs }}>
           <Checkbox checked={updates} onChange={setUpdates} label={MARKETING_CONSENT_WORDING.text}>
-            <Text variant="callout">{MARKETING_CONSENT_WORDING.text}</Text>
+            <Text variant="small">{MARKETING_CONSENT_WORDING.text}</Text>
           </Checkbox>
           <Disclosure field="productUpdates" />
         </View>
@@ -195,18 +195,18 @@ function Form({ mode, next, onSwitchMode, title, quiet, lead, note, scene = GLOB
       </Buttons>
       <View style={{ alignItems: 'center', gap: space.sm }}>
         {mode === 'register' ? (
-          <Text variant="caption" tone="muted" center>
+          <Text variant="small" tone="muted" center>
             Never sends your ID. You approve before anything goes out.
           </Text>
         ) : null}
         {mode === 'register' ? (
-          <Text variant="caption" tone="muted" center>
+          <Text variant="small" tone="muted" center>
             By continuing you agree to the{' '}
-            <Text variant="caption" tone="ink" role="link" onPress={() => void openOwnPage(TERMS_URL)} style={{ textDecorationLine: 'underline' }}>
+            <Text variant="small" tone="ink" role="link" onPress={() => void openOwnPage(TERMS_URL)} style={{ textDecorationLine: 'underline' }}>
               Terms
             </Text>{' '}
             and{' '}
-            <Text variant="caption" tone="ink" role="link" onPress={() => void openOwnPage(PRIVACY_URL)} style={{ textDecorationLine: 'underline' }}>
+            <Text variant="small" tone="ink" role="link" onPress={() => void openOwnPage(PRIVACY_URL)} style={{ textDecorationLine: 'underline' }}>
               Privacy Policy
             </Text>
             .
@@ -214,11 +214,11 @@ function Form({ mode, next, onSwitchMode, title, quiet, lead, note, scene = GLOB
         ) : null}
         {onSwitchMode ? (
           <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 4, flexWrap: 'wrap' }}>
-            <Text tone="muted" variant="caption">
+            <Text tone="muted" variant="small">
               {mode === 'register' ? 'Already have an account?' : 'New here?'}
             </Text>
             <Pressable role="button" accessibilityLabel={mode === 'register' ? 'Sign in' : 'Create an account'} onPress={onSwitchMode} style={{ minHeight: 44, justifyContent: 'center', paddingHorizontal: 2 }}>
-              <Text variant="caption" style={{ textDecorationLine: 'underline' }}>
+              <Text variant="small" style={{ textDecorationLine: 'underline' }}>
                 {mode === 'register' ? 'Sign in' : 'Create an account'}
               </Text>
             </Pressable>

@@ -115,6 +115,9 @@ Netlify, Cloudflare Pages or an S3/CloudFront error-document rule do.
   a task updates the dashboard. Settings has "Reset demo data".
   `EXPO_PUBLIC_MOCK_CASE=middle` (web: `/people-search?demo=dashboard&case=middle`) shows the people-search page at one moment of a case
   (`src/api/mock-case.ts`): `start`, `question`, `middle`, `none`, `gone`, `closed`, or `off` for no investigator. Links at its foot switch between them.
+  `EXPO_PUBLIC_MOCK_SCENE=busy` (web: `?demo=dashboard&scene=busy`) opens a made-up account in one state of the app (`src/api/mock-scenes.ts`): `searching`, `unsigned`,
+  `first_week`, `busy`, `ask_first`, `quiet`, `nothing_found`, `came_back`, `forms_down`, `letters_held`, `email_bounced`, `paused`, `withdrawn`, `free_audit`, `family`, `stopped`. The files in
+  `src/api/scenes` are real answers of the API; `pnpm --filter @sepia/api app-scenes` writes them. A build for people leaves them out.
 
 ## Auth
 
@@ -169,8 +172,8 @@ an email, a bookmark); after signing in they are on that page (`signInAt`). Rout
   pending invites; add a dependent (legal name, child / adult I care for, legal attestation); remove; leave. Who has no place
   on a plan for fewer people is marked (`covered: false`). When every place is taken the page leads to the plan. Actions
   follow `role` and `canManage`; the owner sees why they can't leave while others remain (`owner_cannot_leave`).
-- **Switcher**: "Viewing: Maya ▾" at the top of Home when you manage dependents; other screens show a "viewing Maya"
-  banner with "Back to me". Home shows the household card; Settings has a People section.
+- **Whose page**: their names stand in a row over the sentence of Home, Reports, Your information and What's new (`src/profile/People.tsx`). Home also
+  has "Everyone". Settings has a People section.
 - **Dependent onboarding**: the same flow with their copy ("What's Maya's full legal name?"), without notifications
   and plan; the guardian signs the authorization on their behalf with the guardian's own saved legal name. A child
   needs no email address.
@@ -180,7 +183,7 @@ an email, a bookmark); after signing in they are on that page (`signInAt`). Rout
 
 ## Screens
 
-Onboarding (`src/onboarding`, one route, after registration; 14 screens in cloud mode, 12 in self mode, 12 for a
+Onboarding (`src/onboarding`, one route, after registration; 11 screens in cloud mode, 9 in self mode, 9 for a
 dependent), in phases shown in the bar. Progress is saved on the device per account and per profile, cleared
 on sign-out, and trusted only as far as the server agrees with it (`reconcile` in `state.ts`):
 
@@ -197,29 +200,42 @@ on sign-out, and trusted only as far as the server agrees with it (`reconcile` i
    confirmation link; any can be removed; none is required (`src/profile/EmailList.tsx`, also used in Settings)
 8. **Details** (optional): what tells you apart from people with your name
 9. **Authorization** (cloud): the text from `GET /api/authorization`; signing sends back the hash of what was shown
-10. **Mailbox**: waits for the server to create it, and says so (with a way back) if a step before it is open
-11. **First letter**: the real letter from `core.letter()` to the first company `GET /api/onboarding/first-letters` names
-12. **Approve**: the companies and the number the server really sends on day one, and the emails each letter lists
-13. **How you hear from Sepia**: how often it writes, and discreet emails (`src/updates/Choices.tsx`, also used in Settings); on a
-    phone, alerts (their text is fixed and names nothing). In self mode nothing is emailed, and it says so
-14. **Launch**
+10. **The first letter**: says that the mailbox is being made until it is there (with a way back if a step before it is open), then shows the
+    real letter from `GET /api/onboarding/letter-preview`, how many go today and after that, who gets one and which emails they list.
+    `Send them` is the approval (`POST /api/onboarding/approve`): nothing goes out before it
+11. **We email you when there is news.** The recommended pace, said in a sentence, and a way to choose another (`src/updates/Choices.tsx`, also used in
+    Settings); on a phone, alerts (their text is fixed and names nothing). In self mode nothing is emailed, and it says so. Not for a dependent. Then
+    Home, with the work under way. These two steps are drawn as the app itself (`src/onboarding/Last.tsx`), not in the frame of the steps before
 
-App (tabs; a left rail on wide screens): **Home** (confirmed deletions, with "no data held" and opt-outs listed
-apart; waiting / with Sepia / needs you / stuck; "Needs you" cards; the audit; the mailbox; states for no plan,
-unfinished setup, a withdrawn authorization and a paused agent), **Requests** (search, status filters, list →
-**request detail** with what happens next, open cards, letters and replies with tappable links, form attempts with
-screenshots, a timeline, and where to complain yourself), **Progress** (what was done and what came of it, the proof, the dates
-ahead, every message: [docs/customer-updates.md](../../docs/customer-updates.md#in-the-app)), **Settings** (edit name or place, people,
-pause, authorization, mailbox, emails, details, plan, how often Sepia writes and phone alerts, signed-in devices, appearance,
-your data, help, sign out).
+**The signed-in app** stands on two materials: paper is what we tell you, ink is where the proof lies. `Screen` (`src/components/Screen.tsx`)
+draws both: side by side on a wide screen, one page on a phone, where a proof opens under its row. Give it a sentence (`title`), and either
+`ink` or `proof(id)` with rows made of `Statement` (`src/frame`). The sheets for a letter, a page of a site and a form are in
+`src/frame/sheets.tsx`. The look: Geist in the sizes of `theme/tokens.ts`, sentence case everywhere, Geist Mono for letters and web addresses
+only, no rules between rows, no boxes on paper, no dots or counters. A row that opens something ends in `›`, and no other does; words inside a
+sentence that can be pressed are underlined. Ink is there only with a proof on it: Reports and Settings are paper alone, one column in the middle. A line on paper is something that can be filled in. Sepia is for the
+caret after a running step, the line through a gone name, the line under a site just found, and the focus ring.
 
-Other screens: `/task/[id]` (one card: the message it is about, each choice and what follows), `/mailbox` and
-`/message/[id]` (everything sent and received, in full), `/authorization` (the text as signed, withdraw, sign again),
-`/activity` (every step), `/update/[id]` (one message in full), `/report/[kind]` (90 days, the year),
-`/edit-profile` (place; a name change with a new signature), `/plan` (buy, change, restore, cancel, on the web and Android
-an access code; self-hosted: no plans), `/people-search` (the audit with listing, results-page and opt-out screenshots), `/help`,
-`/email-confirmed` (where a confirmation link lands), `/shared?token=` (no sign-in: what an adult who is managed sees,
-with a stop button), `/your-information`.
+Four places, along the bottom on a phone and in a line at the top on a wide screen, with **What's new** at the top right of each:
+
+- **Home** (`src/home`, words in `src/lib/home.ts`): where you are listed, the sites by name, at most one thing to do, and what runs now.
+  The sentence is the standing answer and never the news. It counts pages as the emails do; "gone" means that we opened the page again.
+  Somebody who looks after others also has a page for everyone (`src/lib/everyone.ts`).
+- **Reports**: each search (`/search/[id]`), each page we work on (`/removal/[listingId]`), each company (`/request/[ref]`), findable,
+  each with its dated steps, the proof of each step and a file to keep; the 90 days and the year (`/report/[kind]`); every mail (`/mailbox`)
+- **Information** (`src/profile/Entry.tsx`): each thing given or missing, grouped by who gets to see it. Opened, it says who has had it, and is changed or
+  removed there; the switch for search engines; what was
+  signed, what is kept, the download, the deletion
+- **Settings**: at work or paused, how often we write, alerts, people, plan, devices, light or dark
+
+`/whats-new` is the only list of news: dated, with its proof, new until it has been on screen for two seconds. `/help-us` has what would help
+(`src/asks`, `src/lib/asks.ts`), strongest first, one open at a time. A yes to pages is only taken for pages that are on screen (`src/frame/Seen.tsx`).
+
+Other screens: `/task/[id]` (one card with its message and what each answer leads to), `/message/[id]`, `/update/[id]` and `/messages` (what we wrote
+to you), `/authorization` (the text as signed, withdraw, sign again), `/plan`, `/people`, `/help`, `/email-confirmed` (where a confirmation link
+lands), `/shared?token=` (no sign-in: what an adult who is managed sees, with a stop button). Older addresses lead on: `/progress` and `/activity` to What's new,
+`/requests` to Reports, `/people-search` to the newest search, `/your-information` and `/edit-profile` to Information.
+
+To see it in each state, open the mock with a scene: `?demo=dashboard&scene=busy` (names in `src/api/mock-scenes.ts`).
 
 **The admin panel** (`/admin`, web only, [docs/admin.md](../../docs/admin.md)) is in `src/admin`. `Entry.web.tsx` is its door: it asks the server and
 shows the "not here" page to everybody else. The rest (`Panel.tsx` and what it imports) is a file of its own that only staff
@@ -233,9 +249,9 @@ Also `/register`, `/sign-in`, `/invite`, `/people`, `/pricing`, `/delete-account
 
 ## Your data (export and deletion)
 
-Settings → **Your data** (`ACCOUNT_ROUTES` in `@sepia/contracts`):
+**Information**, and **Delete my account** in Settings too (`ACCOUNT_ROUTES` in `@sepia/contracts`):
 
-- **Download my data** (`GET /api/account/export`, for the active profile). Web: fetched with the session cookie and
+- **Download everything** (`GET /api/account/export`, for the active profile). Web: fetched with the session cookie and
   the `X-Sepia-Profile` header, then saved through an object-URL link with the name from `Content-Disposition`.
   iOS/Android: `expo-file-system` downloads it into the cache with the cookie and profile headers, then `expo-sharing`
   opens the share sheet (`src/lib/files.ts`). The server allows 3 exports per profile per hour (`export_rate_limited`).
@@ -248,7 +264,7 @@ Settings → **Your data** (`ACCOUNT_ROUTES` in `@sepia/contracts`):
   does not cancel it (`subscription_active`). Afterwards the app forgets the session, active profile, cached queries,
   onboarding progress and "this device has an account" (`session.forgetLocally()`), and shows `/goodbye`, which is
   outside the auth gate.
-- **Viewing a dependent** (guardian): "Download Maya's data" and "Delete Maya's data permanently" →
+- **Viewing a dependent** (guardian): "Download everything" and "Delete Maya’s data" on Maya's page →
   `/delete-account?profile=<id>` → `DELETE /api/household/members/:id?purge=1`, then back to your own profile and
   `/people` with a notice. Plain "Remove" there detaches a dependent and keeps their data for 30 days; the same
   delete screen works for someone removed earlier.
@@ -278,16 +294,14 @@ no ZIP writer, so its export is a JSON file named `sepia-export-<name>-<date>.js
   15 seconds and asked once more (the session at the start after 8, and the one in the keychain takes over); what changes something gets a minute and is not repeated (`src/lib/timeout.ts`). It loads by itself when the connection or the app is back.
 - **An old version:** the app sends `x-sepia-app: ios/1.0.0+12` with every call. Below `APP_MIN_VERSION_IOS` or `_ANDROID` the
   API answers 426 and the app shows "Update the app to go on." (`apps/api/src/app-version.ts`, `src/lib/version.ts`).
-- **Home** answers two questions on the first screen: what was done, then what needs you, one line per question. Each opens its
-  own page, with every choice and what follows. The counts come after. The web keeps its own order (`phone` in `useLayout`).
 - **Answers wait five seconds** (`src/lib/undo.ts`), and "Undo" takes one back before anybody is told. Leaving the app, opening
   another profile or signing out sends them at once. One that could not be sent opens the question again and says so.
 - **Text size:** text follows the system up to 2.2 times (titles 1.8). From 1.5 (`large` in `useLayout`) labels and values stand
   one above the other. The pages to look at first, because they
   are where somebody starts or buys: "Check your inbox.", the audit's results, the plan step of setup, Your plan, Pricing. Look at new pages with
   `xcrun simctl ui booted content_size accessibility-extra-extra-extra-large`, on the smallest phone too (`--device "iPhone SE (3rd generation)"`).
-- **VoiceOver** reads words, not what is drawn: `<Text variant="micro">` turns "DUE IN 7D →" into "due in 7 days"
-  (`src/lib/speak.ts`). Give a line that is pressed as a whole one label.
+- **VoiceOver** reads words, not what is drawn (`src/lib/speak.ts`). Give a line that is pressed as a whole one label. Names in a
+  sentence are separate things to press, each with what it is: "Findwell, gone".
 - **Haptics** for a changed value and for something sent, never for a plain press (`src/lib/haptics.ts`). Android plays its own
   touch feedback, which the person can turn off for the whole phone.
 - **Reduce Motion:** pages fade instead of sliding.

@@ -331,6 +331,8 @@
       ],
       "active": true,
       "searchUrl": "https://thatsthem.com/",
+      "coveredBy": "spokeo",
+      "noSearch": "It belongs to Spokeo, so our search of Spokeo stands for it.",
       "searchInputs": [
         "name",
         "city",
@@ -341,7 +343,7 @@
       "confirmation": "unknown",
       "needsAccount": "unknown",
       "parent": "Spokeo, Inc.",
-      "notes": "Could not fetch https://thatsthem.com/optout or the homepage (403, 'Checking Your Browser' challenge). robots.txt disallows /search for all agents and explicitly lists Claude/AI crawlers, so no further automated fetching was attempted. Needs a real browser to verify. Its registry filing is Spokeo's (the registry record lists thatsthem.com under Spokeo). Search form read on this page 2026-12-22.",
+      "notes": "Could not fetch https://thatsthem.com/optout or the homepage (403, 'Checking Your Browser' challenge). robots.txt disallows /search for all agents and explicitly lists Claude/AI crawlers, so no further automated fetching was attempted. Needs a real browser to verify. Its registry filing is Spokeo's (the registry record lists thatsthem.com under Spokeo). Search form read on this page 2026-12-22. Counted as covered by the search of Spokeo since 2026-12-29: it is not opened by itself. That says nothing about its opt-out, which is its own.",
       "checkedAt": "2026-12-22",
       "source": "site+big-ass-list",
       "sources": [

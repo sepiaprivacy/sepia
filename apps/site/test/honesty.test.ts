@@ -96,7 +96,7 @@ describe('numbers in the copy come from the data and the code', () => {
   it('offers the results-page screenshot only if a screen shows it', () => {
     // The scan saves one per site and the API returns its address, but the customer sees only listing screenshots
     // until the report screen uses that field. Saying Sepia "saves" it stays true either way.
-    if (read('apps/app/src/case/Listings.tsx').includes('resultsScreenshotUrl')) return
+    if (read('apps/app/app/search/[id].tsx').includes('resultsScreenshotUrl')) return
     for (const f of FEATURES) expect(f.label).not.toMatch(/results page/i)
     for (const f of faq) expect(f.a, f.q).not.toMatch(/results page/i)
     for (const path of ['apps/site/src/pages/index.astro', 'apps/site/src/pages/pricing.astro', 'apps/app/app/pricing.tsx', 'apps/app/app/register.tsx', 'docs/PRICING.md']) expect(read(path), path).not.toMatch(/results page/i)
@@ -141,18 +141,18 @@ describe('numbers in the copy come from the data and the code', () => {
     // the repo's own record is 1 of 7 from the Docker browser (README, docs/ROADMAP.md "Find your listing"). So no
     // page says the audit "reads" them (the banned phrases below), and the pages that explain the audit say what
     // happens when a site refuses. Lift this only with a measured hosted read rate on file in docs/ROADMAP.md.
-    const hedge = 'A site that turns the search away, asks for a human check or cannot be read is shown as such.'
+    const hedge = 'A site that asks for a human check, wants something first, refuses or cannot be read is shown as such.'
     for (const path of ['apps/site/src/pages/index.astro', 'apps/site/src/pages/pricing.astro', 'apps/site/src/pages/how-it-works.astro', 'apps/site/src/lib/faq.ts', 'apps/app/app/pricing.tsx']) expect(read(path), path).toContain(hedge)
     // The app shows those states under these words.
     const shown = read('apps/app/src/lib/search-proof.ts')
-    for (const words of ["none: 'No match shown'", "captcha_failed: 'Asked for a human check'", "blocked: 'Turned us away'", "failed: 'Could not be read'"]) expect(shown).toContain(words)
+    for (const words of ["none: 'No match shown'", "captcha_failed: 'Asked for a human check'", "blocked: 'Refused to let us look'", "wants_email: 'Wants an email address'", "failed: 'Could not be read'"]) expect(shown).toContain(words)
     // What one page said on one day is never turned into this.
     for (const path of ['apps/app/src/lib/search-proof.ts', 'apps/app/src/components/SiteProof.tsx']) expect(read(path), path).not.toMatch(/(you are|is) not listed/i)
     expect(read('docs/ROADMAP.md')).toMatch(/Find your listing/)
   })
 
   it('says how many listings get a screenshot wherever the app mentions listing screenshots', () => {
-    for (const path of ['apps/app/src/onboarding/screens/Audit.tsx', 'apps/app/src/onboarding/screens/Finish.tsx', 'apps/app/src/lib/case.ts']) expect(read(path), path).toContain(`up to ${LISTING_SHOTS} listings`)
+    for (const path of ['apps/app/src/onboarding/screens/Audit.tsx', 'apps/app/src/onboarding/screens/Finish.tsx', 'apps/app/src/frame/sheets.tsx']) expect(read(path), path).toContain(`up to ${LISTING_SHOTS} listings`)
   })
 
   it('says which sites the free audit covers the way the code picks them: plain code, not "no account"', () => {
@@ -160,8 +160,8 @@ describe('numbers in the copy come from the data and the code', () => {
     expect(apiAuditSites().length).toBeLessThan(peopleSearchSites.filter((s) => s.active && typeof s.searchUrl === 'string' && s.searchUrl !== 'unknown' && s.needsAccount !== true).length)
     for (const path of ['apps/app/src/onboarding/screens/Finish.tsx']) expect(read(path), path).toMatch(/Sepia can search with plain code/)
     // Where the results are shown it is said in plain words, with the number: these sites, and there are others.
-    for (const path of ['apps/app/src/onboarding/screens/Audit.tsx', 'apps/app/src/lib/case.ts']) {
-      expect(read(path), path).toMatch(/There are others/)
+    for (const path of ['apps/app/src/onboarding/screens/Audit.tsx', 'apps/app/app/search/[id].tsx']) {
+      expect(read(path), path).toMatch(/There are other(s| sites we do not search)/)
       expect(read(path), path).not.toMatch(/(without|no|need) an? account/i)
     }
     expect(FEATURES[0]!.label).toBe('Audit of the people-search sites Sepia can search with plain code')
@@ -395,7 +395,7 @@ describe('claims the product cannot keep are not made anywhere', () => {
 
     it('loads no waitlist script, and the app shows no waitlist section', () => {
       expect(read('apps/site/src/layouts/Base.astro')).toContain('{WAITLIST && <Waitlist />}')
-      expect(read('apps/app/app/your-information.tsx')).toContain("GROUPS.filter((g) => waitlist || !g.ids.includes('waitlistEmail'))")
+      expect(read('apps/app/app/(tabs)/information.tsx')).toContain('{waitlist ? <DisclosureEntry field="waitlistEmail" /> : null}')
     })
 
     it('the app ties a code to whoever typed it, and puts using a typed code first', () => {
@@ -600,9 +600,9 @@ describe('copy that depends on a switch follows the code behind the switch', () 
   it('names a law without saying what it gives, until a lawyer has reviewed the law table', () => {
     if (COUNSEL_REVIEWED) return
     expect(Object.values(LAWS).some((l) => l.verified)).toBe(false)
-    expect(read('apps/app/app/edit-profile.tsx')).toMatch(/Your letters name the \$\{law\.name\}\.\$\{COUNSEL_REVIEWED \? '' : ' A lawyer has not reviewed Sepia’s law table yet\.'\}/)
-    expect(read('apps/app/app/edit-profile.tsx')).toContain('Sepia has no privacy law on file for this place, so letters are polite requests.')
-    expect(read('apps/app/app/(tabs)/settings.tsx')).toContain("'no privacy law on file'")
+    expect(read('apps/app/src/profile/NameAndPlace.tsx')).toMatch(/Your letters name the \$\{law\.name\}\.\$\{COUNSEL_REVIEWED \? '' : ' A lawyer has not reviewed Sepia’s law table yet\.'\}/)
+    expect(read('apps/app/src/profile/NameAndPlace.tsx')).toContain('Sepia has no privacy law on file for this place, so letters are polite requests.')
+    expect(read('apps/app/app/(tabs)/information.tsx')).toMatch(/!law\.binding \? <Text variant="small">We have no privacy law on file for this place/)
     // The hero attributes the figures to the registry that publishes them.
     expect(read('apps/site/src/pages/index.astro')).toContain('California’s data broker registry publishes these figures. They are the brokers’ own.')
   })
@@ -736,7 +736,7 @@ describe('the security and privacy pages list the facts', () => {
     for (const words of [/your sign-in and devices/, /your plan/, /every screenshot/, /the people-search results/]) expect(security).toMatch(words)
     // Sessions: a label and the network part, in the table at the top of the page and in the app.
     expect(security).toContain('for each sign-in session a device label such as “Chrome on Mac” and the network part of the IP address')
-    expect(read('apps/app/app/your-information.tsx')).toContain('a device label such as “Chrome on Mac” and the network part of its IP address')
+    expect(read('apps/app/app/(tabs)/information.tsx')).toContain('a device label such as “Chrome on Mac” and the network part of its IP address')
     expect(read('apps/api/src/auth.ts')).toMatch(/ipAddress: ipHint\(session\.ipAddress \?\? null\), userAgent: session\.userAgent \? describeDevice\(session\.userAgent\) : null/)
   })
 
@@ -806,8 +806,8 @@ describe('an access code and held letters, in the app', () => {
   })
 
   it('explains on Home, and nowhere else, that letters have not started', () => {
-    const says = ['apps/app/app/(tabs)/home.tsx', 'apps/app/app/(tabs)/requests.tsx', 'apps/app/app/(tabs)/progress.tsx', 'apps/app/app/activity.tsx', 'apps/app/app/(tabs)/settings.tsx', 'apps/app/app/plan.tsx', 'apps/app/src/onboarding/screens/Finish.tsx', 'apps/app/src/onboarding/screens/FirstLetters.tsx'].filter((path) => /lettersHeld\(/.test(read(path)))
-    expect(says).toEqual(['apps/app/app/(tabs)/home.tsx'])
+    const says = ['apps/app/src/lib/home.ts', 'apps/app/app/(tabs)/home.tsx', 'apps/app/app/(tabs)/reports.tsx', 'apps/app/app/(tabs)/information.tsx', 'apps/app/app/whats-new.tsx', 'apps/app/app/request/[ref].tsx', 'apps/app/app/(tabs)/settings.tsx', 'apps/app/app/plan.tsx', 'apps/app/src/onboarding/screens/Finish.tsx', 'apps/app/src/onboarding/screens/FirstLetters.tsx'].filter((path) => /lettersHeld\(/.test(read(path)))
+    expect(says).toEqual(['apps/app/src/lib/home.ts'])
   })
 })
 

@@ -2,7 +2,7 @@
 // A real database and real queues, a scripted model and browser, invented people.
 
 import { afterEach, describe, expect, it } from 'vitest'
-import type { PeopleSearchReport, SearchCandidate, SearchRequest, Task } from '@sepia/contracts'
+import type { InformationView, PeopleSearchReport, SearchCandidate, SearchRequest, Task } from '@sepia/contracts'
 import { call, createFakeBrowser, say, scriptedModel, type FakeBrowser, type ScriptedModel } from '@sepia/agent/testing'
 import { getSite } from '@sepia/broker-data/people-search'
 import { plainWhy } from '../src/case-now.ts'
@@ -107,28 +107,24 @@ describe.skipIf(!DATABASE_URL)('the case in the report', { timeout: 60_000 }, ()
     throw new Error('the round did not end')
   }
 
-  it('shows what a search engine showed, and the yes to engines given in the app closes the card and starts them', async () => {
+  it('shows what a search engine showed, asks no question about engines, and has a switch that holds', async () => {
     await start({ env: { WEB_SEARCH: 'on' }, found: (s) => (s === A ? 'captcha_failed' : undefined) })
     const url = `https://www.${getSite(A)!.domains[0]}/p/dale-lindsey-9`
     browser.webScript = () => [{ title: 'Dale Lindsey, Age 46 - Reno, NV', url, snippet: 'Lived in Salem, OR.' }]
-    const asked = await scan()
-    expect(asked.case!.web).toEqual({ engines: ['Google', 'Startpage'], answer: null })
-    expect(browser.webSearches).toEqual([])
-    const card = asked.case!.cards.find((c) => c.kind === 'web')!
-    const task = (await h.call<Task>('GET', `/api/tasks/${card.taskId}`)).json
-    expect(task.title).toBe('May we search Google and Startpage for you?')
-    expect(task.body).toContain('If you say no or do not answer, we leave them out.')
-    expect(Object.keys(task.outcomes!)).toEqual(task.options)
-
-    expect((await h.call('POST', '/api/people-search/hints', { webSearch: true })).status).toBe(200)
-    const r = await finished()
-    expect(r.case!.web!.answer).toBe(true)
-    expect(r.case!.cards.some((c) => c.kind === 'web')).toBe(false)
-    expect((await h.call<Task>('GET', `/api/tasks/${card.taskId}`)).json.status).toBe('done')
+    const r = await scan()
+    expect(r.case!.web).toEqual({ engines: ['Google', 'Startpage'], answer: true })
+    expect(browser.webSearches.length).toBeGreaterThan(0)
+    expect((await h.deps.store.listTasks('local')).filter((t) => /Google|Startpage/.test(t.title))).toEqual([])
+    const info = (await h.call<InformationView>('GET', '/api/information')).json
+    expect(info.engines).toEqual({ names: ['Google', 'Startpage'], on: true })
+    expect(info.groups.find((g) => g.id === 'sites')!.title).toBe('Only the sites we search see this, and Google and Startpage')
     const l = r.sites.find((s) => s.siteId === A)!.listings.find((x) => x.listingUrl === url)!
     expect(l.shownBy).toMatchObject({ engine: 'Google', title: 'Dale Lindsey, Age 46 - Reno, NV', snippet: 'Lived in Salem, OR.', query: expect.stringContaining('"Dale Lindsey"'), textSha256: expect.stringMatching(/^[0-9a-f]{64}$/) })
     expect((await h.call('POST', '/api/people-search/hints', { webSearch: false })).status).toBe(200)
     expect((await report()).case!.web!.answer).toBe(false)
+    const off = (await h.call<InformationView>('GET', '/api/information')).json
+    expect(off.engines).toEqual({ names: ['Google', 'Startpage'], on: false })
+    expect(JSON.stringify(off.groups)).not.toContain('Google')
   })
 
   it('a relative with the same name: their listing is ruled out, and is never searched for', async () => {

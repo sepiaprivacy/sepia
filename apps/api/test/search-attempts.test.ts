@@ -6,7 +6,7 @@ import { createHash } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
-import { PROFILE_HEADER, type Me, type PeopleSearchReport, type SearchProof, type SearchRequest } from '@sepia/contracts'
+import { PROFILE_HEADER, type Me, type PeopleSearchReport, type SearchReport, type SearchProof, type SearchRequest } from '@sepia/contracts'
 import { createFakeBrowser, type FakeBrowser, type SearchScript } from '@sepia/agent/testing'
 import { NOT_SEARCHABLE, runScan, scheduleScans, startScan } from '../src/people-search.ts'
 import { runRetention } from '../src/retention.ts'
@@ -148,13 +148,25 @@ describe.skipIf(!DATABASE_URL)('the record of every search', { timeout: 30_000 }
   })
 
   it('counts how the sites answered, and says it in the feed', async () => {
-    const how: Record<string, 'none' | 'captcha_failed' | 'blocked' | 'failed'> = { 'spokeo.com': 'none', 'mylife.com': 'captcha_failed', 'usphonebook.com': 'blocked', '411.com': 'failed' }
-    await start((req) => ({ outcome: how[req.domains[0]!]!, proof: proof(req) }), { PEOPLE_SEARCH_AI: 'off' })
-    await scan(['spokeo', 'mylife', 'usphonebook', '411'], true)
+    const how: Record<string, 'none' | 'captcha_failed' | 'blocked' | 'failed'> = { 'spokeo.com': 'none', 'mylife.com': 'captcha_failed', 'usphonebook.com': 'blocked', '411.com': 'failed', 'clustal.org': 'blocked' }
+    await start((req) => ({ outcome: how[req.domains[0]!]!, proof: proof(req), ...(req.domains[0] === 'clustal.org' ? { why: 'wants_email' as const } : {}) }), { PEOPLE_SEARCH_AI: 'off' })
+    await scan(['spokeo', 'mylife', 'usphonebook', '411', 'clustal'], true)
     const r = await report()
-    expect(r.totals).toMatchObject({ answered: 1, humanCheck: 1, turnedAway: 1, couldNotRead: 1 })
-    expect(r.sites.filter((s) => s.outcome).map((s) => [s.siteId, s.outcome]).sort()).toEqual([['411', 'failed'], ['mylife', 'captcha_failed'], ['spokeo', 'none'], ['usphonebook', 'blocked']])
-    expect((await eventsOf(h, me, 'ps_scan_done')).at(-1)!.summary).toContain('People-search scan of 4 sites (1 answered, 1 asked for a human check, 1 turned us away, 1 could not be read): 0 likely listings')
+    expect(r.totals).toMatchObject({ answered: 1, humanCheck: 1, wantsFirst: 1, turnedAway: 1, couldNotRead: 1 })
+    expect(r.sites.filter((s) => s.outcome).map((s) => [s.siteId, s.outcome]).sort()).toEqual([['411', 'failed'], ['clustal', 'blocked'], ['mylife', 'captcha_failed'], ['spokeo', 'none'], ['usphonebook', 'blocked']])
+    expect((await eventsOf(h, me, 'ps_scan_done')).at(-1)!.summary).toContain('People-search scan of 5 sites (1 answered, 1 asked for a human check, 1 wants something first, 1 refused, 1 could not be read): 0 likely listings')
+    // Each is named as what it did, on its own line and in the report of that search.
+    expect(await row('clustal')).toMatchObject({ wants: 'wants_email', note: 'The site wants an email address before it shows anything. We do not give it yours.' })
+    expect(await row('usphonebook')).toMatchObject({ wants: null, note: expect.stringMatching(/^The site refused/) })
+    const one = (await h.callAs<SearchReport>(token, 'GET', `/api/searches/${r.scan!.id}`)).json
+    expect(one.noAnswerBy.map((g) => [g.why, g.sites.map((s) => s.siteId)])).toEqual([['human_check', ['mylife']], ['wants_first', ['clustal']], ['turned_away', ['usphonebook']], ['unreadable', ['411']]])
+    const res = await get(one.file)
+    const file = await res.text()
+    expect(file).toContain('They want something first: 1')
+    expect(file).toContain('It wants an email address first.')
+    expect(file).not.toMatch(/turned (our browser|us) away/i)
+    // ThatsThem is Spokeo's: the search of Spokeo stands for it, and it is not opened.
+    expect(await row('thatsthem')).toMatchObject({ status: 'skipped', note: 'Not scanned. It belongs to Spokeo, so our search of Spokeo stands for it.' })
     // A site that was never searched has no outcome.
     await h.deps.store.addSiteResult(me, 'later', '411', { outcome: NOT_SEARCHABLE, candidates: 0, notes: '', finalUrl: null, screenshot: null })
     expect((await row('411')).outcome).toBeNull()

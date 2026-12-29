@@ -479,17 +479,23 @@ money that removal does not need ([spend-limits.md](spend-limits.md#how-often-a-
     (`services/browser/app/replay.py`), and a proven run brings new ones back (`FillResult.recipe`). `packages/db/src/playbook-recipes.ts` keeps, counts and retires them.
 - **The investigator** (`INVESTIGATOR=off|shadow|on`, `INVESTIGATOR_ALLOW`; how to run it, read a case and repeat its trial: [investigator.md](investigator.md)). On, a scan is a
   *round* that a model, the lead, works step by step (`apps/api/src/case-work.ts`). Off, the scan job below runs as before.
-  - *The loop:* a scan that is due opens a round and wakes the lead. It reads the case, hands out a few jobs (six at most),
-    each with a reason that is kept, and stops. Workers do one job each. What they find is judged at once, by code. Then the
-    lead is woken when there is something to decide (`newsOf`), or few jobs are left. An answer of the person or a new detail wakes it too; without an open round, a city or
+  - *The loop:* a scan that is due opens a round and wakes the lead. It reads the case, plans the searches in groups, best first, each
+    group with a reason that is kept, hands out what else is worth doing (six jobs at most wait at once), and stops. Code works through the plan
+    (`workPlan`): three searches wait or run at a time, so that places stay free for what the lead decides next. Workers do one job each. What they find is judged at once, by code. Then the
+    lead is woken when there is something to decide (`newsOf`: a listing, a fact, a page that was read), when six more sites shut us out and an engine can be asked (`SHUT_TOGETHER`),
+    or when the plan has run out and few jobs are left. A site that has nobody wakes nobody. An answer of the person or a new detail wakes it too; without an open round, a city or
     name that an answer proved starts a short one that searches only with that.
   - *The lead* (`packages/agent/src/lead.ts`) sees ids and gaps (`case-file.ts` `toView`): "L4 on that site: city agrees, age
     missing". Never a name, an age, a place, an address or page text. It may search a site, compose a web search, open a
     listing, have a doubtful one checked afresh, ask the person, drop a direction, or say that nothing is left. It does not
     have to follow the default order. A line of the case says what can be done with it, so that the lead need not find out by being refused:
     what a site takes, whether it had its searches, when a listing's next look is planned, what is running. `look` answers in full only when a job ended.
+  - *The plan* is kept encrypted on the round's goal (`planGoal`) and is gone when the goal closes. What the lead plans later goes ahead of the rest, or takes its place. Within
+    a group the sites that answer often go first. A search the lead asks for by itself when no place is free goes into the plan too. Each is checked when it is planned
+    and again when its turn comes (`checkSearch`). A site that gets one search a round is asked for the legal name and the current city.
   - *Code decides* what is allowed (`desk` in case-work.ts): sites of the round, facts of the case, one visit per site, no
-    repeats, numbers, money, time. A refused job is written down with why and the lead is told. Five refusals end a waking. The
+    repeats, numbers, money, time. A refused job is written down with why and the lead is told. Three answers with a refusal in them end a waking: the calls of one answer
+    were all written before the first was refused, so they count once. The
     lead can drop only what leaves no gap in the report, and a round ends early only when every site was asked and every
     unclear listing was opened.
   - *The checker* (`verifier.ts`) reads the saved page in a run of its own: the page and the name, not who asked or why. A
@@ -552,7 +558,7 @@ money that removal does not need ([spend-limits.md](spend-limits.md#how-often-a-
     in the text and quotes it. A relative can narrow a search and never be its subject. Phones and emails are never sent.
   - *The engines:* `POST /web-search` opens one results page and reads it (`services/browser/app/websearch.py`, `serp.js`). The
     order is `WEB_SEARCH_ENGINES`. One that shows a human check or refuses rests for the round, at least six hours for
-    everybody, and nothing is done to get past it. One that answers something else is passed over. Queries are few and spaced.
+    everybody, and nothing is done to get past it. "Too many" (429) without a check is a pause of half an hour (`core.engineTurns`). One that answers something else is passed over. Queries are few and spaced.
     Where an engine hides the address behind its own link, the browser reads where the link leads and stops before the site
     is visited.
   - *What it proves:* that the engine showed it (engine, query, time, a picture of that result alone, its text and sha256). It
@@ -560,9 +566,9 @@ money that removal does not need ([spend-limits.md](spend-limits.md#how-often-a-
     or "gone".
   - *What is kept:* result pages and the strangers on them go when the round ends. Domains that look like people-search sites
     we do not know are kept for staff (`unknown_sites`, the panel's Sites page): the domain alone, and none with a name in it.
-  - *Consent:* only an explicit yes starts it (`webStanding`): on the card that names the engines, or in the person's details. No answer counts as no, without a
-    time limit. When the yes comes after the round, a short one follows for the engines (`webFollowUp`), and a ready search is handed to the person only after that. The
-    answer can be changed at any time, and is read again right before each query. The privacy policy names the engines when the site is built with `PUBLIC_WEB_SEARCH_ENGINES`.
+  - *Whose choice:* on for everybody with removal until the person turns it off (`webStanding`), under Information. Setup says it in a sentence, and a note stands in
+    the record before the first query (`tellAboutWebSearch`). A no from the time when a card asked stays a no, and cards still open are closed when the service starts
+    (`closeWebQuestions`). Turned on again after a round, a short one follows for the engines (`webFollowUp`). The switch is read again right before each query. The privacy policy names the engines when the site is built with `PUBLIC_WEB_SEARCH_ENGINES`.
 - **Who may be searched** (`apps/api/src/identity.ts`): the account holder, and dependents an adult vouched for (the
   statement stored is always the server's own text, `contracts ATTESTATION_TEXT`, encrypted; the client only says
   which version it showed, and another version is refused). The legal name locks once the authorization is signed; changing it takes
@@ -590,7 +596,7 @@ money that removal does not need ([spend-limits.md](spend-limits.md#how-often-a-
   plus the sha256 of the screenshot, all encrypted. A service that is down or too old to report leaves a record with those
   fields empty. `people_search_results` stays the one outcome per site and scan, and names the screenshot of the search
   that decided it. `GET /api/people-search` returns per site `outcome` and `attempts` (the newest scan's), and in `totals` how many
-  sites answered, asked for a human check, turned Sepia away or could not be read;
+  sites answered, asked for a human check, want something first (`wantsFirst`), refused (`turnedAway`) or could not be read;
   `GET /api/people-search/attempts/<id>/screenshot` is the picture. Only for the profile the request acts on. All of it is in the export
   (`people-search.json`, `searches`). Each look at a listing's own page after an opt-out has a row too, with `listing_id` and
   the verdict (`gone`, `listed`, `unreadable`): it is what "Removed" rests on, shown as the listing's `check` and exported as

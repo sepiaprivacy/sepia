@@ -39,6 +39,7 @@ export const notEncrypted: { what: string; where: string }[] = [
   { what: 'Complaint packets: which regulator, which requests and whether you filed it. The packet itself is encrypted', where: 'packages/db/src/letters.ts (complaints)' },
   { what: 'Which people-search sites were searched, which of them showed a listing and its status. What the listing says is encrypted', where: 'packages/db/src/schema.ts (people_search tables)' },
   { what: 'For the record behind your search: which site a step was about, what kind of step and what kind of fact (a city, a relative), and fixed words for why and how it ended. Never the values', where: 'packages/db/src/schema.ts (case tables)' },
+  { what: 'How far you have read What’s new, and which suggestions you put away: the kind of question and an id. Never a name or a place', where: 'packages/db/src/signed-in.ts (news_reads, ask_dismissals)' },
   { what: 'What the AI work for your account cost: amounts, times, the model, and which request or site it was for', where: 'packages/db/src/spend.ts' },
   { what: 'When each address on your profile was confirmed and whether letters list it, when you signed or withdrew your authorization and which version, your product-updates choice with the wording you saw, and which product emails were sent to you', where: 'packages/db/src/schema.ts (customers, authorization_records, marketing tables)' },
 ]
@@ -89,7 +90,7 @@ export const recipients: { who: string; gets: string; why: string }[] = [
         {
           who: `Search engines: ${WEB_SEARCH_ENGINES.join(' and ')}`,
           gets: 'The words of a search: your name, or another name you have used, and, where it helps, your cities, your age and the names of relatives you gave us. Not that the search is for you, and never a phone number or an email address.',
-          why: 'They show pages about you on sites that do not let our browser in. We search there only if you say yes, and you can change your answer at any time.',
+          why: 'They show pages about you on sites that do not let our browser look. We search there for people whose data we remove. You can turn it off at any time in the app, under Information.',
         },
       ]
     : []),

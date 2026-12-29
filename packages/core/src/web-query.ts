@@ -185,7 +185,8 @@ export function webAddsNothing(q: WebQuery, earlier: readonly { query: WebQuery;
 /** The site id under which the jobs of all engines run, so that only one web search is out at a time. */
 export const WEB = 'web'
 
-export function webDirection(q: WebQuery, rank = 3500): Direction {
+/** Among the searches the web comes first: it runs beside them, on hosts of its own, and holds none of them up. */
+export function webDirection(q: WebQuery, rank = 4999): Direction {
   return { key: webQueryKey(q), kind: 'web_search', reason: 'web_lead', siteId: WEB, nameId: q.name, cityId: null, listingId: null, visitsSite: true, needsModel: false, rank }
 }
 
@@ -197,13 +198,13 @@ const PLAIN = { past: 3, relatives: 2, names: 3 } as const
 /**
  * The queries in the order they are worth asking, few words before many and one city at a time:
  *
- * 1. The name where they live, on the sites that turn us away, six at a time.
- * 2. The name, that city and the age on the open web. Pages that list people print an age, news about a namesake seldom does.
- * 3. The same for each earlier city, and on the first six closed sites.
+ * 1. The name, the city where they live and the age on the open web. Pages that list people print an age, news about a namesake seldom does.
+ * 2. The name and that city on the sites that are closed to us, six at a time.
+ * 3. The same as the first for each earlier city, and on the first six closed sites.
  * 4. Clues: a relative they named, their other names.
  * 5. The name and the city alone. With a frequent name it brings mostly news and profiles, so it comes last.
  *
- * `closed`: the ids of sites our browser is not let into, those that matter most first. `asked`: the queries of this round. A site they
+ * `closed`: the ids of sites that show us nothing, those that matter most first. `asked`: the queries of this round. A site they
  * named for the same name and city is left out, so that one more closed site does not bring a whole group up again.
  */
 export function plainWebQueries(facts: readonly QueryFact[], closed: readonly string[], asked: readonly WebQuery[] = []): WebQuery[] {
@@ -221,7 +222,7 @@ export function plainWebQueries(facts: readonly QueryFact[], closed: readonly st
     const left = [...new Set(closed)].filter((id) => !done.has(id))
     return Array.from({ length: Math.ceil(left.length / WEB_QUERY_LIMITS.sites) }, (_, i) => query({ name: legal.id, all, sites: left.slice(i * WEB_QUERY_LIMITS.sites, (i + 1) * WEB_QUERY_LIMITS.sites) }))
   }
-  const out = [...groups(place), query({ name: legal.id, all: home ? [home.id, ...age] : age })]
+  const out = [query({ name: legal.id, all: home ? [home.id, ...age] : age }), ...groups(place)]
   for (const c of past) out.push(query({ name: legal.id, all: [c.id, ...age] }), ...groups([c.id]).slice(0, 1))
   // Only relatives the person named: no other is told to an engine.
   for (const r of good.filter((f) => f.kind === 'relative' && f.standing === 'given').slice(0, PLAIN.relatives)) out.push(query({ name: legal.id, all: [r.id] }))

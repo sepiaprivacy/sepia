@@ -15,6 +15,7 @@ export * from './playbook-text.ts'
 export * from './playbook-approach.ts'
 export * from './admin-playbook.ts'
 export * from './form-recipe.ts'
+export * from './signed-in.ts'
 
 // ───────────────────────────── Runtime modes ─────────────────────────────
 
@@ -216,6 +217,11 @@ export interface Dashboard {
     held: boolean
     /** Set while `held` is about letters alone (the month's email plan). Otherwise the operator holds forms and opt-outs too. */
     lettersOnly?: boolean
+    /**
+     * Something on our side stands still, since when and how much waits for it. `letters`: held for everybody. `forms`: our browser is
+     * down. `limit`: the plan's limit on paid work is reached. Null: nothing does. Absent from an older API.
+     */
+    trouble?: { what: 'forms' | 'letters' | 'limit'; since: number | null; waiting: number } | null
   }
 }
 
@@ -585,6 +591,21 @@ export const SearchWhy = z.enum([
 ])
 export type SearchWhy = z.infer<typeof SearchWhy>
 
+/** The site let us in and wants something first that Sepia gives for nobody, or it sends the search on. Not a refusal and not a human check. */
+export const WANTS_FIRST = ['wants_agreement', 'wants_email', 'wants_card', 'wants_account', 'left_site'] as const
+export type WantsFirst = (typeof WANTS_FIRST)[number]
+/** What such a site did, as one sentence about it for the person. */
+export const WANTS_SAID: Record<WantsFirst, string> = {
+  wants_agreement: 'It wants a legal agreement accepted first.',
+  wants_email: 'It wants an email address first.',
+  wants_card: 'It wants a payment card first.',
+  wants_account: 'It wants an account first.',
+  left_site: 'It sends the search on to another company.',
+}
+/** What the site wants first, of a search that ended `blocked`. Null: it was something else. */
+export const wantsFirst = (r: { outcome: string | null | undefined; why?: string | null | undefined }): WantsFirst | null =>
+  r.outcome === 'blocked' ? (WANTS_FIRST.find((w) => w === r.why) ?? null) : null
+
 /**
  * What one search did and saw, so its outcome can be checked by hand. Holds the person's name (also in the addresses):
  * encrypted at rest, never logged, shown to that person only.
@@ -764,6 +785,13 @@ export interface HouseholdMember {
    * there is no plan that could cover anybody.
    */
   covered?: false
+  /**
+   * Pages of people-search sites that show them: still up, gone (we opened each again), and those that may be theirs. Only where
+   * `canManage`: what is found of another adult is theirs alone.
+   */
+  pages?: { up: number; gone: number; maybe: number }
+  /** The first thing that waits for an answer about them, and how many do. Only where `canManage`. Null: nothing does. */
+  asks?: { n: number; title: string } | null
 }
 
 export interface Household {
@@ -1122,6 +1150,8 @@ export interface ProofItem {
   quote?: string | null
   /** The picture from when the page still showed the person, or a form's confirmation. null: none was kept. */
   picture?: string | null
+  /** A page only: the picture from when it was opened again. */
+  after?: string | null
 }
 
 export interface ProgressStanding {
@@ -1159,6 +1189,12 @@ export interface ProgressStanding {
   pagesGone: number
   pagesUp: number
 }
+
+/**
+ * Written to, and the first date they were asked to answer by has not passed. The one number behind "still have time to answer", in the
+ * emails, on Home and in Reports.
+ */
+export const stillInTime = (s: Pick<ProgressStanding, 'waiting' | 'overdue' | 'passed'>): number => s.waiting + s.overdue - s.passed
 
 export interface ProgressView {
   generatedAt: number
@@ -1202,7 +1238,7 @@ export interface ProgressReport {
 
 export const PROGRESS_ROUTES = {
   progress: 'GET /api/progress', // -> ProgressView
-  progressSeen: 'POST /api/progress/seen', // -> { ok: true } (moves `recent.since` to now)
+  progressSeen: 'POST /api/progress/seen', // NewsSeenInput -> { ok: true, readTo } (moves the login's marker for this profile)
   update: 'GET /api/progress/updates/:id', // -> UpdateDetail (the login's own messages only)
   report: 'GET /api/progress/report/:kind', // -> ProgressReport (409 `too_early` before its day)
   stopUpdates: 'GET|POST /api/updates/stop?token=', // public: a page with one button; POST turns updates off (RFC 8058)
@@ -1458,6 +1494,8 @@ export interface PeopleSearchSiteRow {
    * listing from before and ask for a human check today. Null: not searched, or it waits. Absent from an older API.
    */
   outcome?: SearchOutcome | null
+  /** With `outcome` blocked: what the site wants before it shows anything. Null: it refused, or it is not that. */
+  wants?: WantsFirst | null
   /** The searches behind it, in the order they ran, from the site's newest scan (and the scan of `outcome`, when that is another). Empty for searches made before Sepia kept them. */
   attempts?: PeopleSearchAttempt[]
   /** Sepia's own browser or model was down for the search of `outcome`: it says nothing about the site. */
@@ -1466,7 +1504,7 @@ export interface PeopleSearchSiteRow {
    * A newer search that could not be read and does not replace the result: `outcome`, `searchedAt` and the listings are
    * from the search before it. The counts of how sites answered go by this one. Null: the result is the latest search's.
    */
-  latest?: { outcome: SearchOutcome; at: number; ours: boolean } | null
+  latest?: { outcome: SearchOutcome; at: number; ours: boolean; wants?: WantsFirst | null } | null
   /** The site's opt-out needs something we cannot automate (account, phone call). */
   manualOptOut: boolean
   optOutUrl: string | null
@@ -1492,11 +1530,13 @@ export interface PeopleSearchReport {
     checking?: number
     /**
      * How the latest search of each site ended (`PeopleSearchSiteRow.latest`, else `outcome`): together, every site that
-     * was searched. `answered`: it showed people, or said that it has nothing for the name. `notSearched`: Sepia's own
-     * browser or model was down.
+     * was searched. `answered`: it showed people, or said that it has nothing for the name. `wantsFirst`: it wants an agreement, an
+     * email address, a card or an account first, or sends the search on. `turnedAway`: it refused. `notSearched`: Sepia's own browser or
+     * model was down.
      */
     answered?: number
     humanCheck?: number
+    wantsFirst?: number
     turnedAway?: number
     couldNotRead?: number
     notSearched?: number
@@ -1529,7 +1569,7 @@ export const SearchHintsInput = z.object({
    * rules out the listings that are theirs. The relative is never searched for. Absent: not answered.
    */
   sameNameRelative: z.object({ has: z.boolean(), birthYear: z.number().int().min(1850).max(2030).nullable().optional() }).nullable().optional(),
-  /** May search engines be asked about them? Only an explicit yes allows it. Absent: not answered, which counts as no. */
+  /** `false`: no search engine is asked about them. Absent or `true`: they are, for people with removal, where the service uses any. */
   webSearch: z.boolean().nullable().optional(),
 })
 export type SearchHintsInput = z.infer<typeof SearchHintsInput>
@@ -1894,4 +1934,4 @@ export const PUSH_RESULT_TEXT = 'There is a result to see.'
  * opened by somebody without the app. deploy/Caddyfile and apps/app/app.json repeat this list
  * (test/app-links.test.ts).
  */
-export const APP_LINK_PATHS = ['/auth/open', '/register', '/invite', '/home', '/request', '/progress', '/update/', '/activity', '/settings', '/task/', '/people-search', '/mailbox', '/message/', '/plan', '/people', '/authorization'] as const
+export const APP_LINK_PATHS = ['/auth/open', '/register', '/invite', '/home', '/request', '/progress', '/update/', '/activity', '/settings', '/task/', '/people-search', '/mailbox', '/message/', '/plan', '/people', '/authorization', '/reports', '/information', '/whats-new', '/help-us', '/search/', '/removal/'] as const

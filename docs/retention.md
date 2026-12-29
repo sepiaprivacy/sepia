@@ -25,6 +25,9 @@ readable in backups taken before it ran until those backups expire (30 days).
 | The activity feed: each line and the data kept with it | `events` | yes (the kind of event and its time are readable) |
 | Every update written to them: subject and text | `customer_updates` | yes (its kind, its day, and the refs and times of what it told are readable) |
 | Their time zone, as the app reported it | `customers` | no |
+| How far each login has read What's new, for each person it manages | `news_reads` | no (ids and one time) |
+| Which questions they put away, and until when | `ask_dismissals` | no: the kind of question is readable, what it was about is a keyed hash or an id |
+| Which of the person's listings each search showed that day, and what it was judged to be. A listing that is deleted or said to be somebody else's takes its rows with it | `people_search_sightings` | no (ids, a verdict and a time) |
 | Web form runs: notes, the final address, the screenshot | `form_runs`, file store | yes (outcome, model and timing are readable) |
 | Listings that are the person's, opt-out runs and their screenshots | `people_search_*`, file store | yes |
 | The record of every people-search search: the name and place searched, start and end time, the web address it started and ended on, the page title, what the page said, the browser used, the sha256 of the screenshot. And of every look at a listing's own page after an opt-out: when, the address, the verdict, the line that decided it, the screenshot and its sha256 | `people_search_attempts` | yes (which site, the outcome and the time are readable) |

@@ -33,6 +33,8 @@ export interface RoundState {
   seen?: string
   /** Its last waking handed out nothing: it waits for what runs. */
   idle?: boolean
+  /** Sites that let nobody in, when it was last asked: some more of them are a reason to ask it for another way. */
+  closed?: number
   /** Why the lead is not asked any more in this round. */
   leadOff?: 'budget' | 'wakes' | 'errors' | 'finished'
   /** Model errors in a row. */
@@ -105,8 +107,8 @@ export interface CaseStep {
 /** A card that waits for the person and belongs to the case. */
 export interface CaseCard {
   taskId: string
-  /** `search`: a ready search on a site that turns our browser away. `removal`: a step only they can take: a form, a call, the link a site mailed. `look`: is a listing still there, whose page our browser could not read? `web`: may search engines be asked? */
-  kind: 'search' | 'removal' | 'look' | 'web'
+  /** `search`: a ready search on a site that turns our browser away. `removal`: a step only they can take: a form, a call, the link a site mailed. `look`: is a listing still there, whose page our browser could not read? */
+  kind: 'search' | 'removal' | 'look'
   title: string
   siteId: string | null
   listingId: string | null
@@ -123,10 +125,10 @@ export interface CaseNow {
   done: CaseStep[]
   cards: CaseCard[]
   /**
-   * Search engines, where they may be asked at all. `answer`: the person's own yes or no; null, not answered, counts as no.
-   * Null: not used here.
+   * Search engines, where they are asked at all. `answer`: whether they are asked about this person. On until the person turns it off.
+   * Null: not used here, or not for them (no removal).
    */
-  web: { engines: string[]; answer: boolean | null } | null
+  web: { engines: string[]; answer: boolean } | null
 }
 
 // ───────────── the browser service: one page as proof ─────────────

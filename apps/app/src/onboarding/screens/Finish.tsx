@@ -1,12 +1,10 @@
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import { Image, Platform, Pressable, View } from 'react-native'
 import { router } from 'expo-router'
 import { ADDED_PRICE, AI_LIMIT_LINE, FEATURES, noExtras, PLANS, SOME_SITES, TESTING } from '@sepia/brand'
 import { MAX_PEOPLE } from '@sepia/core'
-import { useQuery } from '@tanstack/react-query'
-import { api, queryKeys, useFirstLetters } from '../../api'
 import { Text } from '../../components/Text'
-import { ArrowLink, Button, Notice } from '../../components/ui'
+import { Actions, Link, Button, Notice } from '../../components/ui'
 import { CodeField } from '../../billing/CodeField'
 import { nameOf, planOn, renewsAt, settleNote, toSettle, WEB_CLOSED } from '../../billing/offer'
 import type { Outcome } from '../../billing/purchase'
@@ -15,19 +13,18 @@ import { rules } from '../../billing/rules'
 import { SaleTerms } from '../../billing/SaleTerms'
 import { sourceHere, SOURCE_NAME, useBilling } from '../../billing/useBilling'
 import { config } from '../../lib/config'
-import { brandName, firstName } from '../../lib/format'
 import { codePlanLine, forWhom, NOT_FOR_SALE } from '../../lib/words'
 import { haptics } from '../../lib/haptics'
 import { enablePush, pushAvailable } from '../../lib/push'
 import { useLayout, useTheme } from '../../theme/ThemeProvider'
 import { radius, space } from '../../theme/tokens'
-import { lettersGone, lettersTo } from '../../ink/read'
+import { lettersTo } from '../../ink/read'
 import type { Scene } from '../../ink/scene'
-import { Aside, ChoiceMark, Cta, Fact, Facts, Headline, Lead, Opening, Pair, Reveal, SecondaryCta, Step } from '../components'
-import { DiscreetChoice, PaceChoices, useUpdatesOn } from '../../updates/Choices'
+import { Aside, ChoiceMark, Cta, Fact, Facts, Headline, Lead, Opening, Reveal, Step } from '../components'
+import { LastStep } from '../Last'
+import { PaceChoices, useUpdatesOn } from '../../updates/Choices'
 import { ONLY_NEEDS } from '../../updates/words'
 import type { OnboardingController } from '../state'
-import { useWho } from '../subject'
 
 const APP_ICON = require('../../../assets/icon.png')
 
@@ -39,17 +36,17 @@ function MockNotification({ title, body, delay }: { title: string; body: string;
         <Image source={APP_ICON} style={{ width: 36, height: 36, borderRadius: radius.md }} accessible={false} />
         <View style={{ flex: 1 }}>
           <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}>
-            <Text variant="caption" style={{ fontWeight: '500' }}>
+            <Text variant="small" style={{ fontWeight: '500' }}>
               Sepia Privacy
             </Text>
-            <Text variant="caption" tone="faint">
+            <Text variant="small" tone="faint">
               now
             </Text>
           </View>
-          <Text variant="callout" style={{ fontWeight: '500' }}>
+          <Text variant="small" style={{ fontWeight: '500' }}>
             {title}
           </Text>
-          <Text variant="caption" tone="muted">
+          <Text variant="small" tone="muted">
             {body}
           </Text>
         </View>
@@ -60,9 +57,9 @@ function MockNotification({ title, body, delay }: { title: string; body: string;
 
 /**
  * How a person hears from Sepia. Email is on by default and works everywhere; a phone can also be told. What the
- * samples show is the real, fixed push text: it never carries a name, a broker or a listing.
+ * samples show is the real, fixed push text: it never carries a name, a company or a page.
  */
-export function NotificationsScreen({ ctl }: { ctl: OnboardingController }) {
+export function NotificationsScreen({ ctl, onDone, onOthers }: { ctl: OnboardingController; onDone: () => void; /** There are places for more people, and this leads to naming them. It can wait. */ onOthers?: () => void }) {
   const [busy, setBusy] = useState(false)
   const [failed, setFailed] = useState(false)
   // On the web, and in an app that cannot get alerts, email is all there is.
@@ -76,7 +73,7 @@ export function NotificationsScreen({ ctl }: { ctl: OnboardingController }) {
       if (result === 'failed') return setFailed(true)
       ctl.update({ notifications: result === 'granted' ? 'granted' : 'denied' })
       if (result === 'granted') haptics.success()
-      ctl.next()
+      onDone()
     } finally {
       setBusy(false)
     }
@@ -84,57 +81,49 @@ export function NotificationsScreen({ ctl }: { ctl: OnboardingController }) {
   const selfMode = config.mode === 'self'
   // Nothing is offered here that would not come: without updates there is no pace to choose.
   const updatesOn = useUpdatesOn()
-  const { scene } = useCompanies(true)
+  const [pace, setPace] = useState(false)
+  const title = selfMode ? 'Everything stands on Home.' : emailOnly ? (updatesOn ? 'We email you when there is news.' : 'We email you when something needs you.') : 'May this phone tell you, too?'
+  const lead = selfMode ? 'You run Sepia yourself, so it emails you nothing. What needs you stands on Home.' : !updatesOn ? ONLY_NEEDS : `${emailOnly ? '' : 'We email you when there is news. '}In the first two weeks on the day itself, then once a week, and once a month after 90 days.`
+  const others = onOthers ? <Link label="Add the others on your plan" onPress={onOthers} /> : null
   return (
-    <Step
-      // The companies just approved stay in sight.
-      scene={scene}
-      fills
-      footer={
-        emailOnly ? (
-          <Cta label="Continue" onPress={ctl.next} />
-        ) : (
-          <Pair>
-            <Cta label={done === 'granted' ? 'Notifications are on' : 'Turn on notifications'} loading={busy} onPress={() => void enable()} />
-            <SecondaryCta
-              label="Not now"
-              onPress={() => {
-                ctl.update({ notifications: 'skipped' })
-                ctl.next()
-              }}
-            />
-          </Pair>
-        )
-      }
-    >
-      <Opening>
-        <Headline small text="How you hear" quiet="from Sepia." />
-        <Lead>
-          {selfMode
-            ? 'You run Sepia yourself, so it does not email you. Open the dashboard to see what needs you.'
-            : !updatesOn
-              ? `${ONLY_NEEDS}${emailOnly ? '' : ' This phone can also show a short alert.'} You can change this in Settings at any time.`
-              : emailOnly
-              ? 'Sepia emails you what was done, what came of it and what needs you. Choose how often. You can change it in Settings at any time.'
-              : 'Sepia emails you what was done, what came of it and what needs you. This phone can also show a short alert. You can change both in Settings at any time.'}
-        </Lead>
-      </Opening>
+    <LastStep title={title} lead={lead}>
       {emailOnly ? null : (
         <View style={{ gap: space.sm }}>
           <MockNotification delay={200} title="Sepia Privacy" body="Something in your account needs you." />
-          <Text variant="callout" tone="muted">
-            That is all an alert ever says. Names, brokers and listings stay inside the app.
+          <Text variant="small" tone="muted">
+            That is all an alert ever says. Names, companies and pages stay inside the app.
           </Text>
         </View>
       )}
-      {selfMode || !updatesOn ? null : <PaceChoices setup />}
-      {selfMode ? null : <DiscreetChoice last />}
-      {failed ? (
-        <Notice tone="warn">
-          Notifications are allowed, but this phone could not be registered. Try again, or carry on: email still reaches you.
-        </Notice>
-      ) : null}
-    </Step>
+      <View style={{ gap: 10 }}>
+        <Actions>
+          {emailOnly ? (
+            <Button label="Go to Home" onPress={onDone} />
+          ) : (
+            <>
+              <Button label={done === 'granted' ? 'Alerts are on' : 'Turn on alerts'} loading={busy} onPress={() => void enable()} />
+              <Link
+                role="button"
+                label="Not now"
+                onPress={() => {
+                  ctl.update({ notifications: 'skipped' })
+                  onDone()
+                }}
+              />
+            </>
+          )}
+          {selfMode || !updatesOn ? null : <Link role="button" label="Choose another pace" expanded={pace} onPress={() => setPace(!pace)} />}
+          {others}
+        </Actions>
+        {pace ? <PaceChoices setup /> : null}
+        {failed ? <Notice tone="warn">Alerts are allowed, but this phone could not be registered. Try again, or carry on: email still reaches you.</Notice> : null}
+      </View>
+      {selfMode ? null : (
+        <Text variant="small" tone="muted">
+          Does somebody else read your email? In Settings you can make it discreet: it then says only that there is something to read.
+        </Text>
+      )}
+    </LastStep>
   )
 }
 
@@ -219,7 +208,7 @@ export function PlanScreen({ ctl, onAuditOnly }: { ctl: OnboardingController; on
         ? 'During the beta every plan includes removal, this one too. You can change plans in Settings.'
         : byCode || shut
           ? null
-          : 'The free audit searches and reports. The search types your name and place into those sites. No letter and no opt-out request is sent. You can start removal later from Settings or your dashboard.'
+          : 'The free audit searches and reports. The search types your name and place into those sites. No letter and no opt-out request is sent. You can start removal later from Settings or Home.'
   return (
     <Step
       scene={COMPANIES}
@@ -229,7 +218,7 @@ export function PlanScreen({ ctl, onAuditOnly }: { ctl: OnboardingController; on
         <>
           {/* Beside the button and never a scroll away: what is charged, and that it renews. */}
           {!beta && plan?.id === 'sepia' && sold ? (
-            <Text variant="caption" tone="muted" center style={{ width: '100%' }}>
+            <Text variant="small" tone="muted" center style={{ width: '100%' }}>
               {renewsAt(sold.price, Platform.OS)} {AI_LIMIT_LINE}
             </Text>
           ) : null}
@@ -316,20 +305,20 @@ export function PlanScreen({ ctl, onAuditOnly }: { ctl: OnboardingController; on
                     <ChoiceMark on={on} />
                   </View>
                   <View style={large ? { flex: 1 } : { display: 'contents' }}>
-                  <Text variant="headline" role={undefined} style={large ? undefined : { flex: 1 }}>
+                  <Text variant="heading" role={undefined} style={large ? undefined : { flex: 1 }}>
                     {p.name}
                   </Text>
-                  <Text variant="headline" role={undefined} tone={was ? 'faint' : 'ink'} style={was ? { textDecorationLine: 'line-through', fontWeight: '400' } : undefined} accessibilityLabel={was && price ? `Normally ${price}` : price}>
+                  <Text variant="heading" role={undefined} tone={was ? 'faint' : 'ink'} style={was ? { textDecorationLine: 'line-through', fontWeight: '400' } : undefined} accessibilityLabel={was && price ? `Normally ${price}` : price}>
                     {price}
                   </Text>
                   </View>
                 </View>
                 <View style={{ paddingLeft: large ? 0 : 20 + space.md, gap: space.sm }}>
-                  <Text variant="micro" tone="muted">
+                  <Text variant="small" tone="muted">
                     {beta && p.id !== 'free' ? 'Free in beta · ' : ''}
                     {p.id === 'free' ? forWhom(p) : `For the first person. Up to ${MAX_PEOPLE} in all`}
                   </Text>
-                  <Text variant="callout" tone={on ? 'ink' : 'muted'}>
+                  <Text variant="small" tone={on ? 'ink' : 'muted'}>
                     {p.tagline}
                   </Text>
                   {on ? (
@@ -337,7 +326,7 @@ export function PlanScreen({ ctl, onAuditOnly }: { ctl: OnboardingController; on
                       {highlights(p.id === 'free' ? 'free' : 'sepia', beta).map((f) => (
                         <View key={f} style={{ flexDirection: 'row', gap: 9 }}>
                           <View style={{ width: 7, height: 1, marginTop: 11, backgroundColor: c.muted }} />
-                          <Text variant="callout" tone="muted" style={{ flex: 1 }}>
+                          <Text variant="small" tone="muted" style={{ flex: 1 }}>
                             {f}
                           </Text>
                         </View>
@@ -353,12 +342,12 @@ export function PlanScreen({ ctl, onAuditOnly }: { ctl: OnboardingController; on
       {/* Below the choice and not in it: buttons inside a radio button cannot be reached by a screen reader. */}
       {!byCode && !shut && chosen === 'sepia' && prices.length > 1 ? (
         <View style={{ gap: space.md }}>
-          <Text variant="headline">How many people?</Text>
+          <Text variant="heading">How many people?</Text>
           <PeoplePicker rows={prices} people={people} onChange={(n) => ctl.update({ people: n })} disabled={busy} />
         </View>
       ) : null}
       {about ? (
-        <Text variant="callout" tone="muted">
+        <Text variant="small" tone="muted">
           {about}
         </Text>
       ) : null}
@@ -384,7 +373,7 @@ export function PlanScreen({ ctl, onAuditOnly }: { ctl: OnboardingController; on
           />
         </>
       ) : null}
-      {shut ? null : <ArrowLink label="Everything in the plan" onPress={() => router.push('/pricing')} />}
+      {shut ? null : <Link label="Everything in the plan" onPress={() => router.push('/pricing')} />}
     </Step>
   )
 }
@@ -394,74 +383,11 @@ function PlansAhead() {
   return (
     <Facts>
       <Fact k={PLAN.name}>
-        <Text variant="callout">{PLAN.tagline}</Text>
-        <Text variant="callout" tone="muted">
+        <Text variant="small">{PLAN.tagline}</Text>
+        <Text variant="small" tone="muted">
           {rules.publishedPrices ? `${PLAN.price.replace('/year', ' per year')} for one person. ${ADDED_PRICE.replace('/year', ' per year')} for each person you add, up to ${MAX_PEOPLE} in total.` : `For ${PLAN.people}.`}
         </Text>
       </Fact>
     </Facts>
   )
-}
-
-/** `onOthers`: there are places for more people, and this leads to naming them. It can wait: Home is the main way on. */
-export function LaunchScreen({ ctl, onFinish, onOthers }: { ctl: OnboardingController; onFinish: () => void; onOthers?: () => void }) {
-  const who = useWho(ctl.data.legalName)
-  useEffect(() => {
-    haptics.success()
-  }, [])
-  const first = firstName(ctl.data.legalName) || 'friend'
-  // With billing live and no plan (yet), only the free audit runs: say so instead of promising letters.
-  const auditOnly = useBilling().status?.removal === false
-  // What the server will really send on day one (the letters still queued, capped at the daily number).
-  const { letters, scene } = useCompanies(!auditOnly)
-  const held = letters.data?.held === true
-  const sending = letters.data && !held ? Math.min(letters.data.perDay, letters.data.first.length || letters.data.perDay) : 0
-  const working = !auditOnly && !!letters.data && !held
-  return (
-    <Step
-      scene={auditOnly ? { kind: 'shape', shape: 'lens', words: { mine: ctl.data.legalName } } : scene}
-      read={sending ? { label: sending === 1 ? 'Letter going out today' : 'Letters going out today', value: String(sending) } : undefined}
-      ink="tall"
-      // Not before it is known how much this page says.
-      fills={auditOnly || !letters.isPending}
-      footer={
-        onOthers ? (
-          <Pair>
-            <Cta label="Open my dashboard" onPress={onFinish} />
-            <SecondaryCta label="Add the others" onPress={onOthers} />
-          </Pair>
-        ) : (
-          <Cta label={who.dep ? `Open ${who.first}'s dashboard` : 'Open my dashboard'} onPress={onFinish} />
-        )
-      }
-    >
-      <Opening>
-        <Headline text={who.dep ? `${who.first} is set up.` : `You're all set, ${first}.`} quiet={working ? "Now it's Sepia's job." : undefined} />
-        <Lead>
-          {auditOnly
-            ? 'Your free audit is on your dashboard, with a screenshot of up to 3 listings per site. With a plan, Sepia asks the sites and the brokers to remove you.'
-            : held || !letters.data
-              ? `Everything is approved. ${who.dep ? `${who.first}'s` : 'Your'} dashboard shows when the letters go out, and every reply.`
-              : who.dep
-                ? `${who.first}'s agent is sending the first letters now. You'll see every reply in ${who.first}'s dashboard.`
-                : 'Your agent is sending its first letters now. Every letter and every reply will be on your dashboard.'}
-        </Lead>
-      </Opening>
-      {sending ? <Aside>{sending === 1 ? '1 letter goes out today.' : `${sending} letters go out today.`}</Aside> : null}
-      {onOthers ? <Aside>Your plan has places for more people. You can also add them later, from Home.</Aside> : null}
-    </Step>
-  )
-}
-
-/**
- * The companies of the first letters. A name is struck through when the server says its letter has gone, and never
- * before: asked again while the screen stands open.
- */
-function useCompanies(enabled: boolean) {
-  const letters = useFirstLetters(enabled)
-  const { data } = useQuery({ queryKey: queryKeys.dashboard, queryFn: () => api.dashboard(), enabled: enabled && !!letters.data, refetchInterval: 10_000, refetchIntervalInBackground: false })
-  const struck = lettersGone(data?.requests, Date.now()).slice(0, 20)
-  const bright = [...new Set([...struck, ...(letters.data?.first ?? []).map((b) => brandName(b.name))])].slice(0, 20)
-  const scene: Scene = { kind: 'companies', bright, struck }
-  return { letters, scene }
 }
