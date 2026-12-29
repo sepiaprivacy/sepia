@@ -181,6 +181,8 @@ that need it.
   (operator only, docs/deploy.md "When something is wrong" and "Restore a backup")
 - `apps/api`: `pnpm --filter @sepia/api store-check` (operator only: reads the RevenueCat project and asks our webhook, docs/billing.md
   "The way to live"); `pnpm --filter @sepia/api local-stack --store` (a stand-in for RevenueCat, apps/app/storekit/README.md)
+- `apps/api`: `pnpm --filter @sepia/api app-scenes [folder] [scene …]` (developers: builds a made-up account for every state of the signed-in app on a local
+  Postgres and writes what the API answers to `apps/app/src/api/scenes`, for the app's mock. Run it after changing a sentence or a shape there)
 - `apps/api`: `pnpm --filter @sepia/api review key|status|reset` (operator only: the store reviewers' demo account)
 - `deploy/backup`: `backup.sh`, `restore.sh <s3://… | file>`, `restore-drill.sh`; `scripts/restore-drill.sh` runs the drill locally,
   `scripts/check-compose.sh` checks the compose files keep secrets from the browser
@@ -204,6 +206,8 @@ that need it.
   fact (CONTRIBUTING.md), and say in the description which contract changed.
 - Letters are only ever produced by `@sepia/core` `letter()`. Models never write legal text.
 - Never upload or request identity documents. Never open links from mail unless `core.linkAllowed()` says so.
+- A sentence the API writes for the signed-in app (`news.ts`, `asks.ts`, `stories.ts`, `information.ts`) holds no date, and claims a page is gone only with the look that showed
+  it. `signed-in-scenes.test.ts` reads them all in every state.
 - Every action that changes a request goes through `core.transition()` and writes an `events` row. A transition that
   sends a letter is carried out with `applyTransition()`, so a failed send is never recorded as sent.
 - A law row in `packages/core/src/laws.ts` is `verified: true` only when a lawyer checked it (`verifiedBy`,

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import { View } from 'react-native'
 import { Redirect, router, useLocalSearchParams } from 'expo-router'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
@@ -22,7 +22,6 @@ import { haptics } from '../src/lib/haptics'
 import { NATIVE } from '../src/lib/platform'
 import { NOT_FOR_SALE } from '../src/lib/words'
 import { memberFirstName, useProfile } from '../src/profile/ProfileProvider'
-import { useTheme } from '../src/theme/ThemeProvider'
 import { space } from '../src/theme/tokens'
 
 const errorText = (e: unknown) => (e instanceof Error ? e.message : e ? 'Something went wrong. Try again.' : null)
@@ -41,10 +40,9 @@ export default function People() {
   const h = q.data
   return (
     <Screen
-      width="column"
-      topInset={false}
-      title={h ? h.name : 'People on your plan'}
-      subtitle={h ? placesLine(h) : `One plan covers up to ${MAX_PEOPLE} people.`}
+      deep
+      title={h ? h.name : 'Add the people you want cleaned up too.'}
+      lead={h ? placesLine(h) : 'Each gets letters and searches of their own. Adults sign in for themselves. For children, and adults you care for, you do it.'}
       onRefresh={() => q.refetch()}
     >
       {q.error ? <ErrorState error={q.error} since={q.dataUpdatedAt} onRetry={() => void q.refetch()} /> : null}
@@ -74,7 +72,7 @@ function CreateHousehold({ autoFocus }: { autoFocus: boolean }) {
   const [touched, setTouched] = useState(false)
   // Your name may arrive after the screen does (a reload, a link): the suggestion waits for it, and never overwrites.
   useEffect(() => {
-    if (last && !touched) setName(`The ${last} household`)
+    if (last && !touched) setName(`The ${last} family`)
   }, [last, touched])
   const create = useMutation({
     mutationFn: () => api.createHousehold({ name: name.trim() }),
@@ -90,8 +88,7 @@ function CreateHousehold({ autoFocus }: { autoFocus: boolean }) {
   const needsPlaces = !beta && (b.status?.people ?? 0) < 2
   return (
     <>
-      <Section title="One plan, several people">
-        <Text tone="muted">Each person gets their own agent, mailbox and letters. Adults join with their own login; children and people you care for are managed by you.</Text>
+      <View style={{ gap: 14 }}>
         {needsPlaces ? (
           <>
             <Text tone="muted">
@@ -107,30 +104,42 @@ function CreateHousehold({ autoFocus }: { autoFocus: boolean }) {
           </>
         ) : (
           <>
-            <Field label="Household name" value={name} onChangeText={(v) => (setTouched(true), setName(v))} placeholder="The Rivera household" autoFocus={autoFocus} maxLength={80} onSubmitEditing={() => valid && create.mutate()} error={errorText(create.error)} />
-            <Button label="Create household" disabled={!valid} loading={create.isPending} onPress={() => create.mutate()} style={{ alignSelf: 'flex-start' }} />
-            <Text variant="caption" tone="muted">
+            <Field label="A name for all of you" value={name} onChangeText={(v) => (setTouched(true), setName(v))} placeholder="The Rivera family" autoFocus={autoFocus} maxLength={80} onSubmitEditing={() => valid && create.mutate()} error={errorText(create.error)} />
+            <Button label="Go on" disabled={!valid} loading={create.isPending} onPress={() => create.mutate()} style={{ alignSelf: 'flex-start' }} />
+            <Text variant="small" tone="muted">
               {beta ? `One plan covers up to ${MAX_PEOPLE} people. It is free while we're in beta.` : `Your plan covers ${b.status!.people} people, you included.`}
             </Text>
           </>
         )}
-      </Section>
+      </View>
       <Section title="What the others can see">
-        <Text tone="muted" variant="callout">
-          The owner and admins see each adult's name and progress totals: how many companies were written to and how many requests are closed. Never letters, replies, emails or tasks.
+        <Text tone="muted" variant="small">
+          Whoever holds the plan sees each adult's name, how many companies were written to and how many have ended. Never letters, replies, emails or questions.
         </Text>
-        <Text tone="muted" variant="callout">
-          Other members see only who is in the household, not names. You open a dependent's full profile only if you manage them.
+        <Text tone="muted" variant="small">
+          The others see how many people there are, not their names. Only you open the pages of somebody you look after.
         </Text>
       </Section>
     </>
   )
 }
 
+/** A form that waits until somebody wants it. */
+function Fold({ label, why, children }: { label: string; why: string; children: ReactNode }) {
+  const [open, setOpen] = useState(false)
+  return (
+    <View style={{ gap: 14 }}>
+      <Rows>
+        <Row role="button" label={label} detail={why} value={open ? 'Close' : 'Add'} accessibilityLabel={`${label}. ${why}`} onPress={() => setOpen(!open)} />
+      </Rows>
+      {open ? children : null}
+    </View>
+  )
+}
+
 function HouseholdView({ h }: { h: Household }) {
   const qc = useQueryClient()
   const confirm = useConfirm()
-  const { c } = useTheme()
   const { canAdminister, meMember, activeId, switchTo } = useProfile()
   const [error, setError] = useState<string | null>(null)
   const full = h.members.length >= h.seats
@@ -184,12 +193,12 @@ function HouseholdView({ h }: { h: Household }) {
         : m.kind === 'dependent'
           ? await confirm({
               title: `Remove ${who}?`,
-              message: `${who} leaves the household and their agent stops: no new letters, and mail to their Sepia mailbox is no longer stored. Their data is kept for ${REMOVED_DEPENDENT_DAYS} days, during which you can restore them or delete the data for good from this screen. After that it is deleted automatically.`,
+              message: `${who} leaves your plan and the work for them stops: no new letters, and mail to their Sepia mailbox is no longer stored. Their data is kept for ${REMOVED_DEPENDENT_DAYS} days, during which you can restore them or delete the data for good from this screen. After that it is deleted automatically.`,
               confirmLabel: `Remove ${memberFirstName(m)}`,
               destructive: true,
             })
           : await confirm({
-              title: `Remove ${who} from the household?`,
+              title: `Remove ${who} from your plan?`,
               message: `${who} keeps their own account and data, and moves off your plan. They can still use Sepia on their own.`,
               confirmLabel: 'Remove',
               destructive: true,
@@ -219,9 +228,9 @@ function HouseholdView({ h }: { h: Household }) {
       return
     }
     const ok = await confirm({
-      title: owner ? 'Close the household?' : `Leave ${h.name}?`,
-      message: owner ? 'You are the only one left, so leaving closes the household. Your own profile and data stay with you.' : 'Your own profile and data stay with you. The household will no longer see your totals.',
-      confirmLabel: owner ? 'Close household' : 'Leave',
+      title: owner ? 'Close this group?' : `Leave ${h.name}?`,
+      message: owner ? 'You are the only one left, so leaving closes it. Your own profile and data stay with you.' : 'Your own profile and data stay with you. The others no longer see your totals.',
+      confirmLabel: owner ? 'Close it' : 'Leave',
       destructive: true,
     })
     if (ok) leave.mutate()
@@ -244,19 +253,19 @@ function HouseholdView({ h }: { h: Household }) {
       ) : meMember?.covered === false ? (
         <Notice tone="warn">The plan has no place for you right now. Nothing new is sent for you. The owner can add people to the plan, or you can choose a plan of your own under Plan in Settings.</Notice>
       ) : null}
-      <Section title="People" note="Other adults' letters, replies and emails are private to them. The owner and admins see their totals only.">
+      <Section title="People" note="Other adults' letters, replies and emails are private to them. Whoever holds the plan sees their totals only.">
         <Rows>
           {active.map((m, i) => (
-            <MemberRow key={m.profileId} m={m} canAdminister={canAdminister} ownProfileReady={ownProfileReady} onRemove={() => void askRemove(m)} busy={remove.isPending && remove.variables?.profileId === m.profileId} last={i === active.length - 1} />
+            <MemberRow key={m.profileId} m={m} canAdminister={canAdminister} ownProfileReady={ownProfileReady} onRemove={() => void askRemove(m)} busy={remove.isPending && remove.variables?.profileId === m.profileId} />
           ))}
         </Rows>
       </Section>
 
       {invited.length ? (
-        <Section title="Pending invites" note="They join when they open the email, create their account and accept.">
+        <Section title="Invited" note="They join when they open the email, create their account and accept.">
           <Rows>
             {invited.map((m, i) => (
-              <View key={m.profileId} style={{ flexDirection: 'row', alignItems: 'center', gap: space.md, paddingVertical: space.md, borderBottomWidth: i === invited.length - 1 ? 0 : 1, borderBottomColor: c.line }}>
+              <View key={m.profileId} style={{ flexDirection: 'row', alignItems: 'center', gap: space.md, paddingVertical: space.md }}>
                 <MemberIdentity m={m} />
                 {canAdminister ? <Button label="Revoke" size="sm" variant="secondary" loading={remove.isPending && remove.variables?.profileId === m.profileId} onPress={() => void askRemove(m)} /> : null}
               </View>
@@ -269,7 +278,7 @@ function HouseholdView({ h }: { h: Household }) {
         <Section title="Removed, data still held" note={full ? 'Every place is taken, so nobody can be restored right now.' : undefined}>
           <Rows>
             {h.removed.map((r, i) => (
-              <Row key={r.profileId} label={r.name ?? 'A dependent'} detail={`Removed ${shortDate(r.removedAt)}. Their agent is stopped. Their data is deleted automatically on ${longDate(r.deleteAt)} unless you restore them or delete it sooner.`} last={i === h.removed!.length - 1}>
+              <Row key={r.profileId} label={r.name ?? 'Somebody you look after'} detail={`Removed ${shortDate(r.removedAt)}. Nothing more is done for them. Their data is deleted automatically on ${longDate(r.deleteAt)} unless you restore them or delete it sooner.`}>
                 <Actions>
                   <Button label="Restore" size="sm" variant="secondary" disabled={full} loading={restore.isPending && restore.variables === r.profileId} onPress={() => restore.mutate(r.profileId)} />
                   <Button label="Delete permanently" size="sm" variant="danger" onPress={() => router.push({ pathname: '/delete-account', params: { profile: r.profileId } })} />
@@ -281,39 +290,42 @@ function HouseholdView({ h }: { h: Household }) {
       ) : null}
 
       {!canAdminister ? (
-        <Notice>Only the owner or an admin can invite people or add dependents.</Notice>
+        <Notice>Only the owner or an admin can invite or add people.</Notice>
       ) : full ? (
         <Section title="Add someone">
           <Text tone="muted">
             {h.plan === 'free'
               ? 'No plan is on, so there is no place for anybody else.'
               : h.seats >= MAX_PEOPLE
-                ? `Every place is taken. ${MOST_PEOPLE} Remove someone to invite another adult or add a dependent.`
+                ? `Every place is taken. ${MOST_PEOPLE} Remove someone to invite another adult or add somebody you look after.`
                 : owner
                   ? b.byCode || b.shut || elsewhere
-                    ? `Every place on your plan is taken. ${elsewhere ? `${elsewhere} ` : ''}Remove someone to invite another adult or add a dependent.`
-                    : 'Every place on your plan is taken. Add a person to the plan, and then invite an adult or add a dependent here.'
+                    ? `Every place on your plan is taken. ${elsewhere ? `${elsewhere} ` : ''}Remove someone to invite another adult or add somebody you look after.`
+                    : 'Every place on your plan is taken. Add a person to the plan, and then invite an adult or add somebody you look after here.'
                   : 'Every place on the plan is taken. The owner can add people to it.'}
           </Text>
           {canAdd && !without.length ? <Button label={h.plan === 'free' ? 'See the plan' : 'Add a person to the plan'} onPress={() => toPlan(Math.max(h.members.length, h.seats) + (h.plan === 'free' ? 0 : 1))} style={{ alignSelf: 'flex-start' }} /> : null}
         </Section>
       ) : (
         <>
-          <InviteAdult onDone={apply} />
-          <AddDependent ownProfileReady={ownProfileReady} onDone={apply} />
+          <Fold label="Invite an adult" why="They sign in for themselves.">
+            <InviteAdult onDone={apply} />
+          </Fold>
+          <Fold label="Add somebody you look after" why="A child, or an adult you care for. You do it for them.">
+            <AddDependent ownProfileReady={ownProfileReady} onDone={apply} />
+          </Fold>
         </>
       )}
 
-      <Section title={owner ? 'Close the household' : 'Leave'}>
+      <Section title={owner ? 'Close this group' : 'Leave'}>
         <Text tone="muted">{owner ? 'As the owner, you can leave once everyone else has been removed.' : 'Leaving takes you off this plan. Your own profile and data stay with you.'}</Text>
-        <Button label={owner ? 'Leave and close household' : 'Leave household'} variant="danger" size="sm" loading={leave.isPending} onPress={() => void askLeave()} style={{ alignSelf: 'flex-start' }} />
+        <Button label={owner ? 'Leave and close it' : 'Leave'} variant="danger" size="sm" loading={leave.isPending} onPress={() => void askLeave()} style={{ alignSelf: 'flex-start' }} />
       </Section>
     </>
   )
 }
 
-function MemberRow({ m, canAdminister, ownProfileReady, onRemove, busy, last }: { m: HouseholdMember; canAdminister: boolean; ownProfileReady: boolean; onRemove: () => void; busy: boolean; last: boolean }) {
-  const { c } = useTheme()
+function MemberRow({ m, canAdminister, ownProfileReady, onRemove, busy }: { m: HouseholdMember; canAdminister: boolean; ownProfileReady: boolean; onRemove: () => void; busy: boolean }) {
   const { activeId, switchTo } = useProfile()
   const viewingThis = m.isMe ? !activeId : activeId === m.profileId
   const canOpen = m.canManage && !m.isMe && m.kind === 'dependent'
@@ -322,7 +334,7 @@ function MemberRow({ m, canAdminister, ownProfileReady, onRemove, busy, last }: 
     router.replace('/')
   }
   return (
-    <View style={{ paddingVertical: space.lg, gap: space.md, borderBottomWidth: last ? 0 : 1, borderBottomColor: c.line }}>
+    <View style={{ paddingVertical: space.lg, gap: space.md }}>
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: space.md, flexWrap: 'wrap' }}>
         <MemberIdentity m={m} />
         <View style={{ flexDirection: 'row', gap: space.sm }}>
@@ -340,10 +352,10 @@ function MemberRow({ m, canAdminister, ownProfileReady, onRemove, busy, last }: 
           {canAdminister && !m.isMe && m.role !== 'owner' ? <Button label="Remove" size="sm" variant="ghost" loading={busy} onPress={onRemove} accessibilityLabel={`Remove ${m.name ?? 'member'}`} /> : null}
         </View>
       </View>
-      {m.totals ? <TotalsLine totals={m.totals} who={m.isMe || m.canManage ? 'you' : 'them'} /> : !m.isMe && m.kind === 'adult' ? <Text variant="caption" tone="muted">Progress is private.</Text> : null}
+      {m.totals ? <TotalsLine totals={m.totals} who={m.isMe || m.canManage ? 'you' : 'them'} /> : !m.isMe && m.kind === 'adult' ? <Text variant="small" tone="muted">Progress is private.</Text> : null}
       {canOpen && m.relationship === 'managed_adult' && m.onboardingStep === 'done' ? <ShareLink m={m} /> : null}
       {canOpen && !ownProfileReady && m.onboardingStep !== 'done' ? (
-        <Text variant="caption">
+        <Text variant="small">
           Finish your own setup first: you sign {memberFirstName(m)}'s authorization with your own saved legal name.
         </Text>
       ) : null}
@@ -372,11 +384,11 @@ function ShareLink({ m }: { m: HouseholdMember }) {
   const valid = InviteInput.safeParse({ email: email.trim(), role: 'member' }).success
   return (
     <View style={{ gap: space.sm }}>
-      <Text variant="caption" tone="muted">
+      <Text variant="small" tone="muted">
         {first} has no login. Send {first} a private link to see what Sepia does in their name, and to stop it if they want.
       </Text>
       {sentTo ? (
-        <Text variant="caption" aria-live="polite">
+        <Text variant="small" aria-live="polite">
           Link sent to {sentTo}. It works for 90 days.
         </Text>
       ) : null}
@@ -410,28 +422,28 @@ function InviteAdult({ onDone }: { onDone: (h: Household) => void }) {
   })
   const valid = InviteInput.safeParse({ email: email.trim(), role }).success
   return (
-    <Section title="Invite an adult" note="They get an email, create their own account and sign their own authorization. You'll see their totals only.">
+    <Section title="" note="They get an email, create their own account and sign their own authorization. You'll see their totals only.">
       <Field label="Their email" value={email} onChangeText={setEmail} placeholder="name@example.com" keyboardType="email-address" autoCapitalize="none" autoComplete="off" autoCorrect={false} error={errorText(invite.error)} />
       <Disclosure field="inviteEmail" />
       <View style={{ gap: 6 }}>
-        <Text variant="micro" tone="muted">
-          Role
+        <Text variant="small" tone="muted">
+          What they can do
         </Text>
         <Segmented
-          label="Role"
+          label="What they can do"
           value={role}
           onChange={setRole}
           options={[
-            { id: 'member', label: 'Member' },
-            { id: 'admin', label: 'Admin' },
+            { id: 'member', label: 'Only their own' },
+            { id: 'admin', label: 'Also adds people' },
           ]}
         />
-        <Text variant="caption" tone="muted">
-          {role === 'admin' ? 'Admins can invite people and manage dependents.' : 'Members have their own agent and can leave at any time.'}
+        <Text variant="small" tone="muted">
+          {role === 'admin' ? 'They can invite people, and add those they look after.' : 'They see and do only what is theirs, and can leave at any time.'}
         </Text>
       </View>
       {sentTo ? (
-        <Text variant="callout" aria-live="polite">
+        <Text variant="small" aria-live="polite">
           Invite sent to {sentTo}.
         </Text>
       ) : null}
@@ -461,12 +473,12 @@ function AddDependent({ ownProfileReady, onDone }: { ownProfileReady: boolean; o
   const valid = attest && words.length >= 2 && DependentInput.safeParse({ legalName: legalName.trim(), relationship, attest: true, statementVersion: ATTESTATION_VERSION }).success
   const statement = ATTESTATION_TEXT[relationship]
   return (
-    <Section title="Add a dependent" note="A child, or an adult you care for who doesn't have their own login. You manage their profile and sign for them.">
-      {!ownProfileReady ? <Notice tone="warn">Finish setting up your own profile first. You sign a dependent's authorization with your own saved legal name.</Notice> : null}
+    <Section title="" note="A child, or an adult you care for who doesn't have their own login. You manage their profile and sign for them.">
+      {!ownProfileReady ? <Notice tone="warn">Finish setting up your own profile first. You sign for them with your own saved legal name.</Notice> : null}
       <Field label="Their full legal name" value={legalName} onChangeText={setLegalName} placeholder="e.g. Maya Grace Rivera" autoCapitalize="words" autoCorrect={false} autoComplete="off" maxLength={120} error={errorText(add.error)} />
       <Disclosure field="legalName" />
       <View style={{ gap: 6 }}>
-        <Text variant="micro" tone="muted">
+        <Text variant="small" tone="muted">
           Relationship
         </Text>
         <Segmented
@@ -480,12 +492,12 @@ function AddDependent({ ownProfileReady, onDone }: { ownProfileReady: boolean; o
         />
       </View>
       <Checkbox checked={attest} onChange={setAttest} label="Legal confirmation">
-        <Text variant="callout">{statement}</Text>
+        <Text variant="small">{statement}</Text>
       </Checkbox>
-      <Button label="Add dependent" disabled={!valid || !ownProfileReady} loading={add.isPending} onPress={() => add.mutate()} style={{ alignSelf: 'flex-start' }} />
+      <Button label="Add them" disabled={!valid || !ownProfileReady} loading={add.isPending} onPress={() => add.mutate()} style={{ alignSelf: 'flex-start' }} />
       {/* On a phone the list of people is far above this button. */}
       {NATIVE && added && !legalName ? (
-        <Text variant="callout" accessibilityLiveRegion="polite">
+        <Text variant="small" accessibilityLiveRegion="polite">
           {added} is added. Go to the top of this page and choose “Set up” beside the name.
         </Text>
       ) : null}

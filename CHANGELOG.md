@@ -9,6 +9,9 @@ How to update: [docs/self-host.md](docs/self-host.md#updating).
 
 ### Added
 
+- **What's new, reports, your information and the questions that would help**, for the signed-in app: `GET /api/news`, `/api/asks`, `/api/reports`, `/api/searches/:id`,
+  `/api/requests/:ref/report`, `/api/people-search/listings/:id/story` and `/api/information`. Each search and each request has a report with its proof, and each report comes as one
+  file to keep. The database gets three small tables by itself. Older apps keep working. [docs/customer-updates.md](docs/customer-updates.md#whats-new).
 - **The investigator** (`INVESTIGATOR=off|shadow|on`, off by default): a model leads a person's search step by step, from what was found so
   far, and says why for every step. It sees ids and gaps, never the person's details. Code checks every step and decides who a listing is.
   A second model run checks saved pages without seeing the first one's opinion. When the model is down or its money is used up, the
@@ -157,6 +160,9 @@ How to update: [docs/self-host.md](docs/self-host.md#updating).
 
 ### Changed
 
+- **The signed-in app is new.** Home says in one sentence where you are listed and how much is gone, names the sites, and asks at most one thing. Reports has every search and every
+  request with its proof, as a file to keep. Your information shows each thing you gave or did not, who gets to see it, and lets you change or remove it in place. What's new, at the
+  top of every page, is the one list of news. Setup has three screens fewer at its end. Nothing is asked twice, and old links lead to the new pages.
 - **Fewer listings are called yours without asking.** This also holds with the investigator off. A name that our lists do not know now needs as much proof as a
   common one, and an email address or a phone number alone proves less than before. Such a listing is now a question, "Is this you?". The next search
   judges the listings you have not answered about in this way too.

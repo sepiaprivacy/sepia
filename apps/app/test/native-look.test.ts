@@ -13,7 +13,6 @@ vi.mock('react-native', () => ({
 vi.mock('../src/lib/storage', () => ({ kv: {} }))
 
 const { spoken } = await import('../src/lib/speak')
-const { relative } = await import('../src/lib/format')
 const { profileOf } = await import('../src/lib/alert-target')
 const { FIELD_ROOM, revealBy } = await import('../src/lib/keyboard')
 
@@ -30,13 +29,6 @@ describe('VoiceOver reads words, not what is drawn', () => {
     expect(spoken('411.com, req-3a1f000d')).toBe('411.com, req-3a1f000d')
     expect(spoken('SEPIA-7d2h')).toBe('SEPIA-7d2h')
   })
-})
-
-it('says an hour and a day, never 60 minutes or 24 hours', () => {
-  const now = 1_800_000_000_000
-  expect(relative(now + 59.7 * 60_000, now)).toBe('in 1h')
-  expect(relative(now + 59.4 * 60_000, now)).toBe('in 59m')
-  expect(relative(now - 23.8 * 3_600_000, now)).toBe('1d ago')
 })
 
 describe('an alert opens the card of whoever it is about', () => {
@@ -92,7 +84,7 @@ describe('the question about alerts', () => {
   it('comes after the first letters are approved, and never to somebody who keeps the audit only', async () => {
     const { stepsFor } = await import('../src/onboarding/state')
     const steps = stepsFor('self')
-    expect(steps.indexOf('notifications')).toBe(steps.indexOf('approve') + 1)
+    expect(steps.indexOf('notifications')).toBe(steps.indexOf('letter') + 1)
     expect(stepsFor('self', true)).not.toContain('notifications')
     expect(stepsFor('dependent')).not.toContain('notifications')
   })

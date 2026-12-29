@@ -58,7 +58,7 @@ describe.skipIf(!DATABASE_URL)('cases (Postgres)', () => {
   })
   beforeEach(async () => {
     clock = Date.now()
-    await db.$client`truncate customers, case_submissions, case_intents, case_fact_links, case_facts, people_search_listings, people_search_attempts, people_search_opt_outs, tasks, messages, form_runs restart identity`
+    await db.$client`truncate customers, case_submissions, case_intents, case_fact_links, case_facts, people_search_listings, people_search_sightings, people_search_attempts, people_search_opt_outs, tasks, messages, form_runs restart identity`
   })
 
   let n = 0

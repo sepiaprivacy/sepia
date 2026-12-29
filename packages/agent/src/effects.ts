@@ -72,8 +72,8 @@ export const VOUCH_OPTIONS = ['It is genuine', 'Ignore it']
 
 const TASK_TEXT: Record<'unclear_reply' | 'form_blocked', (b: Broker) => { title: string; body: string; options: string[] }> = {
   unclear_reply: (b) => ({
-    title: `${b.name} sent a reply your agent could not sort`,
-    body: `You can read it on the request page. If it says your data is deleted, say so and the request closes. Otherwise your agent keeps asking them, or you can skip this broker.`,
+    title: `We could not tell what ${b.name} means. Can you?`,
+    body: `It answered your request, and the words can be read in more than one way. Read them, then say what they mean.`,
     options: UNCLEAR_OPTIONS,
   }),
   form_blocked: (b) => ({ title: `${b.name}'s web form needs you`, body: '', options: ['I submitted it myself', 'Skip this broker'] }),

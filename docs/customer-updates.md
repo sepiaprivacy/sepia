@@ -170,16 +170,16 @@ week, also what a note already told in it.
 
 ## In the app
 
-**Progress** is a tab, in the place of Activity: what needs the person, a heading written from today's numbers (never from the last
-message, whose "this week" is over), the drawing with its key (each number opens the companies it
-counted), what is new since they were last there, proof, the dates ahead, what did not work, the reports and every message in
-full. The log of every step is one tap further (`/activity`). `/report/ninety_days` and `/report/year` have two copies, "mine, with
-names" and "to show somebody", and a browser saves either as a PDF. Settings has the pace, discreet emails and the two kinds of
-alert; the last step of setup asks how often too. The screens are in `apps/app/app/(tabs)/progress.tsx` and `apps/app/src/updates`.
+**What's new** (`/whats-new`, at the top right of every place) is the one list of news: what happened since they last looked, each with its day, its
+proof and, where it is true, the email or alert that told it; then what they have seen, by month; and what comes next. `/progress` and `/activity`,
+which emails and alerts use, lead there. Home says today's numbers (never those of the last message, whose "this week" is over).
+`/report/ninety_days` and `/report/year` are in Reports, in two copies, "mine, with names" and "to show somebody", and a browser saves either
+as a PDF. Every message is kept in full (`/messages`, `/update/:id`). Settings has the pace, discreet emails and the two kinds of alert; the last
+step of setup says how often and leads to the choice. The drawing is in the emails only. The screens are in `apps/app/app` and `apps/app/src/updates`.
 
 `GET /api/progress` is the whole progress page: the counts and the drawing, one entry per company, what is new since the
 page was last read, proof with results first and letters last (a letter, a reply with the sentence we rely on, a form, a page before it was gone),
-the dates ahead, what did not work, and every message. `POST /api/progress/seen` marks it read.
+the dates ahead, what did not work, and every message.
 `GET /api/progress/updates/:id` is one message in full. `GET /api/progress/report/ninety_days` and `/year` are the reports:
 `message` alone is the copy to show somebody (numbers only); `confirmations` and `pages` add the company names for the
 person's own copy. The types are in `packages/contracts` under "Progress".
@@ -189,6 +189,54 @@ is never reachable (`apps/api/src/tenancy.ts`).
 
 The app reports its time zone with `GET /api/me?tz=America/Denver`. Until it does, the main zone of the person's state or
 country is used.
+
+### What's new
+
+`GET /api/news` is the list of everything that happened for the open profile, newest first: a page gone or back, what a company
+answered, an ID we refused, letters, removals asked for, searches, questions, what did not work, and what stood still on our side.
+`apps/api/src/news.ts` makes it from the same record as the emails, so the two agree.
+
+- Things of one kind on one day are one item, with everything it stands for in `about`. Letters and answers that are new are one for the whole
+  time since the marker (`from` is the oldest in it, `at` the newest); once read they stand by their day. What came after the reader's marker is kept apart from
+  what was read, so nothing that was read turns new again. Pages and companies never share a number.
+- The marker is kept for each login *and* profile (`news_reads`): two people who manage one parent do not mark it for each other.
+  `POST /api/progress/seen` takes `{ upTo }`, the newest item that was on screen. It never moves back.
+- `email` names the message that told an item. It is there only when that message was sent, to this login, and told all of it
+  (`customer_updates.told`). A message that was only kept in the app is not an email. `alerted`: an alert about it went to a phone.
+- A sentence holds no date and no day's name. The time stands beside it, and the app says the day.
+
+### Questions in the app
+
+`GET /api/asks` is what would help most right now, strongest first (`apps/api/src/asks.ts`): what the work cannot go on without, pages that wait
+for a yes, a detail a site insists on, pages that may be theirs (grouped by the place we do not know), cards, gaps in the details, and what can
+wait. Each says why, from what was really found, and what the answer changes. Where nothing found speaks for a question, it is not
+asked. The one exception is another name, which no search can show us by itself.
+
+- "Not now" is a month and "Do not ask again", offered after it, is for good (`ask_dismissals`). Nothing put away comes back early or is emailed.
+  `put` lists what is put away, and each can be asked again (`POST /api/asks/recall`). What the
+  work cannot go on without cannot be put away. A key holds a kind and a keyed hash, never a name or a city.
+- An answer about pages (`POST /api/asks/answer`) names the pages that were on screen and holds for exactly those. If the question has changed
+  since, it is refused and nothing happens.
+
+### Reports, and files to keep
+
+`GET /api/reports` lists them: every search, every page we work on (`askedAt` is null until a site was asked), every company. Each company is in exactly
+one part, so the parts add up to the list. How many still have time to answer is one number everywhere: `stillInTime` in `packages/contracts`. One of each opens as a report: `GET /api/searches/:id`, `GET /api/people-search/listings/:id/story`,
+`GET /api/requests/:ref/report`. They are dated steps with the thing itself behind each one: the letter, the reply with the words we rely on
+marked, the form as sent, the page as we saw it. No step is filled in between.
+
+A search keeps which pages it showed that day (`people_search_sightings`), so its report does not change when later ones run. "Gone" is
+of today. A page that turned out to be somebody else's leaves no trace in it but the name of the site.
+
+With `/file` behind the address, each comes as one web page to keep: words, letters in full and pictures inside it, no script, nothing
+fetched, with the sha256 of each picture beside it. It is always a download. Print it for a PDF. At most 30 MB of pictures go into one.
+
+### Your information
+
+`GET /api/information` shows each thing we know about somebody, given or missing, by who gets to see it. The registry of personal fields
+(`packages/core/src/fields.ts`) decides that, not the page. An address that is in no letter stands under "No company and no site sees this". `POST
+/api/information/trail` counts who has had one item so far, from the letters, forms and searches themselves, and brings the last letter
+with the words marked. `POST /api/information/remove` takes exactly one item away. The name and the sign-in address stay.
 
 ## Where the code is
 
@@ -202,12 +250,15 @@ country is used.
 | `account-words.ts` | Every sentence of account email: signing in, invitations, security, plans, goodbye |
 | `notice-samples.ts` | Every email with made-up numbers and people |
 | `notice-story.ts` | The made-up customer behind them, moved through a year by the real state machine and the real decisions |
-| `progress.ts` | The page, the reports, the stop link |
+| `progress.ts` | The page, the 90-day and yearly reports, the stop link |
+| `news.ts`, `asks.ts`, `information.ts` | What's new, the questions that would help, your information |
+| `searches.ts`, `stories.ts`, `report-file.ts` | The report of a search, of a page and of a company, and each as a file |
+| `pages.ts`, `voice.ts` | Where a page stands today, and whom a sentence is about: one reading for all of the above |
 | `time-zone.ts` | Whose morning it is |
 | `push.ts` | The fixed sentences of the alerts, and Expo |
 
 The job is `updates-tick`, every ten minutes. Tests: `updates-rules.test.ts` and `updates-email.test.ts` (no
-database), `updates.test.ts`, `packages/brand/test/list-globe.test.ts` and `apps/app/test/updates.test.ts`.
+database), `updates.test.ts`, `signed-in.test.ts`, `signed-in-scenes.test.ts` (every state of the app as a made-up account), `packages/brand/test/list-globe.test.ts` and `apps/app/test/updates.test.ts`.
 
 To add a message: count it in `notice-facts.ts` from something that really exists, write it in `notice-words.ts`, decide its
 moment and its key in `notices.ts` `dueNow`, add a sample (from the one customer in `notice-story.ts`), and test when it comes, that it comes once, and that it stays
@@ -227,7 +278,7 @@ None of these sends to a customer or marks anything as told.
 ## Switching it on
 
 `CUSTOMER_UPDATES` is off in cloud until the operator turns it on. While it is off only "needs you" is written, as before. The app says
-so: `Me.notifications.updates` is false for whoever gets no updates, and then setup, Settings and the Progress page offer no pace and
+so: `Me.notifications.updates` is false for whoever gets no updates, and then setup, Settings and What's new offer no pace and
 promise no email but that one. `UPDATES_ALLOW` turns both on for single addresses. Whoever has had the app open since is not told that their
 audit or first letters are "ready" half a day later or more.
 

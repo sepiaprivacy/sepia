@@ -10,7 +10,7 @@
 // - A page is gone only with proof on file: the event that is written when its page was read and no longer showed the
 //   person. A listing that was settled without that (its site was switched off) is neither up nor gone, and not counted.
 
-import type { PageMarks, ProgressStanding, Task, UpdateLine } from '@sepia/contracts'
+import { stillInTime, type PageMarks, type ProgressStanding, type Task, type UpdateLine } from '@sepia/contracts'
 import { STUCK_FOR_GOOD, type ReplyKind } from '@sepia/core'
 import { isHidden, type ListingRecord, type ProgressRecord, type ToldOfProfile } from '@sepia/db'
 import { addDays, localTime } from './time-zone.ts'
@@ -265,7 +265,7 @@ export function newsLines(n: News, who: 'you' | 'them', detail = false): UpdateL
 }
 
 /** Open requests whose first date has not come yet. */
-export const inTime = (s: ProgressStanding): number => s.waiting + s.overdue - s.passed
+export const inTime = stillInTime
 
 /** Companies that let the date pass, and what they have from us since. `next`: is a letter to the rest really coming? */
 export function passedLine(s: ProgressStanding, next: boolean): UpdateLine[] {

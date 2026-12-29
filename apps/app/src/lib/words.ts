@@ -1,70 +1,26 @@
 // What the screens say, worked out apart from how it is drawn, so it can be tested: who a sentence is about, which
 // numbers go together, and what is still true about a listing.
 
-import { LISTING_ANSWERS, type BillingStatus, type Dashboard, type HouseholdMember, type PeopleSearchReport, type RequestRow, type SearchHintsInput, type Task } from '@sepia/contracts'
+import { LISTING_ANSWERS, type BillingStatus, type FirstLetters, type HouseholdMember, type SearchHintsInput } from '@sepia/contracts'
 import { boughtLine } from '../billing/offer'
-import { longDate, relative } from './format'
+import { longDate } from './format'
 
 /** The label on a card's button. A dependent's card is read by the adult who manages them, and must not say "me". */
 export function optionLabel(option: string, name: string | null): string {
+  // The answer itself is a fixed word the server knows. People read "company".
+  if (option === 'Skip this broker') return 'Stop writing to this company'
   if (!name) return option
   if (option === LISTING_ANSWERS.yes) return `Yes, that's ${name}`
   if (option === LISTING_ANSWERS.no) return `Not ${name}`
   return option
 }
 
-/**
- * Under the number of open cards. The bar next to it counts companies. Not every card is about one, and two cards can
- * be about the same one, so the two numbers differ: say how. Counted from the cards themselves.
- */
-export function needsYouNote(tasks: readonly Pick<Task, 'ref'>[]): string {
-  const n = tasks.length
-  const refs = tasks.flatMap((t) => (t.ref ? [t.ref] : []))
-  const companies = new Set(refs).size
-  if (!n) return 'nothing right now'
-  if (!refs.length) return n === 1 ? 'see the question below' : 'see the questions below'
-  if (refs.length < n) return `questions below: ${refs.length} about a company, ${n - refs.length} about something else`
-  if (companies < n) return `questions below, about ${companies} ${companies === 1 ? 'company' : 'companies'}`
-  return n === 1 ? 'one company, question below' : 'one company each, questions below'
-}
+/** "This was not me", for a page we asked about unasked: what follows, said before it is done. Nothing can call a sent request back. */
+export const notMeAsk = (name: string | null) => ({ title: `Not ${name ?? 'you'}?`, message: 'We stop, and erase what we kept of this page. A request that already went out cannot be called back.', confirmLabel: `It is not ${name ?? 'me'}`, destructive: true })
+export const NOT_ME_DONE = 'We stopped, and erased what we kept of this page.'
 
 /** Who a plan is for, in the site's words. */
 export const forWhom = (p: { people: string }) => (p.people === 'You' ? 'For one person' : p.people)
-
-const ORDER: Record<RequestRow['group'], number> = { needs_you: 0, stuck: 1, working: 2, waiting: 3, removed: 4, closed: 5, queued: 6, off: 7 }
-
-/** Requests with something to see first: hundreds that are only queued must not hide the ones that were sent. */
-export function byInterest(rows: readonly RequestRow[]): RequestRow[] {
-  return [...rows].sort((a, b) => Number(b.overdue) - Number(a.overdue) || ORDER[a.group] - ORDER[b.group])
-}
-
-/** How many companies are on the list and how many were written to. Nothing is a letter before it is sent. */
-export function requestsLine(rows: readonly RequestRow[]): string {
-  const sent = rows.filter((r) => r.sentAt != null).length
-  return `${rows.length.toLocaleString('en-US')} ${rows.length === 1 ? 'company' : 'companies'}, ${sent ? `${sent.toLocaleString('en-US')} written to so far` : 'none written to yet'}`
-}
-
-/** Listings that may be them, shown before "Show more". They come strongest first from the API. */
-export const MAYBES_FIRST = 3
-
-/** Unanswered guesses, over every site, from which on the report asks for more details first. */
-const MANY_MAYBES = 8
-
-/**
- * Many people share the name, so the list of guesses is long: say what would shorten it. Null when there are few. Only
- * what the matching really does is promised: a birth year rules listings out, the other details move the right ones up.
- */
-export function tooManyMaybes(d: Pick<PeopleSearchReport, 'sites'>, hints: SearchHintsInput | undefined, name: string | null): string | null {
-  const n = d.sites.flatMap((s) => s.listings).filter((l) => l.status === 'found' && l.verdict === 'possible').length
-  if (n < MANY_MAYBES) return null
-  const [you, your] = name ? [name, `${name}'s`] : ['you', 'your']
-  const year = hints?.birthYear || hints?.birthDate ? null : `${your} birth year, which rules out people of another age`
-  const rest = [hints?.pastCities?.length ? null : 'past cities', hints?.relatives?.length ? null : 'relatives', hints?.phones?.length ? null : 'phone numbers'].filter((x): x is string => !!x)
-  const others = rest.length ? `${rest.length > 1 ? `${rest.slice(0, -1).join(', ')} or ${rest.at(-1)}` : rest[0]}, which move the listings that fit to the top` : null
-  const start = `${n} listings could be ${you}. Many people share this name, and the strongest come first.`
-  if (!year && !others) return `${start} You gave every detail that helps, so what is left needs a look from you.`
-  return `${start} To narrow it down, add ${[year, others].filter(Boolean).join('. You can also add ')}.`
-}
 
 /** Where a plan is offered while there is no store: the one line about it, everywhere the same (the site says it too). */
 export const NOT_FOR_SALE = 'Plans cannot be bought yet. A code unlocks removal, free, for a set time.'
@@ -80,13 +36,13 @@ export const codePlanLine = (s: Pick<BillingStatus, 'expiresAt' | 'bought'>, nam
   `Free until ${longDate(s.expiresAt)}${named ? ', from your code' : ''}. ${s.bought ? boughtLine(s.bought) : 'It ends on that day. It does not renew, and nothing is charged.'}`
 
 /**
- * On Home while the operator holds all letters. The one place that explains it; other screens only promise nothing.
- * `sent`: something of this person's went out before the hold.
+ * On Home while the operator holds all letters, under the sentence that says they wait. The one place that explains it; other screens only
+ * promise nothing. `sent`: something of this person's went out before the hold.
  */
 export const lettersHeld = (sent: boolean): string =>
   sent
-    ? 'Letters are on hold right now. What was already sent stays as it is. The rest is queued and goes out by itself: there is nothing you need to do.'
-    : 'Letters have not started yet. Nothing has been sent in your name. Yours are queued, and they start by themselves: there is nothing you need to do.'
+    ? 'What was already sent stays as it is. The rest goes out by itself: there is nothing you need to do.'
+    : 'Letters have not started yet, and nothing has been sent in your name. Yours start by themselves: there is nothing you need to do.'
 
 /** What stands between a person and removal right now, as the sentences below need it (useStanding). */
 export interface Standing {
@@ -102,38 +58,21 @@ export interface Standing {
 export function agentStanding(s: Standing & { setUp: boolean; stopped: boolean; revoked: boolean; paused: boolean; /** Letters went out before. */ sent: boolean }, name: string | null): { label: string; detail: string } {
   if (s.stopped) return { label: `Stopped by ${name ?? 'them'}`, detail: `Nothing is sent or searched until ${name ?? 'they'} ${name ? 'allows' : 'allow'} it again, from the private link Sepia emailed them.` }
   if (s.revoked) return { label: 'Stopped: authorization withdrawn', detail: 'Nothing is sent or searched until a new authorization is signed.' }
-  if (s.setUp && s.paused) return { label: 'Paused', detail: 'No letters, replies or forms until you resume. Brokers may still answer what was sent.' }
-  if (s.noPlan) return { label: 'No plan', detail: s.sent ? 'Nothing new is sent. What brokers answer is still filed.' : 'Nothing is sent. The free audit searches and shows what it finds.' }
+  if (s.setUp && s.paused) return { label: 'Paused', detail: 'No letters, replies or forms until you resume. Companies may still answer what was sent.' }
+  if (s.noPlan) return { label: 'No plan', detail: s.sent ? 'Nothing new is sent. What companies answer is still read and kept.' : 'Nothing is sent. The free audit searches and shows what it finds.' }
   if (!s.setUp) return { label: 'Not set up yet', detail: `Starts when you finish setup and approve ${name ? 'the' : 'your'} first letters.` }
   if (s.held && s.lettersOnly) return { label: 'Working', detail: 'New letters wait their turn. Replies, forms and opt-outs go on.' }
   if (s.held) return s.sent ? { label: 'On hold', detail: 'Letters are on hold. The rest goes out by itself.' } : { label: 'Ready', detail: 'Letters have not started yet. They start by themselves.' }
   return { label: 'Working', detail: 'Sends letters, reads replies and follows up.' }
 }
 
-/** Beside the title on Home and Activity. A next check is named only when it will do something. Never "idle" to somebody whose plan is on. */
-export function agentLine(agent: Pick<Dashboard['agent'], 'status' | 'nextRunAt' | 'held'>, s: Pick<Standing, 'noPlan'>): string {
-  if (agent.status === 'paused') return 'Agent paused'
-  if (agent.status === 'working') return 'Agent working…'
-  if (s.noPlan) return 'Agent idle'
-  if (agent.held) return 'Letters on hold'
-  return agent.nextRunAt ? `Next check ${relative(agent.nextRunAt)}` : 'Nothing due right now'
-}
-
-/** On a request that has not gone out yet. */
-export const queuedLine = (s: Standing): string => (s.noPlan ? 'Written. It goes out once you have a plan.' : s.held ? 'Written and waiting its turn.' : 'Written and waiting its turn. Letters go out in daily batches.')
-
-/** Under the question "Is this you?": what a yes and a no lead to (search mode "approve"). */
-export function listingsNote(s: Standing, name: string | null): string {
-  const no = `Not ${name ?? 'me'}: we delete our copy and do not ask about it again.`
-  if (s.noPlan) return `Yes: nothing is sent until ${name ?? 'you'} ${name ? 'has' : 'have'} a plan. ${no}`
-  return `Yes: we ask the site to remove it${s.held && !s.lettersOnly ? ' once letters start' : ''}. ${no}`
-}
-
-/** The heading of the approval screen, in its two lines. While letters are held nothing is about to be sent. */
-export function approveTitle(first: string | null, dependent: string | null, held: boolean): [title: string, quiet: string] {
-  if (dependent) return [held ? 'Approve' : 'Ready to send', `${dependent}'s first letters?`]
-  if (held) return first ? [`${first}, approve`, 'the first letters?'] : ['Approve', 'the first letters?']
-  return [first ? `${first}, ready` : 'Ready', 'to send the first letters?']
+/** Over the button that approves the letters: how many go when, and what else the yes starts. */
+export function firstLettersSaid(d: Pick<FirstLetters, 'perDay' | 'byEmail' | 'byForm' | 'optOuts'>, name: string | null): string {
+  return [
+    `Up to ${d.perDay} a day, until all ${d.byEmail.toLocaleString('en-US')} companies that take requests by email have heard from ${name ?? 'you'}.`,
+    d.byForm ? `Another ${d.byForm.toLocaleString('en-US')} only take a web form: we fill in a few a day.` : '',
+    d.optOuts ? `This also asks for the ${d.optOuts === 1 ? 'page' : `${d.optOuts} pages`} you said ${d.optOuts === 1 ? 'is' : 'are'} you to come down.` : '',
+  ].filter(Boolean).join(' ')
 }
 
 /** What the updates are for an account that only has the audit, in Settings. */
@@ -161,17 +100,6 @@ export function auditConfirmedNote(site: { manualOptOut: boolean; optOutUrl: str
   return `${start} Sepia asks the site to remove it once you turn on removal and approve.${site.optOutUrl ? ' You can also ask the site yourself.' : ''}`
 }
 
-/** On the Progress page of somebody nothing was sent for yet: what the finished search found, and what to do about it. null: none has finished. */
-export function searchedLine(d: Pick<PeopleSearchReport, 'scan' | 'totals' | 'sites'>, name: string | null): string | null {
-  if (d.scan?.status !== 'done') return null
-  const read = d.totals.found + d.totals.possible + d.totals.notFound + d.sites.filter((s) => s.unanswered?.length).length
-  if (!read) return 'No site could be searched this time. The report says what each one did.'
-  const pages = d.sites.flatMap((s) => s.listings).filter((l) => l.status === 'found').length
-  const start = `${read} site${read === 1 ? '' : 's'} searched.`
-  if (!pages) return `${start} No page is left that looks like ${name ?? 'you'}. That does not prove ${name ? `${name} is` : 'you are'} not listed.`
-  return `${start} ${pages} page${pages === 1 ? '' : 's'} might be ${name ?? 'you'}. Tell us which ${pages === 1 ? 'is' : 'are'} ${name ? `${name}'s` : 'yours'}.`
-}
-
 /**
  * Covered means set up, with a place on the plan: letters go out for them. Somebody just added is not covered yet. A plain member is not told
  * how far the others are (no step at all), so for them the line only counts people.
@@ -183,8 +111,8 @@ export function householdLine(members: readonly Pick<HouseholdMember, 'status' |
   const active = all.filter((m) => m.covered !== false)
   const settingUp = active.filter((m) => m.onboardingStep && m.onboardingStep !== 'done').length
   const invited = members.length - all.length
-  const people = active.some((m) => m.onboardingStep == null) ? [`${active.length} member${active.length === 1 ? '' : 's'}`] : [`${active.length - settingUp} covered`, settingUp ? `${settingUp} setting up` : '']
-  return [...people, out ? `${out} without a place` : '', invited ? `${invited} invite${invited === 1 ? '' : 's'} pending` : ''].filter(Boolean).join(' · ')
+  const people = active.some((m) => m.onboardingStep == null) ? [`${active.length} ${active.length === 1 ? 'person' : 'people'}`] : [`${active.length - settingUp} covered`, settingUp ? `${settingUp} setting up` : '']
+  return `${[...people, out ? `${out} without a place` : '', invited ? `${invited} invited` : ''].filter(Boolean).join(', ')}.`
 }
 
 /** Are any optional details on file? Clearing the form is then a change to save, not a step to skip. */

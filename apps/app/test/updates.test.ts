@@ -1,8 +1,8 @@
 // The progress page's own words and sums: what the server does not write. docs/customer-updates.md "In the app".
 import { describe, expect, it } from 'vitest'
-import type { ProgressReport, RequestRow } from '@sepia/contracts'
+import type { ProgressReport  } from '@sepia/contracts'
 import { reportHtml, reportText } from '../src/updates/report'
-import { dayBars, dayText, MARK_LABEL, markFilter, markOfFilter, markOfRow, NOT_HIDDEN, PACES } from '../src/updates/words'
+import { dayText, NOT_HIDDEN, PACES } from '../src/updates/words'
 
 const report: ProgressReport = {
   kind: 'ninety_days',
@@ -41,18 +41,6 @@ describe('words of the progress page', () => {
   it('a day is the same day wherever the phone is', () => {
     expect(dayText('2027-03-20', Date.UTC(2027, 0, 5))).toBe('March 20')
     expect(dayText('2028-01-01', Date.UTC(2027, 0, 5))).toBe('January 1, 2028')
-  })
-  it('the calendar has a place for days with nothing due', () => {
-    expect(dayBars([{ day: '2027-03-30', count: 4 }, { day: '2027-04-02', count: 1 }]).map((b) => [b.day, b.count])).toEqual([['2027-03-30', 4], ['2027-03-31', 0], ['2027-04-01', 0], ['2027-04-02', 1]])
-    expect(dayBars([])).toEqual([])
-  })
-  it('a number under the drawing opens the companies it counted', () => {
-    const row = (standing: RequestRow['standing'], sentAt: number | null = 1) => markOfRow({ standing, sentAt })
-    // The rule of the API (notice-facts.ts markOf): an opt-out or "no record" is never shown as deleted.
-    expect([row('deleted'), row('opted_out'), row('no_record'), row('waiting'), row('with_sepia'), row('with_sepia', null), row('queued', null), row('unreachable'), row('off')]).toEqual(['gone', 'faint', 'faint', 'struck', 'struck', 'open', 'open', 'faint', null])
-    for (const m of ['open', 'struck', 'gone', 'faint'] as const) expect(markOfFilter(markFilter(m))).toBe(m)
-    expect(markOfFilter('waiting')).toBeNull()
-    expect(MARK_LABEL.gone).toBe('Say they deleted')
   })
   it('offers every pace the server knows, and says what discreet mode cannot hide', async () => {
     const { UPDATE_PACES } = await import('@sepia/contracts')

@@ -2,7 +2,7 @@
 
 import { describe, expect, it } from 'vitest'
 import type { PeopleSearchAttempt } from '@sepia/contracts'
-import { byScan, checkFacts, deciding, hasProof, proofFacts, sinceThen, siteResult } from '../src/lib/search-proof'
+import { byScan, deciding, hasProof, proofFacts, sinceThen, siteResult } from '../src/lib/search-proof'
 
 const attempt = (over: Partial<PeopleSearchAttempt> = {}): PeopleSearchAttempt => ({
   id: 'a1',
@@ -97,11 +97,6 @@ describe('the proof of a search', () => {
   })
   it('keeps the searches of two scans apart', () => {
     expect(byScan([attempt({ scanId: 's1' }), attempt({ scanId: 's2' }), attempt({ scanId: 's2' })]).map((g) => g.length)).toEqual([1, 2])
-  })
-  it('shows what a look at the listing’s own page rests on', () => {
-    const check = { verdict: 'gone' as const, startedAt: 1, finishedAt: 2, finalUrl: 'https://people.example.com/p/1', answer: 'This record is no longer available.', screenshotUrl: null, screenshotSha256: null }
-    expect(checkFacts(check).map((f) => f.v).join(' ')).toMatch(/^Gone\..*“This record is no longer available\.”$/)
-    expect(checkFacts({ ...check, verdict: 'unreadable', finalUrl: null, answer: null })[0]!.v).toMatch(/^Not proven/)
   })
   it('does not blame the site for our own outage, or take another site’s page for its answer', () => {
     expect(fact(attempt({ outcome: 'failed', ours: true }), 'Result')).toMatch(/says nothing about the site/)

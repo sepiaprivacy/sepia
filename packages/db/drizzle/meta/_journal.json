@@ -183,6 +183,13 @@
       "when": 1798481445561,
       "tag": "0025_playbook_waiting",
       "breakpoints": true
+    },
+    {
+      "idx": 26,
+      "version": "7",
+      "when": 1798513239487,
+      "tag": "0026_signed_in",
+      "breakpoints": true
     }
   ]
 }

@@ -15,7 +15,7 @@ import { parseArgs } from 'node:util'
 export const LINES = [
   // The free audit first. App Review 2.3.2: a picture of something that has to be bought says so. Without a price (2.3.7).
   ['people-search', 'See where people-search\nsites list you.'],
-  ['home', 'With a plan: see which companies\nsay they deleted you.'],
+  ['home', 'With a plan: see which pages\nthat showed you are gone.'],
   ['question', 'With a plan: answer the questions\nonly you can.'],
   ['letter', 'With a plan: read every letter\nand every reply.'],
   ['requests', 'With a plan: follow every company\non one list.'],

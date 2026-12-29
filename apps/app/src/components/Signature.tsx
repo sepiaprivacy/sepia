@@ -74,28 +74,28 @@ export function SignSheet({ text, signature: s, label, hint, error, children }: 
           <DocumentText text={text} />
         </View>
         <View style={{ paddingHorizontal: space.xl, paddingTop: space.lg, paddingBottom: space.xl, gap: space.sm, borderTopWidth: 1, borderTopColor: c.line }}>
-          <Text variant="micro" tone="muted">
+          <Text variant="small" tone="muted">
             {label}
           </Text>
           <SignatureLine ref={s.name} label={label} value={s.typed} onChangeText={s.setTyped} placeholder={s.signer} autoCapitalize="words" autoCorrect={false} autoComplete="name" invalid={!!problem} />
           {problem || hint ? (
-            <Text variant="caption" tone={problem ? 'danger' : 'muted'} role={problem ? 'alert' : undefined}>
+            <Text variant="small" tone={problem ? 'danger' : 'muted'} role={problem ? 'alert' : undefined}>
               {problem ?? hint}
             </Text>
           ) : null}
         </View>
       </Sheet>
-      <Text variant="callout" tone="muted">
+      <Text variant="small" tone="muted">
         {AI_SHARING}
       </Text>
       <View style={{ gap: space.xs }}>
         <Checkbox ref={s.box} checked={s.agree} onChange={s.setAgree}>
-          <Text variant="callout">
+          <Text variant="small">
             {children} {AGREE_TO_SHARE}
           </Text>
         </Checkbox>
         {s.boxProblem ? (
-          <Text variant="caption" tone="danger" role="alert" style={{ paddingLeft: 22 + space.md }}>
+          <Text variant="small" tone="danger" role="alert" style={{ paddingLeft: 22 + space.md }}>
             {s.boxProblem}
           </Text>
         ) : null}

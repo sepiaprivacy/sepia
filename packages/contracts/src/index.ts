@@ -15,6 +15,7 @@ export * from './playbook-text.ts'
 export * from './playbook-approach.ts'
 export * from './admin-playbook.ts'
 export * from './form-recipe.ts'
+export * from './signed-in.ts'
 
 // ───────────────────────────── Runtime modes ─────────────────────────────
 
@@ -216,6 +217,11 @@ export interface Dashboard {
     held: boolean
     /** Set while `held` is about letters alone (the month's email plan). Otherwise the operator holds forms and opt-outs too. */
     lettersOnly?: boolean
+    /**
+     * Something on our side stands still, since when and how much waits for it. `letters`: held for everybody. `forms`: our browser is
+     * down. `limit`: the plan's limit on paid work is reached. Null: nothing does. Absent from an older API.
+     */
+    trouble?: { what: 'forms' | 'letters' | 'limit'; since: number | null; waiting: number } | null
   }
 }
 
@@ -753,6 +759,13 @@ export interface HouseholdMember {
    * there is no plan that could cover anybody.
    */
   covered?: false
+  /**
+   * Pages of people-search sites that show them: still up, gone (we opened each again), and those that may be theirs. Only where
+   * `canManage`: what is found of another adult is theirs alone.
+   */
+  pages?: { up: number; gone: number; maybe: number }
+  /** The first thing that waits for an answer about them, and how many do. Only where `canManage`. Null: nothing does. */
+  asks?: { n: number; title: string } | null
 }
 
 export interface Household {
@@ -1111,6 +1124,8 @@ export interface ProofItem {
   quote?: string | null
   /** The picture from when the page still showed the person, or a form's confirmation. null: none was kept. */
   picture?: string | null
+  /** A page only: the picture from when it was opened again. */
+  after?: string | null
 }
 
 export interface ProgressStanding {
@@ -1148,6 +1163,12 @@ export interface ProgressStanding {
   pagesGone: number
   pagesUp: number
 }
+
+/**
+ * Written to, and the first date they were asked to answer by has not passed. The one number behind "still have time to answer", in the
+ * emails, on Home and in Reports.
+ */
+export const stillInTime = (s: Pick<ProgressStanding, 'waiting' | 'overdue' | 'passed'>): number => s.waiting + s.overdue - s.passed
 
 export interface ProgressView {
   generatedAt: number
@@ -1191,7 +1212,7 @@ export interface ProgressReport {
 
 export const PROGRESS_ROUTES = {
   progress: 'GET /api/progress', // -> ProgressView
-  progressSeen: 'POST /api/progress/seen', // -> { ok: true } (moves `recent.since` to now)
+  progressSeen: 'POST /api/progress/seen', // NewsSeenInput -> { ok: true, readTo } (moves the login's marker for this profile)
   update: 'GET /api/progress/updates/:id', // -> UpdateDetail (the login's own messages only)
   report: 'GET /api/progress/report/:kind', // -> ProgressReport (409 `too_early` before its day)
   stopUpdates: 'GET|POST /api/updates/stop?token=', // public: a page with one button; POST turns updates off (RFC 8058)
@@ -1883,4 +1904,4 @@ export const PUSH_RESULT_TEXT = 'There is a result to see.'
  * opened by somebody without the app. deploy/Caddyfile and apps/app/app.json repeat this list
  * (test/app-links.test.ts).
  */
-export const APP_LINK_PATHS = ['/auth/open', '/register', '/invite', '/home', '/request', '/progress', '/update/', '/activity', '/settings', '/task/', '/people-search', '/mailbox', '/message/', '/plan', '/people', '/authorization'] as const
+export const APP_LINK_PATHS = ['/auth/open', '/register', '/invite', '/home', '/request', '/progress', '/update/', '/activity', '/settings', '/task/', '/people-search', '/mailbox', '/message/', '/plan', '/people', '/authorization', '/reports', '/information', '/whats-new', '/help-us', '/search/', '/removal/'] as const

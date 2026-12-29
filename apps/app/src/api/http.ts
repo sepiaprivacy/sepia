@@ -1,6 +1,6 @@
 import { Platform } from 'react-native'
 import { File } from 'expo-file-system'
-import { ACCOUNT_ROUTES, BILLING_ROUTES, HOUSEHOLD_ROUTES, MARKETING_ROUTES, PEOPLE_SEARCH_ROUTES, PROFILE_HEADER, PROFILE_ROUTES, PROGRESS_ROUTES, ROUTES, type AccountDeleted, type AuthorizationView, type ComplaintPacket, type BillingStatus, type FirstLetters, type MarketingConsent, type Dashboard, type Household, type LetterPreview, type Me, type MessageDetail, type MessageRow, type PeopleSearchReport, type ProgressReport, type ProgressView, type RequestDetail, type SearchHintsInput, type SessionRow, type SharedView, type Task, type UpdateDetail } from '@sepia/contracts'
+import { ACCOUNT_ROUTES, BILLING_ROUTES, HOUSEHOLD_ROUTES, MARKETING_ROUTES, PEOPLE_SEARCH_ROUTES, PROFILE_HEADER, PROFILE_ROUTES, PROGRESS_ROUTES, ROUTES, SIGNED_IN_ROUTES, type AccountDeleted, type AsksView, type AuthorizationView, type ComplaintPacket, type BillingStatus, type FirstLetters, type MarketingConsent, type Dashboard, type Household, type InfoTrail, type InformationView, type LetterPreview, type Me, type MessageDetail, type MessageRow, type NewsPage, type PageStory, type PeopleSearchReport, type ProgressReport, type ProgressView, type ReportsView, type RequestDetail, type RequestReport, type SearchHintsInput, type SearchReport, type SessionRow, type SharedView, type Task, type UpdateDetail } from '@sepia/contracts'
 import { authCookieHeader } from '../auth/client'
 import { config } from '../lib/config'
 import { appHeaders, setOutdated } from '../lib/version'
@@ -10,7 +10,7 @@ import { downloadBlob, exportsDir, filenameFromDisposition, shareFile } from '..
 import { getActiveProfile } from './profile'
 import { ApiError, type Api, type ExportResult } from './types'
 
-const ALL_ROUTES = { ...ROUTES, ...HOUSEHOLD_ROUTES, ...ACCOUNT_ROUTES, ...PEOPLE_SEARCH_ROUTES, ...BILLING_ROUTES, ...MARKETING_ROUTES, ...PROFILE_ROUTES, ...PROGRESS_ROUTES } as const
+const ALL_ROUTES = { ...ROUTES, ...HOUSEHOLD_ROUTES, ...ACCOUNT_ROUTES, ...PEOPLE_SEARCH_ROUTES, ...BILLING_ROUTES, ...MARKETING_ROUTES, ...PROFILE_ROUTES, ...PROGRESS_ROUTES, ...SIGNED_IN_ROUTES } as const
 type RouteName = keyof typeof ALL_ROUTES
 /** Routes that act on the signed-in user, not the active profile: they never carry X-Sepia-Profile. */
 const HOUSEHOLD_ROUTE_NAMES = new Set<string>([...Object.keys(HOUSEHOLD_ROUTES), ...Object.keys(MARKETING_ROUTES), 'deleteAccount', 'purgeDependent', 'restoreDependent', 'shareView', 'sharedView', 'sharedStop', 'sharedStart', 'notifications', 'sessions', 'signOutEverywhere', 'pushToken', 'removePushToken'])
@@ -103,6 +103,12 @@ async function complaintPacket(taskId: string): Promise<ExportResult> {
 
 async function complaintDocument(packetId: string): Promise<ExportResult> {
   return download(route('complaintDocument', { id: packetId }).path, 'text/plain', `sepia-complaint-packet-${new Date().toISOString().slice(0, 10)}.txt`)
+}
+
+/** A report as one page with everything in it (GET …/file): kept like the export. */
+async function reportFile(kind: 'search' | 'request' | 'page', id: string): Promise<ExportResult> {
+  const path = kind === 'search' ? route('searchFile', { id }).path : kind === 'request' ? route('requestFile', { ref: id }).path : route('pageFile', { id }).path
+  return download(path, 'text/html', `sepia-report-${new Date().toISOString().slice(0, 10)}.html`)
 }
 
 async function download(path: string, mime: string, fallbackName: string): Promise<ExportResult> {
@@ -200,6 +206,20 @@ export const httpApi: Api = {
   progressSeen: () => call<void>('progressSeen'),
   update: (id) => call<UpdateDetail>('update', { params: { id } }),
   report: (kind) => call<ProgressReport>('report', { params: { kind } }),
+  news: (before) => call<NewsPage>('news', before === undefined ? {} : { query: { before: String(before) } }),
+  newsSeen: async (upTo) => void (await call('newsSeen', { body: { upTo } })),
+  asks: () => call<AsksView>('asks'),
+  answerAsk: (input) => call<AsksView>('answerAsk', { body: input }),
+  putAwayAsk: (input) => call<AsksView>('putAwayAsk', { body: input }),
+  recallAsk: (key) => call<AsksView>('recallAsk', { body: { key } }),
+  reports: () => call<ReportsView>('reports'),
+  search: (id) => call<SearchReport>('search', { params: { id } }),
+  requestReport: (ref) => call<RequestReport>('requestReport', { params: { ref } }),
+  pageStory: (id) => call<PageStory>('pageStory', { params: { id } }),
+  reportFile,
+  information: () => call<InformationView>('information'),
+  informationTrail: (id) => call<InfoTrail>('informationTrail', { body: { id } }),
+  removeInformation: (id) => call<InformationView>('removeInformation', { body: { id } }),
   sessions: () => call<SessionRow[]>('sessions'),
   signOutEverywhere: () => call<{ ok: true; ended: number }>('signOutEverywhere'),
 

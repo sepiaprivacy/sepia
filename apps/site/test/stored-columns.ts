@@ -136,6 +136,9 @@ export const PLAIN_PERSONAL: Record<string, RegExp> = {
   'people_search_attempts.siteId': /which people-search sites were searched/i,
   'people_search_attempts.outcome': /which people-search sites were searched/i,
   'people_search_attempts.reason': /which people-search sites were searched/i,
+  'people_search_sightings.siteId': /which of them showed a listing and its status/,
+  'people_search_sightings.verdict': /which of them showed a listing and its status/,
+  'ask_dismissals.key': /which suggestions you put away/,
   'people_search_listings.siteId': /which of them showed a listing and its status/,
   'people_search_listings.verdict': /which of them showed a listing and its status/,
   'people_search_listings.status': /which of them showed a listing and its status/,
@@ -170,6 +173,9 @@ export const PLAIN_PERSONAL: Record<string, RegExp> = {
 
 /** Ids, enums, storage keys, keyed hashes, secrets and operator records: nothing a reader of the page needs listed. */
 export const OTHER: Record<string, string> = {
+  people_search_sightings: 'scanId listingId userId',
+  news_reads: 'userId profileId',
+  ask_dismissals: 'userId',
   customers: 'userId status',
   requests: 'ref userId channel replyMessageId',
   messages: 'id userId ref direction messageId inReplyTo spf dkim authReason rawKey',

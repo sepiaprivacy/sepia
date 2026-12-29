@@ -71,22 +71,25 @@ async function proofOf(deps: Deps, profileId: string, own: boolean, f: Facts): P
   return Promise.all(top.map(async (i) => (i.kind === 'reply' ? { ...i, quote: (await deps.store.getMessage(profileId, i.id))?.quote || null } : i)))
 }
 
+/** The longer reports that can be opened now. */
+export const reportsOf = (firstAt: number | null, now: number): ProgressView['reports'] => (firstAt == null ? [] : [...(now >= firstAt + 90 * DAY ? (['ninety_days'] as const) : []), ...(now >= firstAt + 330 * DAY ? (['year'] as const) : [])])
+
 export async function progressView(deps: Deps, userId: string, profileId: string, now = Date.now()): Promise<ProgressView> {
   const { store, env } = deps
   const own = userId === profileId
-  const [tz, f, access, customer, updates, state, held, nextSearchAt] = await Promise.all([
+  const [tz, f, access, customer, updates, readTo, held, nextSearchAt] = await Promise.all([
     zone(deps, userId),
     read(deps, profileId, now),
     removalAccess(deps, profileId, now),
     store.getCustomer(profileId),
     own ? store.listUpdates(userId) : [],
-    store.getNoticeState(profileId),
+    store.newsReadTo(userId, profileId),
     deps.outbound.lettersWait(),
     nextFullScanAt(deps, profileId),
   ])
   const today = localTime(now, tz).day
   // A first visit looks back a week, and never to before there was an account.
-  const since = state.progressSeenAt ?? Math.max(now - 7 * DAY, customer?.createdAt ?? 0)
+  const since = readTo ?? Math.max(now - 7 * DAY, customer?.createdAt ?? 0)
   const config = readConfig(env.raw)
   const perDay = access.period === 'monthly' ? config.lettersPerDayMonthly : config.lettersPerDay
   const left = f.record.requests.filter((r) => STATES[r.state]?.standing === 'queued' && r.channel === 'email').length
@@ -111,7 +114,7 @@ export async function progressView(deps: Deps, userId: string, profileId: string
     },
     unable: onList.filter((r) => STATES[r.state]!.standing === 'unreachable').map((r) => ({ ref: r.ref, name: nameOf(r.brokerId), label: r.stuckReason ? (STUCK_LABEL[r.stuckReason] ?? STATES[r.state]!.label) : STATES[r.state]!.label })),
     updates: updates.map(rowOf),
-    reports: f.firstAt == null ? [] : [...(now >= f.firstAt + 90 * DAY ? (['ninety_days'] as const) : []), ...(now >= f.firstAt + 330 * DAY ? (['year'] as const) : [])],
+    reports: reportsOf(f.firstAt, now),
   }
 }
 
@@ -161,10 +164,6 @@ async function planEnd(deps: Deps, userId: string, now: number): Promise<{ endsA
 
 export function progressRoutes(app: Hono<Vars>, deps: Deps) {
   app.get('/api/progress', async (c) => c.json(await progressView(deps, c.get('userId'), c.get('profileId'))))
-  app.post('/api/progress/seen', async (c) => {
-    await deps.store.setNoticeState(c.get('profileId'), { progressSeenAt: Date.now() })
-    return c.json({ ok: true })
-  })
   // The login's own messages, whatever profile is open: nobody else's id finds anything.
   app.get('/api/progress/updates/:id', async (c) => {
     const u = await deps.store.getUpdate(c.get('userId'), c.req.param('id'))

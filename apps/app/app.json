@@ -142,6 +142,36 @@
               "scheme": "https",
               "host": "app.sepiaprivacy.com",
               "pathPrefix": "/authorization"
+            },
+            {
+              "scheme": "https",
+              "host": "app.sepiaprivacy.com",
+              "pathPrefix": "/reports"
+            },
+            {
+              "scheme": "https",
+              "host": "app.sepiaprivacy.com",
+              "pathPrefix": "/information"
+            },
+            {
+              "scheme": "https",
+              "host": "app.sepiaprivacy.com",
+              "pathPrefix": "/whats-new"
+            },
+            {
+              "scheme": "https",
+              "host": "app.sepiaprivacy.com",
+              "pathPrefix": "/help-us"
+            },
+            {
+              "scheme": "https",
+              "host": "app.sepiaprivacy.com",
+              "pathPrefix": "/search/"
+            },
+            {
+              "scheme": "https",
+              "host": "app.sepiaprivacy.com",
+              "pathPrefix": "/removal/"
             }
           ],
           "category": [

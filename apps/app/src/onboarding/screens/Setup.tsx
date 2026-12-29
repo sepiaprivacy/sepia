@@ -1,20 +1,18 @@
-import { useEffect, useState } from 'react'
-import { Platform, View } from 'react-native'
+import { View } from 'react-native'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { api, ApiError, queryKeys, useAuthorization } from '../../api'
 import { SignSheet, useSignature } from '../../components/Signature'
 import { Busy, Button, Notice } from '../../components/ui'
 import { EmailList } from '../../profile/EmailList'
 import { Text } from '../../components/Text'
-import { config } from '../../lib/config'
-import { addressSize, noLettersEmailWarning } from '../../lib/format'
+import { noLettersEmailWarning } from '../../lib/format'
 import { haptics } from '../../lib/haptics'
-import { useLayout, useTheme } from '../../theme/ThemeProvider'
+import { useLayout } from '../../theme/ThemeProvider'
 import { space } from '../../theme/tokens'
 import { DetailsForm } from '../../profile/DetailsForm'
 import { inkName, MADE_UP_BUT_YOURS } from '../../ink/read'
 import { signatureLines } from '../../ink/scene'
-import { Cta, Headline, Lead, Opening, Pair, Reveal, SecondaryCta, Step } from '../components'
+import { Cta, Headline, Lead, Opening, Step } from '../components'
 import type { OnboardingController } from '../state'
 import { useWho } from '../subject'
 
@@ -48,7 +46,7 @@ export function EmailsScreen({ ctl }: { ctl: OnboardingController }) {
       {noEmail ? (
         <Notice tone="warn">{noEmail}</Notice>
       ) : null}
-      <Text variant="callout" tone="muted">
+      <Text variant="small" tone="muted">
         Letters list an address only once it is confirmed. You can add or remove addresses later in Settings.
       </Text>
     </Step>
@@ -143,81 +141,6 @@ export function AuthorizeScreen({ ctl }: { ctl: OnboardingController }) {
           <Busy label="Loading the authorization" />
         </View>
       )}
-    </Step>
-  )
-}
-
-/** How long the mailbox screen waits before it says something is wrong and offers a way out. */
-const MAILBOX_PATIENCE_MS = 25_000
-
-/** The private address letters are sent from, once it exists. */
-export function MailboxScreen({ ctl }: { ctl: OnboardingController }) {
-  const { c } = useTheme()
-  const who = useWho(ctl.data.legalName)
-  const me = useQuery({ queryKey: queryKeys.me, queryFn: () => api.me(), refetchInterval: (q) => (q.state.data?.customer?.mailbox ? false : 1500) })
-  const mailbox = me.data?.customer?.mailbox
-  const step = me.data?.customer?.onboardingStep
-  const { wide, width } = useLayout()
-  const [slow, setSlow] = useState(false)
-  useEffect(() => {
-    if (mailbox) return haptics.success()
-    const t = setTimeout(() => setSlow(true), MAILBOX_PATIENCE_MS)
-    return () => clearTimeout(t)
-  }, [mailbox])
-  if (!mailbox) {
-    // The server creates the mailbox once what comes before it is done. If it says a step is still open, go there
-    // instead of spinning; if it just takes long, say so and leave a way out.
-    const blocked = step === 'profile' ? 'jurisdiction' : step === 'authorize' ? 'authorize' : null
-    return (
-      <Step
-        scene={{ kind: 'line', text: '' }}
-        footer={
-          blocked ? (
-            <Cta label={blocked === 'authorize' ? 'Go to the authorization' : 'Go back to your details'} onPress={() => ctl.go(blocked)} />
-          ) : slow ? (
-            <Pair>
-              <Cta label="Try again" onPress={() => void me.refetch()} />
-              <SecondaryCta label="Go back" onPress={() => ctl.go(ctl.steps.includes('authorize') ? 'authorize' : 'details')} />
-            </Pair>
-          ) : undefined
-        }
-      >
-        <View style={{ gap: space.lg }} role={blocked || slow ? undefined : 'progressbar'} accessibilityLabel={blocked || slow ? undefined : 'Creating the private mailbox'}>
-          {blocked ? <Headline small text="One step" quiet="is still open." /> : slow ? <Headline small text="This is taking" quiet="longer than it should." /> : <Headline small text={`Creating ${who.your}`} quiet="private mailbox…" />}
-          {blocked || slow ? (
-            <Lead>
-              {blocked === 'authorize'
-                ? `The authorization is not signed yet, so ${who.your} mailbox cannot be created.`
-                : blocked
-                  ? 'A step before this one is not finished yet.'
-                  : `${who.Your} mailbox is not ready yet. Nothing is lost. Try again, or go back a step.`}
-            </Lead>
-          ) : (
-            <View style={{ flexDirection: 'row', justifyContent: 'center' }}>
-              <Busy label="This takes a few seconds" />
-            </View>
-          )}
-        </View>
-      </Step>
-    )
-  }
-  const selfMode = config.mode === 'self'
-  return (
-    <Step scene={{ kind: 'line', text: mailbox }} fills page="ready" footer={<Cta label="Show me the first letter" onPress={ctl.next} />}>
-      {selfMode ? <Headline small text="Your letters go out" quiet="from this address." /> : <Headline small text={`${who.Your} private`} quiet="Sepia address." />}
-      <Reveal delay={200}>
-        <View style={{ borderTopWidth: 1, borderBottomWidth: 1, borderColor: c.line, paddingVertical: space.xl }} accessibilityLabel={`The privacy address is ${mailbox}`}>
-          {/* An address on the hosted domain has 39 characters: it gets smaller before it breaks, and is never cut off. */}
-          <Text mono selectable center style={{ width: '100%', fontSize: addressSize(mailbox, width, wide), lineHeight: 28, letterSpacing: -0.4, ...(Platform.OS === 'web' ? ({ overflowWrap: 'anywhere' } as object) : {}) }}>
-            {mailbox}
-          </Text>
-        </View>
-      </Reveal>
-      <Lead>
-        {selfMode
-          ? 'Letters ask brokers to reply to this mailbox, and your agent reads the replies there.'
-          : `Letters go out from it and ask brokers to reply to it, so brokers have no reason to write to ${who.dep ? `${who.first}'s` : 'your'} own inbox. The letters themselves list only the email addresses you chose, so brokers can find the records.`}
-      </Lead>
     </Step>
   )
 }

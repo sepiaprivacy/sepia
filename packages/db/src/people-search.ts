@@ -9,7 +9,7 @@ import { nameParts, type MissingFact, type UsedFact } from '@sepia/core'
 import { forgetListingsInCase, stopForListing, stopWebSearches, type StopWhy } from './cases.ts'
 import type { Db } from './client.ts'
 import type { Cipher } from './crypto.ts'
-import { brokerStats, dependentAttestations, peopleSearchAttempts, peopleSearchListings, peopleSearchNames, peopleSearchOptOuts, peopleSearchProfiles, peopleSearchResults, peopleSearchScans, tasks, unknownSites } from './schema.ts'
+import { brokerStats, dependentAttestations, peopleSearchAttempts, peopleSearchListings, peopleSearchNames, peopleSearchOptOuts, peopleSearchProfiles, peopleSearchResults, peopleSearchScans, peopleSearchSightings, tasks, unknownSites } from './schema.ts'
 
 /** The site was asked to remove the listing, and nothing has settled it yet. */
 const ASKED: readonly ListingStatus[] = ['submitted', 'awaiting_email', 'opted_out']
@@ -539,6 +539,7 @@ export function createPeopleSearchStore(
   async function cleanUp(gone: readonly { id: string; userId: string; taskId: string | null }[], why: StopWhy) {
     for (const g of gone) {
       await forgetListingsInCase(db, g.userId, [g.id], why, now())
+      await forgetSightings(g.userId, g.id)
       if (/^[A-Za-z0-9_-]+$/.test(g.userId)) await files.deletePrefix?.(`screenshots/${g.userId}/ps/${g.id}/`)
       if (g.taskId) await closeQuestion(g.userId, g.taskId)
     }
@@ -552,6 +553,14 @@ export function createPeopleSearchStore(
     const details = encJson({ ...decJson<ListingDetails>(row.details), ...patch })
     return (await db.update(peopleSearchListings).set({ details, verdict, updatedAt: now() }).where(open).returning({ k: peopleSearchListings.id })).length > 0
   }
+  /** The scan showed this listing. One row a scan, whatever number of its searches did. */
+  async function sighted(userId: string, l: { scanId: string; listingId: string; siteId: string; verdict: Exclude<MatchVerdict, 'no'>; now: number }) {
+    await db
+      .insert(peopleSearchSightings)
+      .values({ scanId: l.scanId, listingId: l.listingId, userId, siteId: l.siteId, verdict: l.verdict, at: l.now })
+      .onConflictDoUpdate({ target: [peopleSearchSightings.scanId, peopleSearchSightings.listingId], set: { verdict: l.verdict } })
+  }
+  const forgetSightings = (userId: string, listingId: string) => db.delete(peopleSearchSightings).where(and(eq(peopleSearchSightings.userId, userId), eq(peopleSearchSightings.listingId, listingId)))
   const goneFields = { id: peopleSearchListings.id, userId: peopleSearchListings.userId, taskId: peopleSearchListings.taskId }
   async function getListing(userId: string, lid: string) {
     const [row] = await db.select().from(peopleSearchListings).where(and(eq(peopleSearchListings.userId, userId), eq(peopleSearchListings.id, lid)))
@@ -693,6 +702,7 @@ export function createPeopleSearchStore(
           .update(peopleSearchListings)
           .set({ details, verdict: l.verdict, screenshotKey, lastScanId: l.scanId, lastSeenAt: l.now, updatedAt: l.now })
           .where(and(eq(peopleSearchListings.userId, userId), eq(peopleSearchListings.id, existing.id)))
+        await sighted(userId, { ...l, listingId })
         // One screenshot per listing: the one a new scan replaced is deleted, not left behind in storage.
         if (fresh && existing.screenshotKey && existing.screenshotKey !== fresh) await files.delete?.(existing.screenshotKey).catch(() => {})
         return { listing: (await getListing(userId, existing.id))!, created: false, previous: existing.status as ListingStatus }
@@ -712,6 +722,7 @@ export function createPeopleSearchStore(
         lastSeenAt: l.now,
         updatedAt: l.now,
       })
+      await sighted(userId, { ...l, listingId })
       return { listing: (await getListing(userId, listingId))!, created: true, previous: null }
     },
 
@@ -915,6 +926,7 @@ export function createPeopleSearchStore(
       if (l.taskId) await scrubListingQuestion(userId, l.taskId)
       await forgetInSearches(userId, l)
       await forgetListingsInCase(db, userId, [lid], 'not_theirs', now())
+      await forgetSightings(userId, lid)
       if (/^[A-Za-z0-9_-]+$/.test(userId) && /^[A-Za-z0-9_-]+$/.test(lid)) await files.deletePrefix?.(`screenshots/${userId}/ps/${lid}/`)
     },
     async expireUnanswered(before) {
@@ -1024,6 +1036,7 @@ export function createPeopleSearchStore(
         peopleSearchResults: await n(peopleSearchResults),
         peopleSearchListings: await n(peopleSearchListings),
         peopleSearchOptOuts: await n(peopleSearchOptOuts),
+        peopleSearchSightings: (await tx.delete(peopleSearchSightings).where(eq(peopleSearchSightings.userId, userId)).returning({ k: peopleSearchSightings.listingId })).length,
         peopleSearchProfiles: (await tx.delete(peopleSearchProfiles).where(eq(peopleSearchProfiles.userId, userId)).returning({ k: peopleSearchProfiles.userId })).length,
         // The names this account had searched go with the account. Deleting a dependent does not take its entry off
         // the account that vouched for it: otherwise one seat could be used to look up person after person. What stays

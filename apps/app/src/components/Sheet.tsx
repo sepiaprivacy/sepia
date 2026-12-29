@@ -30,7 +30,7 @@ export function SheetHead({ rows }: { rows: readonly (readonly [string, string])
         const ref = v.match(/^(.*)(\[req-[0-9a-f]+\])$/)
         return (
           <View key={k} style={{ flexDirection: large ? 'column' : 'row', gap: large ? 0 : space.sm }}>
-            <Text variant="micro" tone="faint" style={large ? undefined : { width: 64, lineHeight: 18 }}>
+            <Text variant="small" tone="faint" style={large ? undefined : { width: 64, lineHeight: 18 }}>
               {k}
             </Text>
             <Text variant="mono" style={[{ flex: large ? undefined : 1, fontSize: 12, lineHeight: 18 }, fullLines]} selectable>
@@ -71,8 +71,9 @@ export function DocumentText({ text }: { text: string }) {
   return (
     <View style={{ gap: space.lg }}>
       {titled ? (
-        <Text variant="micro" tone="muted" selectable>
-          {first}
+        // Its title is stored in capitals. Drawn as a heading, the word is the same.
+        <Text variant="heading" role={undefined} selectable>
+          {`${first.charAt(0)}${first.slice(1).toLowerCase()}`}
         </Text>
       ) : null}
       {blocks.map((block, i) => (
@@ -81,15 +82,15 @@ export function DocumentText({ text }: { text: string }) {
             const item = line.match(/^(\d+\.|•)\s(.*)$/)
             return item ? (
               <View key={j} style={{ flexDirection: 'row' }}>
-                <Text variant="callout" tone="faint" style={{ width: 24 * scale, fontVariant: ['tabular-nums'] }}>
+                <Text variant="small" tone="faint" style={{ width: 24 * scale, fontVariant: ['tabular-nums'] }}>
                   {item[1]}
                 </Text>
-                <Text variant="callout" selectable style={{ flex: 1 }}>
+                <Text variant="small" selectable style={{ flex: 1 }}>
                   {item[2]}
                 </Text>
               </View>
             ) : (
-              <Text key={j} variant="callout" selectable>
+              <Text key={j} variant="small" selectable>
                 {line}
               </Text>
             )

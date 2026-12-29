@@ -1489,6 +1489,30 @@ const isShownFact = (kind: string): kind is ListingFact['kind'] => (SHOWN_FACTS 
 const place = (l: ListingRecord) => (l.status === 'removed' ? 3 : l.status !== 'found' ? 0 : l.verdict === 'match' ? 1 : 2)
 const strongestFirst = (a: ListingRecord, b: ListingRecord) => place(a) - place(b) || (b.score ?? 0) - (a.score ?? 0) || a.firstSeenAt - b.firstSeenAt || a.listingUrl.localeCompare(b.listingUrl)
 
+/** Notes stay out of it: they are the browser's own words, for the operator and the export. */
+export const attemptView = (deps: Pick<Deps, 'env'>, a: AttemptRecord, site: Pick<PeopleSearchSite, 'domains'>): PeopleSearchAttempt => ({
+  id: a.id,
+  scanId: a.scanId,
+  label: a.label,
+  outcome: SearchOutcome.catch('failed').parse(a.outcome),
+  reached: !!a.finalUrl && site.domains.some((d) => domainMatches(hostOf(a.finalUrl!), d)),
+  ours: isOurs(a.reason),
+  startUrl: a.startUrl,
+  finalUrl: a.finalUrl,
+  pageTitle: a.pageTitle,
+  searchedName: a.searchedName,
+  nameSent: a.nameSent ?? null,
+  searchedPlace: a.searchedPlace,
+  startedAt: a.startedAt,
+  finishedAt: a.finishedAt,
+  answer: a.answer,
+  why: a.why ?? null,
+  httpStatus: a.httpStatus ?? null,
+  browser: a.browser,
+  screenshotUrl: a.screenshotKey ? `${deps.env.publicUrl}/api/people-search/attempts/${a.id}/screenshot` : null,
+  screenshotSha256: a.screenshotSha256,
+})
+
 export async function buildPeopleSearchReport(deps: Deps, userId: string): Promise<PeopleSearchReport> {
   const { store } = deps
   const [mode, scan, results, stored, runs, customer, hints, searches, checks, shown, now] = await Promise.all([store.peopleSearchMode(userId), store.latestScan(userId), store.latestSiteResults(userId), store.listListings(userId), store.listOptOutRuns(userId), store.getCustomer(userId), store.getSearchHints(userId), store.latestAttempts(userId), store.latestPageChecks(userId), store.latestShown(userId), caseNow(deps, userId)])
@@ -1573,29 +1597,7 @@ export async function buildPeopleSearchReport(deps: Deps, userId: string): Promi
     return { engine: a.notes, query: a.label, at: a.finishedAt, title: words[0] ?? '', snippet: words.slice(1).join(' '), screenshotUrl: a.screenshotKey ? `${base}/attempts/${a.id}/screenshot` : null, screenshotSha256: a.screenshotSha256, textSha256: a.pageHash ?? null }
   }
 
-  /** Notes stay out of it: they are the browser's own words, for the operator and the export. */
-  const toProof = (a: AttemptRecord, site: PeopleSearchSite): PeopleSearchAttempt => ({
-    id: a.id,
-    scanId: a.scanId,
-    label: a.label,
-    outcome: SearchOutcome.catch('failed').parse(a.outcome),
-    reached: !!a.finalUrl && site.domains.some((d) => domainMatches(hostOf(a.finalUrl!), d)),
-    ours: isOurs(a.reason),
-    startUrl: a.startUrl,
-    finalUrl: a.finalUrl,
-    pageTitle: a.pageTitle,
-    searchedName: a.searchedName,
-    nameSent: a.nameSent ?? null,
-    searchedPlace: a.searchedPlace,
-    startedAt: a.startedAt,
-    finishedAt: a.finishedAt,
-    answer: a.answer,
-    why: a.why ?? null,
-    httpStatus: a.httpStatus ?? null,
-    browser: a.browser,
-    screenshotUrl: a.screenshotKey ? `${base}/attempts/${a.id}/screenshot` : null,
-    screenshotSha256: a.screenshotSha256,
-  })
+  const toProof = (a: AttemptRecord, site: PeopleSearchSite): PeopleSearchAttempt => attemptView(deps, a, site)
 
   // The last scan was the free audit, and a plan has started since: the full scan comes with the next daily run.
   const fullScanComes = scan?.trigger === 'audit' && (await removalAccess(deps, userId)).removal && (await scanMayUseAi(deps, userId, { quiet: true }))

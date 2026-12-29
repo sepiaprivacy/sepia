@@ -2,8 +2,7 @@ import { useContext, useEffect, useState } from 'react'
 import { View } from 'react-native'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import type { CaseNow, SearchHintsInput } from '@sepia/contracts'
-import { validBirthDate } from '@sepia/core'
-import { useWebAnswer } from '../case/Ask'
+import { useWebAnswer } from '../case/web'
 import { api, queryKeys, useAuditOnly, usePeopleSearch } from '../api'
 import { Disclosure } from '../components/Disclosure'
 import { Text } from '../components/Text'
@@ -13,6 +12,7 @@ import { drafts } from '../lib/drafts'
 import { haptics } from '../lib/haptics'
 import { hasDetails, shortPhones } from '../lib/words'
 import { useDependentName } from './ProfileProvider'
+import { parseBirthDate } from './save'
 import { useLayout } from '../theme/ThemeProvider'
 import { space } from '../theme/tokens'
 
@@ -25,13 +25,6 @@ const split = (s: string, sep: string) =>
     .map((x) => x.trim())
     .filter(Boolean)
 
-/** "03/14/1988" or "1988-03-14" -> "1988-03-14"; null when it is not a real date of birth. */
-export function parseBirthDate(input: string): string | null {
-  const s = input.trim()
-  const us = s.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/)
-  const iso = us ? `${us[3]}-${us[1]!.padStart(2, '0')}-${us[2]!.padStart(2, '0')}` : s
-  return validBirthDate(iso) ? iso : null
-}
 /** The answer about a relative with the same name, as typed. '': not answered. */
 type Twin = '' | 'yes' | 'no'
 const showDate = (iso: string | null | undefined) => (iso ? `${iso.slice(5, 7)}/${iso.slice(8, 10)}/${iso.slice(0, 4)}` : '')
@@ -143,7 +136,7 @@ export function DetailsForm({ onDone, setup = false }: { onDone?: () => void; se
         <Disclosure field="relatives" />
       </View>
       <View style={{ gap: space.sm }}>
-        <Text variant={ruled ? 'callout' : 'micro'} tone={ruled ? 'ink' : 'muted'} style={ruled ? { fontWeight: '500' } : undefined}>
+        <Text variant={ruled ? 'small' : 'small'} tone={ruled ? 'ink' : 'muted'} style={ruled ? { fontWeight: '500' } : undefined}>
           Does a relative have the same first and last name?
         </Text>
         <Segmented label="Does a relative have the same first and last name?" value={twin} options={[{ id: 'no' as Twin, label: 'No' }, { id: 'yes' as Twin, label: 'Yes' }]} onChange={(v) => (setTyped(true), setTwin(v))} />
@@ -172,12 +165,12 @@ export function DetailsForm({ onDone, setup = false }: { onDone?: () => void; se
         </Actions>
       )}
       {save.isSuccess && !setup ? (
-        <Text variant="callout" tone="muted" role="status">
+        <Text variant="small" tone="muted" role="status">
           {save.data.ruledOut ? `${save.data.ruledOut} listing${save.data.ruledOut === 1 ? '' : 's'} did not fit and ${save.data.ruledOut === 1 ? 'is' : 'are'} no longer shown. ` : ''}The listings are in a new order now. Scan again to also search the places and names you added.
         </Text>
       ) : null}
       {save.error ? (
-        <Text variant="callout" tone="danger" role="alert">
+        <Text variant="small" tone="danger" role="alert">
           {save.error instanceof Error ? save.error.message : 'Could not save.'}
         </Text>
       ) : null}
@@ -192,16 +185,16 @@ function SearchEngines({ web }: { web: NonNullable<CaseNow['web']> }) {
   const answer = save.isPending ? save.variables : web.answer
   return (
     <View style={{ gap: space.sm }}>
-      <Text variant="callout" style={{ fontWeight: '500' }}>
+      <Text variant="small" style={{ fontWeight: '500' }}>
         {question}
       </Text>
       <Segmented label={question} value={answer === null ? '' : answer ? 'yes' : 'no'} options={[{ id: 'yes', label: 'Yes' }, { id: 'no', label: 'No' }]} onChange={(v) => save.mutate(v === 'yes')} />
-      <Text variant="caption" tone="muted">
+      <Text variant="small" tone="muted">
         {answer === null ? 'Not answered, so we do not search there. ' : ''}
         {text} Your answer is saved as soon as you choose.
       </Text>
       {save.error ? (
-        <Text variant="caption" tone="danger" role="alert">
+        <Text variant="small" tone="danger" role="alert">
           {save.error instanceof Error ? save.error.message : 'Could not save your answer.'}
         </Text>
       ) : null}

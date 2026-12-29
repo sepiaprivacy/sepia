@@ -16,10 +16,9 @@ import { SignupConsentSync } from '../src/auth/SignupConsentSync'
 import { BillingSync } from '../src/billing/BillingSync'
 import { ConfirmProvider } from '../src/components/Confirm'
 import { UpdateGate } from '../src/components/UpdateApp'
-import { BackBar, Rail } from '../src/components/Nav'
-import { PlainWords } from '../src/components/Text'
+import { BackBar } from '../src/components/Nav'
 import { UnderButtons } from '../src/components/UnderButtons'
-import { RailContext } from '../src/components/Screen'
+import { InsideContext } from '../src/frame/laid'
 import { clearExports } from '../src/lib/files'
 import { barButtons, isFramed } from '../src/lib/bars'
 import { alertPath, configureForegroundNotifications, refreshPush } from '../src/lib/push'
@@ -27,29 +26,14 @@ import { isFreshInstall, markInstalled } from '../src/lib/secure'
 import { profileOf } from '../src/lib/alert-target'
 import { ProfileProvider, useProfile } from '../src/profile/ProfileProvider'
 import { useAppFonts } from '../src/theme/fonts'
-import { PaletteOverride, ThemeProvider, useLayout, useTheme } from '../src/theme/ThemeProvider'
-import { night } from '../src/theme/tokens'
+import { ThemeProvider, useLayout, useTheme } from '../src/theme/ThemeProvider'
 
 configureForegroundNotifications()
 void SplashScreen.preventAutoHideAsync().catch(() => {})
 clearExports()
 
-/** Pages that belong to the signed-in app: on wide screens they share the navigation rail. */
-const IN_APP = new Set(['(tabs)', 'request', 'people-search', 'your-information', 'task', 'mailbox', 'message', 'authorization', 'edit-profile', 'plan', 'help', 'people', 'delete-account', 'activity', 'update', 'report'])
-/** Pages opened from another one: a way back over them. */
-const backTo = (title: string) => ({ headerShown: true, title, header: (p: { options: { title?: string; headerShadowVisible?: boolean } }) => <BackBar title={p.options.title} past={p.options.headerShadowVisible === true} /> })
-
-/** The same over a page that opens with its answer on ink: the bar is part of that field. */
-const onInk = {
-  statusBarStyle: 'light' as const,
-  header: (p: { options: { title?: string; headerShadowVisible?: boolean } }) => (
-    <PaletteOverride palette={night}>
-      <PlainWords.Provider value>
-        <BackBar title={p.options.title} past={p.options.headerShadowVisible === true} />
-      </PlainWords.Provider>
-    </PaletteOverride>
-  ),
-}
+/** Pages that belong to the signed-in app: the four places stand over each of them on a wide screen. */
+const IN_APP = new Set(['(tabs)', 'whats-new', 'help-us', 'search', 'removal', 'request', 'task', 'mailbox', 'message', 'messages', 'authorization', 'plan', 'help', 'people', 'delete-account', 'update', 'report'])
 
 function Navigator() {
   const { c } = useTheme()
@@ -57,12 +41,18 @@ function Navigator() {
   const { wide } = useLayout()
   // With "Reduce Motion" on, pages change by a short fade on a phone; a system slide is what that setting is about.
   const still = useReducedMotion() && Platform.OS !== 'web'
-  const back = (title: string, animation?: 'slide_from_right' | 'slide_from_bottom') => ({ ...backTo(title), ...(still ? { animation: 'fade' as const } : animation ? { animation } : null) })
+  // A page opened from another: on a phone a way back over it. On a wide screen the page has it over its title.
+  const back = (title: string, animation?: 'slide_from_right' | 'slide_from_bottom') => ({
+    headerShown: !wide,
+    title,
+    header: (p: { options: { title?: string; headerShadowVisible?: boolean } }) => <BackBar title={p.options.title} past={p.options.headerShadowVisible === true} />,
+    ...(still ? { animation: 'fade' as const } : animation ? { animation } : null),
+  })
   const segment: string = useSegments()[0] ?? ''
   // `none` is self mode, which has no sign-in. Pricing is public, and part of the app once you are signed in.
   const inside = session.status === 'signedIn' || session.status === 'none'
   const onTabs = segment === '(tabs)' && !wide
-  const rail = wide && inside && (IN_APP.has(segment) || segment === 'pricing')
+  const inApp = inside && IN_APP.has(segment)
   useEffect(() => {
     // Signed in: make sure this phone is still registered for alerts (a token can change; a failed try is repeated).
     if (session.status === 'signedIn') void refreshPush()
@@ -73,10 +63,8 @@ function Navigator() {
   return (
     <>
       <NavigationBar style={barButtons({ onTabs, scheme: isFramed(segment) ? 'light' : c.scheme })} />
-      <View style={{ flex: 1, flexDirection: 'row', backgroundColor: c.bg }}>
-        {rail ? <Rail /> : null}
-        <RailContext.Provider value={rail}>
-        <View style={{ flex: 1, minWidth: 0 }}>
+      <InsideContext.Provider value={inApp}>
+        <View style={{ flex: 1, backgroundColor: c.bg }}>
           <Stack screenOptions={{ headerShown: false, statusBarStyle: c.scheme === 'dark' ? 'light' : 'dark', contentStyle: { backgroundColor: c.bg } }}>
             <Stack.Screen name="index" />
             <Stack.Screen name="register" options={{ animation: 'fade', title: 'Create your account' }} />
@@ -91,17 +79,18 @@ function Navigator() {
             <Stack.Screen name="auth/open" options={{ animation: 'fade', title: 'Sign in' }} />
             <Stack.Screen name="(tabs)" options={{ animation: 'fade' }} />
             <Stack.Screen name="request/[ref]" options={back('')} />
-            <Stack.Screen name="people-search" options={{ ...back('People-search sites'), ...onInk }} />
-            <Stack.Screen name="your-information" options={back('Your information')} />
-            <Stack.Screen name="task/[id]" options={back('Needs you')} />
-            <Stack.Screen name="mailbox" options={back('Mailbox')} />
+            <Stack.Screen name="whats-new" options={back('What’s new')} />
+            <Stack.Screen name="help-us" options={back('What would help')} />
+            <Stack.Screen name="search/[id]" options={back('The search')} />
+            <Stack.Screen name="removal/[listingId]" options={back('')} />
+            <Stack.Screen name="task/[id]" options={back('The question')} />
+            <Stack.Screen name="mailbox" options={back('Every letter and reply')} />
             <Stack.Screen name="message/[id]" options={back('Message')} />
-            <Stack.Screen name="activity" options={back('Every step')} />
+            <Stack.Screen name="messages" options={back('Messages to you')} />
             <Stack.Screen name="update/[id]" options={back('Message')} />
             <Stack.Screen name="report/[kind]" options={back('Report')} />
-            <Stack.Screen name="authorization" options={back('Authorization')} />
-            <Stack.Screen name="edit-profile" options={back('Edit details')} />
-            <Stack.Screen name="plan" options={back('Plan', 'slide_from_right')} />
+            <Stack.Screen name="authorization" options={back('What you signed')} />
+            <Stack.Screen name="plan" options={back('Your plan', 'slide_from_right')} />
             <Stack.Screen name="help" options={back('Help')} />
             <Stack.Screen name="email-confirmed" options={{ animation: 'fade', title: 'Email confirmed' }} />
             <Stack.Screen name="shared" options={{ animation: 'fade', title: 'Sepia Privacy' }} />
@@ -109,8 +98,7 @@ function Navigator() {
           {/* The tab bar is behind the buttons itself, and sign-up and setup have their own colours (ink/Frame.tsx). */}
           {onTabs || isFramed(segment) ? null : <UnderButtons />}
         </View>
-        </RailContext.Provider>
-      </View>
+      </InsideContext.Provider>
     </>
   )
 }

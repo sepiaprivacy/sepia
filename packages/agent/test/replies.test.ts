@@ -146,7 +146,7 @@ describe('what a reply may close', () => {
     )
     await s.runner.runTurn(USER, { type: 'inbound', messageId: m })
     const big = await s.requestFor('bigbroker')
-    expect(s.store.tasks).toMatchObject([{ kind: 'unclear_reply', ref: big.ref, title: 'Big Broker sent a reply your agent could not sort' }])
+    expect(s.store.tasks).toMatchObject([{ kind: 'unclear_reply', ref: big.ref, title: 'We could not tell what Big Broker means. Can you?' }])
     expect(await s.store.unhandledInbound(USER)).toEqual([])
     // It is not read again on the next wake.
     const asked = s.model.requests.length

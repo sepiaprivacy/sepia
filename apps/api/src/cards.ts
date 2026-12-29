@@ -26,7 +26,7 @@ import { BROKERS } from './views.ts'
 import type { Deps } from './wiring.ts'
 
 const plural = (n: number) => (n === 1 ? 'listing' : `${n} listings`)
-const AGENT_READS = 'Your agent reads your answer on its next run.'
+const AGENT_READS = 'We read your answer and go on from there.'
 const httpsOnly = (url: string | null | undefined) => (url && /^https:\/\//i.test(url) ? url : null)
 
 /** Everything `presentTask` needs about a profile, loaded once for a whole dashboard. */
@@ -120,37 +120,39 @@ async function present(deps: Deps, profileId: string, task: Task, ctx: CardConte
     case 'unclear_reply':
       if (!request || task.options.includes(ANSWERS.genuine)) {
         // Mail that failed the sender check, set aside. Reading it is safe; its links are not trusted.
-        say({ [ANSWERS.genuine]: 'Your agent reads the message on its next run, on your word. Links in it are still opened only on the company\'s own sites.', [ANSWERS.ignore]: 'Nothing happens. The message stays set aside in your mailbox.' })
+        if (broker) out.body = `It names your request to ${broker.name} and did not pass the check that it came from there, so we did not act on it. Do not open links in it. If you are sure it is from ${broker.name}, say so and we read it.`
+        say({ [ANSWERS.genuine]: 'We read the message, on your word. Links in it are still opened only on the company\'s own sites.', [ANSWERS.ignore]: 'Nothing happens. The message stays set aside.' })
         break
       }
       out.messageId ??= await ctx.latestInbound(request.ref)
       // The stored buttons say little about what the reply meant. Offer the outcomes a person can judge instead.
       out.options = [...Object.keys(REPLY_ANSWERS), ANSWERS.keepAsking, ANSWERS.skip]
-      out.body = `${broker?.name ?? 'The broker'} replied and your agent could not tell what the reply means. Read it, then say what it says. Sepia does the rest.`
+      out.title = `We could not tell what ${broker?.name ?? 'the company'} means. Can you?`
+      out.body = 'It answered your request, and the words can be read in more than one way. Read them, then say what they mean.'
       say({
         'They deleted my data': 'The request is closed as deleted.',
         'They hold nothing on me': 'The request is closed as "no record found". That is not counted as a deletion.',
-        'They refused': 'Sepia answers the refusal once. A second refusal goes into a complaint packet you can file.',
-        'They want more information': 'Sepia answers with the details you already gave. It never adds new ones.',
-        'They want an ID document': 'Sepia answers that it will not send one, and asks again.',
-        'They want their web form used': "Sepia fills in the broker's form itself.",
-        [ANSWERS.keepAsking]: 'Nothing changes. Sepia keeps to the deadline and its reminders.',
-        [ANSWERS.skip]: 'Sepia stops writing to this company.',
+        'They refused': 'We answer the refusal once. A second refusal goes into a complaint file that you can send.',
+        'They want more information': 'We answer with the details you already gave, and never add new ones.',
+        'They want an ID document': 'We answer that we will not send one, and ask again.',
+        'They want their web form used': 'We fill in the form of the company.',
+        [ANSWERS.keepAsking]: 'Nothing changes. We keep to the date and send reminders.',
+        [ANSWERS.skip]: 'We stop writing to this company.',
       })
       break
     case 'form_blocked': {
       const url = httpsOnly(broker?.privacyUrl ?? broker?.website)
       out.link = url ? { label: `Open ${broker!.name}'s page`, url } : null
       say({
-        [ANSWERS.submitted]: 'Sepia marks the request as sent today and watches for the answer.',
-        [ANSWERS.skip]: 'Sepia stops writing to this company.',
-        [ANSWERS.mine]: 'Sepia stops working on this company and leaves it to you.',
+        [ANSWERS.submitted]: 'We mark the request as sent today and watch for the answer.',
+        [ANSWERS.skip]: 'We stop writing to this company.',
+        [ANSWERS.mine]: 'We stop working on this company and leave it to you.',
       })
       break
     }
     case 'verify_email':
       if (request) out.messageId ??= await ctx.latestInbound(request.ref)
-      say({ [ANSWERS.confirmed]: 'Sepia marks the request as confirmed and keeps watching for the answer.', [ANSWERS.skip]: 'Sepia stops writing to this company.' })
+      say({ [ANSWERS.confirmed]: 'We mark the request as confirmed and keep watching for the answer.', [ANSWERS.skip]: 'We stop writing to this company.' })
       break
     case 'complaint': {
       // The packet for one regulator (complaints.ts wrote the title and text). Sepia prepares the record; the person
@@ -158,8 +160,10 @@ async function present(deps: Deps, profileId: string, task: Task, ctx: CardConte
       const packet = await deps.store.complaintForTask(profileId, task.id)
       const regulator = packet ? law(packet.jurisdiction as JurisdictionId).regulator : null
       const url = httpsOnly(regulator?.url)
+      out.title = out.title.replace('complaint packet', 'complaint file')
+      out.body = out.body.replace(/\b(the) packet\b/gi, '$1 file').replace('Sepia never files', 'We never file')
       out.link = url && regulator ? { label: `Open the ${regulator.name}'s complaint page`, url } : null
-      say({ [COMPLAINT_OPTIONS[0]!]: 'Sepia records that you filed it and closes the requests in the packet as "complaint filed".', [COMPLAINT_OPTIONS[1]!]: `Nothing is filed. The packet is kept, and Sepia asks again in ${SNOOZE_DAYS} days.` })
+      say({ [COMPLAINT_OPTIONS[0]!]: 'We record that you filed it and close the requests in the file as "complaint filed".', [COMPLAINT_OPTIONS[1]!]: `Nothing is filed. The file is kept, and we ask again in ${SNOOZE_DAYS} days.` })
       break
     }
     case 'question':

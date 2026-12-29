@@ -93,6 +93,7 @@
     "The activity log": ["content"],
     "The subject and text of every update": ["content"],
     "Your time zone": ["place", "content"],
+    "How far you have read What’s new": ["content"],
     "Web-form attempts": ["content"],
     "Complaint packets": ["content"],
     "People-search listings": ["content"],

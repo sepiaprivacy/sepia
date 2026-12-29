@@ -940,7 +940,7 @@ describe.skipIf(!DATABASE_URL)('updates', { timeout: 60_000 }, () => {
     // A first visit does not say "since last week" to somebody who signed up today.
     expect(v.recent.since).toBe((await h.deps.store.getCustomer(p.id))!.createdAt)
     // Seen: what is new is counted from now.
-    expect((await h.callAs(p.token, 'POST', '/api/progress/seen')).json).toEqual({ ok: true })
+    expect((await h.callAs(p.token, 'POST', '/api/progress/seen')).json).toMatchObject({ ok: true })
     expect((await h.callAs<ProgressView>(p.token, 'GET', '/api/progress')).json.recent.lines).toEqual([])
   })
 

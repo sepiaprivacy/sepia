@@ -140,9 +140,10 @@ What is in this archive
 
 account.json        Your sign-in: the email address you sign in with, your name and picture if you signed in
                     with Google, the devices signed in now (when, which browser or phone, the network address),
-                    phones registered for notifications, your plan, the plans access codes gave you, and your
-                    notification choices.
-profile.json        Your profile: legal name, where you live, phone, your Sepia mailbox, agent status, dates.
+                    phones registered for notifications, your plan, the plans access codes gave you, your
+                    notification choices, and how far you have read What's new.
+profile.json        Your profile: legal name, where you live, phone, your Sepia mailbox, agent status, dates, and
+                    which kinds of question you put away.
 emails.json         The email addresses brokers may know you by, when each was confirmed, and whether letters
                     list it.
 authorization.json  The authorization signed so Sepia may act for you: the exact text that was on screen, the name
@@ -223,6 +224,9 @@ export const EXPORT_COVERAGE: Record<string, string> = {
   people_search_attempts: 'people-search.json (searches), people-search/results/',
   people_search_listings: 'people-search.json (listings), people-search/listings/',
   people_search_opt_outs: 'people-search.json (optOuts), people-search/opt-outs/',
+  people_search_sightings: 'people-search.json (scans: showed)',
+  news_reads: 'account.json (newsReadUpTo)',
+  ask_dismissals: 'profile.json (questionsPutAway)',
   entitlements: 'account.json (plan)',
   access_grants: 'account.json (accessCodesUsed)',
   marketing_consents: 'marketing.json',
@@ -259,7 +263,7 @@ export async function* exportEntries(deps: Deps, profileId: string, dependent: b
 
   // The login itself: only in your own export (a dependent has no login).
   if (!dependent && deps.env.mode !== 'self') {
-    const [codes, login, sessions, phones, billing, notices] = await Promise.all([store.listAccessGrants(userId), store.getLoginRecord(userId), store.listSessions(userId), store.listPushTokens(userId), billingStatus(deps, userId, profileId, at), store.getNoticeState(userId)])
+    const [codes, login, sessions, phones, billing, notices, reads] = await Promise.all([store.listAccessGrants(userId), store.getLoginRecord(userId), store.listSessions(userId), store.listPushTokens(userId), billingStatus(deps, userId, profileId, at), store.getNoticeState(userId), store.newsReadsOf(userId)])
     yield entry(
       'account.json',
       json({
@@ -272,6 +276,7 @@ export async function* exportEntries(deps: Deps, profileId: string, dependent: b
         notificationDevices: phones.map((x) => ({ platform: x.platform, token: x.token })),
         plan: { plan: billing.plan, people: billing.people, period: billing.period, status: billing.status, boughtFrom: billing.source === 'code' ? null : billing.source, freeFromCode: billing.source === 'code', expiresAt: iso(billing.expiresAt), willRenew: billing.willRenew, removalIncluded: billing.removal, coveredBy: billing.coveredBy },
         accessCodesUsed: codes.map((g) => ({ plan: g.plan, people: g.people, usedAt: iso(g.startsAt), freeUntil: iso(g.expiresAt), endedEarlyAt: iso(g.revokedAt) })),
+        newsReadUpTo: reads.map((r) => ({ whose: r.profileId === userId ? 'your own' : 'somebody you manage', at: iso(r.readTo) })),
         notifications: { emailAboutProgress: !notices.emailOff, howOften: notices.pace ?? 'right', discreet: !!notices.discreet, alertsAboutResults: !!notices.pushResults, timeZone: customer?.timeZone ?? null, emailTrouble: notices.trouble ? { why: notices.trouble.why, since: iso(notices.trouble.at) } : null },
       }),
     )
@@ -280,6 +285,7 @@ export async function* exportEntries(deps: Deps, profileId: string, dependent: b
   // What Sepia wrote to them about the work, in full.
   if (!dependent) yield entry('updates.json', json((await store.listUpdates(userId, 10_000)).map((u) => ({ at: iso(u.at), kind: u.kind, emailed: u.status === 'sent', discreet: u.discreet, message: u.message }))))
 
+  const putAway = await store.dismissedAsks(profileId)
   yield entry(
     'profile.json',
     json({
@@ -296,6 +302,7 @@ export async function* exportEntries(deps: Deps, profileId: string, dependent: b
       firstLettersApprovedAt: iso(customer?.firstLettersApprovedAt),
       lastAgentRunAt: iso(customer?.lastAgentRunAt),
       nextAgentRunAt: iso(customer?.nextAgentRunAt),
+      questionsPutAway: putAway.map((a) => ({ kind: a.key.split(':')[0], since: iso(a.at), until: a.until === null ? 'for good' : iso(a.until) })),
       exportedAt: now.toISOString(),
     }),
   )
@@ -418,7 +425,7 @@ export async function* exportEntries(deps: Deps, profileId: string, dependent: b
 
   yield entry('tasks.json', json(tasks.map((t) => ({ ...t, createdAt: iso(t.createdAt) }))))
   for (const c of await store.listComplaints(profileId)) yield entry(`complaints/${new Date(c.createdAt).toISOString().slice(0, 10)}_${c.status}_${c.id.slice(4, 12)}.txt`, c.document, new Date(c.updatedAt))
-  const [listings, optOuts, hints, scanHistory] = await Promise.all([store.listListings(profileId), store.listOptOutRuns(profileId), store.getSearchHints(profileId), store.listScanHistory(profileId)])
+  const [listings, optOuts, hints, scanHistory, sightings] = await Promise.all([store.listListings(profileId), store.listOptOutRuns(profileId), store.getSearchHints(profileId), store.listScanHistory(profileId), store.sightings(profileId)])
   const siteName = new Map(sitesOf(profileId).map((x) => [x.id, x.name]))
   // The screenshots first, so the JSON can name the file that exists for each.
   const shot = async function* (key: string | null, name: string, when: number): AsyncGenerator<ZipEntry, string | null> {
@@ -462,7 +469,7 @@ export async function* exportEntries(deps: Deps, profileId: string, dependent: b
         screenshot: listingShot.get(l.id) ?? null,
       })),
       optOuts: optOuts.map((o) => ({ listing: listings.find((l) => l.id === o.listingId)?.listingUrl ?? null, kind: o.kind, outcome: o.outcome, dryRun: o.dryRun, notes: o.notes, finalUrl: o.finalUrl, at: iso(o.at), proof: proofRow(o.proof), screenshot: optOutShot.get(o.id) ?? null })),
-      scans: scanHistory.scans.map((x) => ({ startedAt: iso(x.startedAt), finishedAt: iso(x.finishedAt), kind: x.trigger, mode: x.mode, status: x.status, sitesSearched: x.sitesSearched, sitesTotal: x.sitesTotal })),
+      scans: scanHistory.scans.map((x) => ({ showed: sightings.filter((y) => y.scanId === x.id).map((y) => ({ site: siteName.get(y.siteId) ?? y.siteId, listing: listings.find((l) => l.id === y.listingId)?.listingUrl ?? null, judged: y.verdict })), startedAt: iso(x.startedAt), finishedAt: iso(x.finishedAt), kind: x.trigger, mode: x.mode, status: x.status, sitesSearched: x.sitesSearched, sitesTotal: x.sitesTotal })),
       siteResults: scanHistory.results.map((r) => ({ site: siteName.get(r.siteId) ?? r.siteId, at: iso(r.at), outcome: r.outcome, listingsRead: r.candidates, notes: r.notes, pageOpened: r.finalUrl, screenshot: resultShot.get(r.id) ?? null })),
       listingChecks: scanHistory.attempts
         .filter((a) => a.listingId)

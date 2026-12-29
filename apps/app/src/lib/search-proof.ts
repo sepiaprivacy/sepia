@@ -1,7 +1,7 @@
 // What a people-search site did when it was searched, in words, and the proof behind it. Apart from how it is drawn, so
 // it can be tested. Finding no match never becomes "not on this site": a search shows what one page said on one day.
 
-import type { PeopleSearchAttempt, PeopleSearchPageCheck, PeopleSearchSiteRow, SearchOutcome, SearchWhy } from '@sepia/contracts'
+import type { PeopleSearchAttempt, PeopleSearchSiteRow, SearchOutcome, SearchWhy } from '@sepia/contracts'
 import { shortDate, stamp } from './format'
 
 type Tone = 'warn' | 'bad' | 'neutral'
@@ -125,22 +125,6 @@ export function proofFacts(a: PeopleSearchAttempt, domain: string): ProofFact[] 
     ...(a.httpStatus && a.httpStatus >= 400 ? [{ k: 'HTTP status', v: `The site answered with HTTP ${a.httpStatus}.`, technical: true as const }] : []),
     { k: 'The page said', v: said },
     ...(a.browser ? [{ k: 'Browser', v: BROWSER[a.browser] ?? a.browser, technical: true as const }] : []),
-  ]
-}
-
-const VERDICT: Record<PeopleSearchPageCheck['verdict'], string> = {
-  gone: 'Gone. The page says so and names nobody with this surname.',
-  listed: 'Still there. The page names the person.',
-  unreadable: 'Not proven. The page could not be read, or did not say either way.',
-}
-
-/** The last look at a listing's own page after an opt-out, as facts. */
-export function checkFacts(k: PeopleSearchPageCheck): ProofFact[] {
-  return [
-    { k: 'Its own page', v: VERDICT[k.verdict] },
-    { k: 'Checked', v: stamp(k.finishedAt) },
-    { k: 'Reached', technical: true as const, ...(k.finalUrl ? { v: k.finalUrl, ...(/^https:\/\//i.test(k.finalUrl) ? { url: k.finalUrl } : null) } : { v: 'No page could be read.' }) },
-    { k: 'The page said', v: k.answer ? `“${k.answer}”` : k.verdict === 'listed' ? 'No line is kept. It can describe other people.' : 'Nothing that settles it.' },
   ]
 }
 

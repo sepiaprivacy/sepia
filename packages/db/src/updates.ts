@@ -31,11 +31,12 @@ export interface LedgerRow {
   day: string
   told: UpdateTold
   at: number
+  /** The email said only that there is something to read. */
+  discreet: boolean
 }
 
 export interface StoredUpdate extends LedgerRow {
   message: UpdateMessage
-  discreet: boolean
 }
 
 export interface ProgressRecord {
@@ -123,7 +124,7 @@ export function createUpdatesStore(db: Db, cipher: Cipher, now: () => number): U
 
     async updateLedger(userId) {
       return db
-        .select({ id: customerUpdates.id, kind: customerUpdates.kind, status: customerUpdates.status, day: customerUpdates.day, told: customerUpdates.told, at: customerUpdates.at })
+        .select({ id: customerUpdates.id, kind: customerUpdates.kind, status: customerUpdates.status, day: customerUpdates.day, told: customerUpdates.told, at: customerUpdates.at, discreet: customerUpdates.discreet })
         .from(customerUpdates)
         .where(eq(customerUpdates.userId, userId))
         .orderBy(desc(customerUpdates.at))

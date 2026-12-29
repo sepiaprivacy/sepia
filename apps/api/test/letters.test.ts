@@ -298,10 +298,10 @@ describe.skipIf(!DATABASE_URL)('letters through the API', () => {
       await refreshComplaints(h.deps, userId)
       const [card, ...more] = await cards()
       expect(more).toEqual([])
-      expect(card).toMatchObject({ ref: null, title: '2 companies did not comply: your complaint packet is ready', options: ['I filed it', 'Not now'] })
+      expect(card).toMatchObject({ ref: null, title: '2 companies did not comply: your complaint file is ready', options: ['I filed it', 'Not now'] })
       expect(card!.body).toContain('California Privacy Protection Agency')
       expect(card!.body).toContain('https://cppa.ca.gov/webapplications/complaint')
-      expect(card!.body).toContain('Sepia never files in your name')
+      expect(card!.body).toContain('We never file in your name')
 
       const { packets } = (await h.call<{ packets: ComplaintPacket[] }>('GET', '/api/complaints')).json
       expect(packets).toMatchObject([{ status: 'ready', regulator: 'California Privacy Protection Agency', filingUrl: 'https://cppa.ca.gov/webapplications/complaint' }])
@@ -349,7 +349,7 @@ describe.skipIf(!DATABASE_URL)('letters through the API', () => {
       expect(doc).toContain('We have now opened a file for your request.')
       expect(doc).toContain('Your final notice was delivered to their mail server.')
       // Still one card, with the same count.
-      expect((await cards()).map((c) => c.title)).toEqual(['2 companies did not comply: your complaint packet is ready'])
+      expect((await cards()).map((c) => c.title)).toEqual(['2 companies did not comply: your complaint file is ready'])
     })
 
     it('rewrites the same card when another broker joins, and "Not now" hides it for a month', async () => {
@@ -357,7 +357,7 @@ describe.skipIf(!DATABASE_URL)('letters through the API', () => {
       await refreshComplaints(h.deps, userId)
       const [card, ...more] = await cards()
       expect(more).toEqual([])
-      expect(card!.title).toBe('3 companies did not comply: your complaint packet is ready')
+      expect(card!.title).toBe('3 companies did not comply: your complaint file is ready')
       await answer(card!, 'Not now')
       await refreshComplaints(h.deps, userId)
       expect(await cards()).toEqual([])
@@ -371,7 +371,7 @@ describe.skipIf(!DATABASE_URL)('letters through the API', () => {
       await h.deps.store.saveRequest(userId, transition(await get(b.ref), { type: 'reply', at: Date.now(), kind: 'deleted' }).request)
       await refreshComplaints(h.deps, userId)
       const [card] = await cards()
-      expect(card!.title).toBe('2 companies did not comply: your complaint packet is ready')
+      expect(card!.title).toBe('2 companies did not comply: your complaint file is ready')
       expect((await h.call<string>('GET', `/api/tasks/${card!.id}/packet`)).json).not.toContain(`Reference: ${b.ref}`)
       // The route closes the card first. An agent turn ending right then applies the answer, and must not put the
       // companies just filed into a second packet.
@@ -455,7 +455,7 @@ describe.skipIf(!DATABASE_URL)('letters through the API', () => {
 
       await refreshComplaints(h.deps, userId, later)
       const [card] = await cards()
-      expect(card!.title).toBe('1 company did not comply: your complaint packet is ready')
+      expect(card!.title).toBe('1 company did not comply: your complaint file is ready')
       const doc = (await h.call<string>('GET', `/api/tasks/${card!.id}/packet`)).json
       expect(doc).toContain(`Reference: ${g.ref}`)
       expect(doc).not.toContain(f.ref)
@@ -464,7 +464,7 @@ describe.skipIf(!DATABASE_URL)('letters through the API', () => {
       await decideSenderDomain(h.deps, f.brokerId, 'held-vendor.example', 'approved')
       expect((await get(f.ref)).state).toBe('deleted')
       await refreshComplaints(h.deps, userId, later)
-      expect((await cards()).map((c) => c.title)).toEqual(['1 company did not comply: your complaint packet is ready'])
+      expect((await cards()).map((c) => c.title)).toEqual(['1 company did not comply: your complaint file is ready'])
       await answer(card!, 'I filed it')
     })
 

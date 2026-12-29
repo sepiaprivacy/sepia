@@ -20,6 +20,7 @@ import { accessGrants, billingEvents, brokerStats, complaints, customers, deleti
 import { createSpendStore, DELETED_PROFILE, type SpendStore } from './spend.ts'
 import { createHealthStore, type HealthStore } from './health.ts'
 import { createWaitlistStore, type WaitlistStore } from './waitlist.ts'
+import { createSignedInStore, type SignedInStore } from './signed-in.ts'
 import { createUpdatesStore, type UpdatesStore } from './updates.ts'
 import { createOpsStore, type OpsStore } from './ops.ts'
 import { createCaseStore, lockCase, stopForConsent, type CaseStore } from './cases.ts'
@@ -220,7 +221,7 @@ export interface StuckRequest {
 }
 
 /** Every method taking `userId` takes a *profile id* (a login's own id, or a dependent's `prf_…` id). */
-export interface AppStore extends Store, HouseholdStore, PeopleSearchStore, BillingStore, AccessCodeStore, MarketingStore, WaitlistStore, OpsStore, RetentionStore, BackfillStore, LettersStore, SpendStore, HealthStore, AccountStore, UpdatesStore, CaseStore {
+export interface AppStore extends Store, HouseholdStore, PeopleSearchStore, BillingStore, AccessCodeStore, MarketingStore, WaitlistStore, OpsStore, RetentionStore, BackfillStore, LettersStore, SpendStore, HealthStore, AccountStore, UpdatesStore, CaseStore, SignedInStore {
   readonly db: Db
   // users and customers
   /** Create the user, or give an existing one this email (self mode: the mailbox may be added later). */
@@ -577,6 +578,7 @@ export function createStore(db: Db, options: StoreOptions): AppStore {
   const letters = createLettersStore(db, cipher, now)
   const account = createAccountStore(db, cipher, now)
   const updates = createUpdatesStore(db, cipher, now)
+  const signedIn = createSignedInStore(db, cipher, now)
   const cases = createCaseStore(db, cipher, now, { signatureNeeded: options.signatureNeeded ?? true, gone: () => new ProfileGoneError() })
 
   const store: AppStore = {
@@ -595,6 +597,7 @@ export function createStore(db: Db, options: StoreOptions): AppStore {
     ...createHealthStore(db, now),
     ...account,
     ...updates,
+    ...signedIn,
     ...cases,
 
     // ───────────── contracts Store ─────────────
@@ -1283,6 +1286,7 @@ export function createStore(db: Db, options: StoreOptions): AppStore {
         Object.assign(counts, await marketing.deleteMarketing(tx, userId))
         Object.assign(counts, await account.deleteAccountRows(tx, userId))
         Object.assign(counts, await updates.deleteUpdates(tx, userId))
+        Object.assign(counts, await signedIn.deleteSignedIn(tx, userId))
         counts.customers = (await tx.delete(customers).where(eq(customers.userId, userId)).returning({ k: customers.userId })).length
         if (opts.login) {
           counts.sessions = (await tx.delete(session).where(eq(session.userId, userId)).returning({ k: session.id })).length

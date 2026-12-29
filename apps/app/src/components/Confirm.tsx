@@ -49,7 +49,7 @@ export function ConfirmProvider({ children }: { children: ReactNode }) {
         <Text variant="title" style={{ fontSize: 24, lineHeight: 30 }}>
           {open?.title}
         </Text>
-        <Text tone="muted" variant="callout">
+        <Text tone="muted" variant="small">
           {open?.message}
         </Text>
         <View style={{ flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'flex-end', gap: space.sm, marginTop: space.sm }}>

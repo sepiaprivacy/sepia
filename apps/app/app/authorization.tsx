@@ -4,15 +4,17 @@ import { api, ApiError, queryKeys, useAuthorization, useMe } from '../src/api'
 import { useAuthGate } from '../src/auth/guard'
 import { useConfirm } from '../src/components/Confirm'
 import { Screen } from '../src/components/Screen'
-import { DocumentText, Sheet } from '../src/components/Sheet'
+import { DocumentText } from '../src/components/Sheet'
 import { SignSheet, useSignature } from '../src/components/Signature'
 import { Text } from '../src/components/Text'
 import { Button, ErrorState, Loading, Notice, Row, Rows, Section } from '../src/components/ui'
+import { TextSheet } from '../src/frame/sheets'
 import { config } from '../src/lib/config'
 import { haptics } from '../src/lib/haptics'
 import { longDate, signedDate, time } from '../src/lib/format'
 import { memberFirstName, useProfile } from '../src/profile/ProfileProvider'
-import { ViewingBanner } from '../src/profile/ProfileSwitcher'
+import { People } from '../src/profile/People'
+import { useLayout } from '../src/theme/ThemeProvider'
 
 const WHAT: Record<'signed' | 'superseded' | 'revoked', string> = { signed: 'Signed', superseded: 'Replaced by a new signature', revoked: 'Withdrawn' }
 
@@ -29,6 +31,7 @@ export default function AuthorizationScreen() {
   const { viewing, activeId } = useProfile()
   const them = activeId && viewing ? memberFirstName(viewing) : null
   const signer = doc.data?.signerName ?? ''
+  const { wide } = useLayout()
   const signature = useSignature(signer)
 
   const revoke = useMutation({
@@ -55,7 +58,7 @@ export default function AuthorizationScreen() {
   if (gate) return gate
   if (config.mode === 'self') {
     return (
-      <Screen width="column" topInset={false} title="Authorization">
+      <Screen deep title="Authorization">
         <Notice>You run Sepia yourself and act for yourself, so there is nothing to sign and nothing to withdraw.</Notice>
       </Screen>
     )
@@ -67,9 +70,9 @@ export default function AuthorizationScreen() {
 
   const askRevoke = async () => {
     const ok = await confirm({
-      title: 'Withdraw the authorization?',
-      message: `Sepia stops at once: no more letters, forms, opt-outs or searches in ${whose} name, and anything queued is canceled. Letters already sent stay sent, and brokers may still answer them. Everything stays on ${them ? 'the' : 'your'} dashboard. You can sign a new authorization later.`,
-      confirmLabel: 'Withdraw it',
+      title: 'Take the permission back?',
+      message: `Everything stops at once: no more letters, forms, opt-outs or searches in ${whose} name, and anything queued is canceled. Letters already sent stay sent, and companies may still answer them. Everything done so far stays here. You can sign again later.`,
+      confirmLabel: 'Take it back',
       destructive: true,
     })
     if (ok) revoke.mutate()
@@ -81,25 +84,23 @@ export default function AuthorizationScreen() {
       {doc.isPending || me.isPending ? (
         <Loading label="Loading the authorization" />
       ) : (
-        <Screen width="column" topInset={false} top={<ViewingBanner />} title="Authorization" subtitle={`What lets Sepia act in ${whose} name.`} onRefresh={() => doc.refetch()}>
+        <Screen deep top={<People />} title={d?.current ? `This lets us act in ${whose} name.` : stopped || d?.revokedAt ? 'The permission is withdrawn.' : `This page lets us act in ${whose} name.`} ink={d?.current ? <TextSheet label="The authorization"><DocumentText text={d.current.text ?? 'This authorization was signed before we stored the text with each signature. Withdraw it and sign again to have the exact text on record.'} /></TextSheet> : undefined} inkLabel="The authorization, as signed" onRefresh={() => doc.refetch()}>
           {doc.error ? <ErrorState error={doc.error} onRetry={() => void doc.refetch()} /> : null}
           {d?.current ? (
             <>
               <Section
-                title={`Signed ${signedDate(d.current.signedAt)}`}
-                note={`By ${d.current.signedName}${d.current.onBehalfOf ? `, on behalf of ${d.current.onBehalfOf}` : ''}, on ${longDate(d.current.signedAt)} at ${time(d.current.signedAt)} your time. Sepia keeps this exact text with the signature, and it is in your data export.`}
+                title={`Signed ${longDate(d.current.signedAt)}`}
+                note={`By ${d.current.signedName}${d.current.onBehalfOf ? `, on behalf of ${d.current.onBehalfOf}` : ''}, at ${time(d.current.signedAt)} your time. The page itself writes the day as ${signedDate(d.current.signedAt)}. We keep this exact text with the signature, and it is in your export.`}
               >
-                <Sheet padded>
-                  <DocumentText text={d.current.text ?? 'This authorization was signed before Sepia stored the text with each signature. Withdraw it and sign again to have the exact text on record.'} />
-                </Sheet>
+                <Text tone="muted">The text stands {wide ? 'beside this' : 'at the end of this page'}, word for word.</Text>
               </Section>
-              <Section title="Withdraw it">
-                <Text variant="callout" tone="muted">
-                  Stops all new work in {whose} name until a new authorization is signed. The withdrawal is recorded. Nothing is deleted: for that, use Delete in Settings.
+              <Section title="Take it back">
+                <Text variant="small" tone="muted">
+                  All new work in {whose} name stops at once, until it is signed again. We record that you took it back. Nothing is deleted: that is done under Information.
                 </Text>
-                <Button label="Withdraw the authorization" variant="danger" size="sm" loading={revoke.isPending} onPress={() => void askRevoke()} style={{ alignSelf: 'flex-start' }} />
+                <Button label="Take the permission back" variant="danger" size="sm" loading={revoke.isPending} onPress={() => void askRevoke()} style={{ alignSelf: 'flex-start' }} />
                 {revoke.error ? (
-                  <Text variant="caption" tone="danger" role="alert">
+                  <Text variant="small" tone="danger" role="alert">
                     {revoke.error instanceof Error ? revoke.error.message : 'Could not withdraw it. Try again.'}
                   </Text>
                 ) : null}
@@ -131,7 +132,7 @@ export default function AuthorizationScreen() {
             <Section title="History" note="Every signature and withdrawal is kept. The times are yours.">
               <Rows>
                 {[...d.history].reverse().map((h, i, all) => (
-                  <Row key={`${h.at}-${i}`} label={WHAT[h.kind]} value={`${longDate(h.at)} · ${time(h.at)}`} last={i === all.length - 1} />
+                  <Row key={`${h.at}-${i}`} label={WHAT[h.kind]} value={`${longDate(h.at)}, ${time(h.at)}`} />
                 ))}
               </Rows>
             </Section>

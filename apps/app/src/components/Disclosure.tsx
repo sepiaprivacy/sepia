@@ -1,6 +1,5 @@
 import { useState } from 'react'
 import { View } from 'react-native'
-import { router } from 'expo-router'
 import { disclosureLine, type PersonalFieldId } from '@sepia/core'
 import { useAuditOnly, useSearchEngines } from '../api'
 import { disclosureFor } from '../privacy/fields'
@@ -24,10 +23,10 @@ export function Disclosure({ field, open: initiallyOpen = false, everything = fa
   return (
     <View style={{ gap: space.sm }}>
       {/* On a phone the whole paragraph opens it: "Why?" alone is too small to hit. */}
-      <Text variant="caption" tone="muted" onPress={NATIVE ? toggle : undefined} suppressHighlighting>
+      <Text variant="small" tone="muted" onPress={NATIVE ? toggle : undefined} suppressHighlighting>
         {line.usedFor}.{open ? '' : ` ${line.sentTo}.`}{' '}
         <Text
-          variant="caption"
+          variant="small"
           tone="ink"
           role="button"
           aria-expanded={open}
@@ -41,7 +40,7 @@ export function Disclosure({ field, open: initiallyOpen = false, everything = fa
       </Text>
       {open ? (
         <View style={{ gap: space.xs }}>
-          <Text variant="caption" tone="muted">
+          <Text variant="small" tone="muted">
             {d.why}
           </Text>
           <Facts
@@ -67,20 +66,11 @@ export function DisclosureEntry({ field }: { field: PersonalFieldId }) {
         <Text variant="bodyStrong" style={{ flexShrink: 1 }}>
           {d.label}
         </Text>
-        <Text variant="micro" tone="muted">
+        <Text variant="small" tone="muted">
           {d.required ? 'Needed' : 'Optional'}
         </Text>
       </View>
       <Disclosure field={field} everything />
     </View>
-  )
-}
-
-/** A quiet link to the full "What we do with your information" screen. */
-export function InformationLink({ label = 'What we do with your information' }: { label?: string }) {
-  return (
-    <Text variant="caption" role="link" onPress={() => router.push('/your-information')} style={{ textDecorationLine: 'underline', alignSelf: 'flex-start', paddingVertical: 12 }}>
-      {label}
-    </Text>
   )
 }
