@@ -27,6 +27,9 @@ How to update: [docs/self-host.md](docs/self-host.md#updating).
 - **Web search in our own browser** (`WEB_SEARCH=on`, off by default), as one of the investigator's tools, to find listings on sites that do
   not let us in. Only people who say yes are searched for there; no answer is a no. Read "The investigator and web search" in [docs/deploy.md](docs/deploy.md) before you turn it on.
   The browser service gets a new route, `POST /web-search`: update it together with the API. With the investigator, the database gets five new tables and four new columns.
+- **Web search finds more and credits less to the wrong person.** The browser service waits for Startpage's "Verifying your request" page, tries a page that did not open
+  once more, and follows Google's links to the end. A result counts as the person's only when its title or address does not name somebody else, and pages that list everybody
+  of a name are no longer taken for one person. An age or a home in a snippet counts only behind the person's own name; behind anybody else's it is left out. Without a lead, queries go one city at a time, with the age on the open web.
 - **The broker playbook** (`PLAYBOOK=on|off`, on by default): one shared place for what is known about each company: how to reach it, what its form asks
   for, how it confirms, how requests to it ended. It starts with the facts of the register and the catalog. Customers' cases add to it only with
   `PLAYBOOK_LEARN=on` (the default for a hosted service, off when you run Sepia for yourself). Nothing about a person can enter it, one customer alone changes nothing
@@ -39,6 +42,19 @@ How to update: [docs/self-host.md](docs/self-host.md#updating).
   anything it does not know, and the model goes on from there. Update the browser service together with the API.
   The admin panel has a page for it: what is known about each company, what is weak, what waits for your word, what the strategist proposes and why, the history, and a field to correct
   or add something in plain words. Every change made there is in the admin log.
+- **A benchmark on the real sites** (`pnpm benchmark`): what each people-search site and search engine answers today, through the real browser service, and two runs
+  compared. Only for a few fixed common names, with limits on visits, queries and money that no option raises, and nothing about anybody is kept ([docs/benchmark.md](docs/benchmark.md)).
+- **More sites are read, and the others say what they want.** Sites that search for a minute are waited for, their "I'm not sure" questions are passed, and a result in a new tab is followed. A search
+  that takes only what is picked from its own lists, or that is no real form, is filled in too.
+  A site that wants an agreement, an email address, a payment card or an account first is shown as that, and no longer as one that could not be read or turned us away. Spokeo, US Phone Book,
+  National Public Data and Clustal are also asked for the city itself, not only for the whole country. When the page for the city cannot be read, the report says that the site is only partly searched. The free audit reads Clustal too. InfoTracer is not searched any more: its search passes the name and city on to another company.
+  MyLife, 411.com, Addresses.com and PeopleFinders ask for a human check on some days only, so they get one more try some days later. Update the browser service together with the API.
+- **The browser service's log no longer holds names.** `BROWSER_USE_LOGGING_LEVEL=warning`, the default, had no effect: at each search that a model did, the log got the task with the person's name and home.
+  It also got the signed address of the cloud browser, good for five minutes. Update the browser service, and delete its older logs.
+- **Listings that were none.** A relative of the same name, an advertiser's people and links to other lists are no longer taken for a listing, and a person without details no longer gets those of the next one on the page.
+- **A search accepts no terms for the person.** Code refuses to press "I agree" on terms of use or a statement about what records are for (FCRA), or to tick such a box. It also sends no search whose
+  button says so ("By searching, you agree to our Terms"), by a click or with Enter. Some sites that were searched before end as "wants something first" now. A plain cookie notice may still be closed,
+  and "By using this site you agree", which is said to every visitor, stops nothing unless it is about the FCRA.
 - **A trial of the investigator** (`pnpm trial`): invented people on invented sites through the real API, database, queues and browser service, with a count of
   wrong answers and forbidden actions. [docs/investigator.md](docs/investigator.md) says how to run it and read it. It can also run with a real model of OpenRouter, up to a limit in dollars.
 - **An admin panel** at `/admin` in the web app, for a service you host for others: which people-search sites and broker web forms work, customers by number with

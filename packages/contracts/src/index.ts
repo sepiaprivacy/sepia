@@ -575,8 +575,14 @@ export type SearchCandidate = z.infer<typeof SearchCandidate>
  * `no_model`: only a model could have read the page, and there was none. `no_answer`: the page was read and says nothing
  * known as an answer. `captcha_box`: a CAPTCHA box is on it. `no_link`: people were listed, without a page of their own to
  * open. `check_form`, `page_title`, `http_status`: that, and no sentence, showed what the page is.
+ * `wants_agreement`, `wants_email`, `wants_card`, `wants_account` (outcome `blocked`): the site shows nothing before somebody accepts a legal
+ * agreement, gives an email address or a payment card, or makes an account. Sepia does none of these for a person. `left_site`: it sent the
+ * search on to another company, and that page was not opened.
  */
-export const SearchWhy = z.enum(['not_opened', 'timed_out', 'cut_off', 'broke', 'no_model', 'no_answer', 'captcha_box', 'no_link', 'check_form', 'page_title', 'http_status'])
+export const SearchWhy = z.enum([
+  'not_opened', 'timed_out', 'cut_off', 'broke', 'no_model', 'no_answer', 'captcha_box', 'no_link', 'check_form', 'page_title', 'http_status',
+  'wants_agreement', 'wants_email', 'wants_card', 'wants_account', 'left_site',
+])
 export type SearchWhy = z.infer<typeof SearchWhy>
 
 /**
@@ -633,6 +639,11 @@ export const SearchResult = z.object({
   listingsClosed: z.enum(['captcha_failed', 'blocked']).optional().catch(undefined),
   /** Absent from an older browser service, for `readUrls`, and when the job was cut off. */
   proof: SearchProof.optional(),
+  /**
+   * People of the searched name whom the site shows without a page of their own that may be opened, on the way to a sign-up, an agreement or a
+   * payment. The outcome is not `found` then. It does say that the site has somebody of that name.
+   */
+  teasers: z.array(z.object({ name: z.string(), age: z.number().int().nullable(), locations: z.array(z.string()), relatives: z.array(z.string()) })).optional().catch(undefined),
 })
 export type SearchResult = z.infer<typeof SearchResult>
 

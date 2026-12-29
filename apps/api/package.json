@@ -19,6 +19,7 @@
     "review": "tsx src/review-cli.ts",
     "local-stack": "tsx scripts/local-stack.ts",
     "store-check": "tsx scripts/store-check.ts",
+    "benchmark": "tsx scripts/benchmark.ts",
     "typecheck": "tsc -p ."
   },
   "dependencies": {

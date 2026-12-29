@@ -175,6 +175,13 @@ export const scanInProgress = (scan: { status: string; startedAt: number; round?
  * site's answer to an automated browser. Asking again tomorrow gets the same one, so the site waits for its next turn.
  */
 const TRY_AGAIN: ReadonlySet<string> = new Set(['failed'])
+/**
+ * A human check that comes and goes (catalog `humanCheck`, seen both ways): asked again on another day, and not sooner than this. Within the
+ * days a failed site is retried (`RETRY_WINDOW_MS`) that is once. The check itself is left alone as ever.
+ */
+const CHECK_AGAIN_MS = 3 * DAY
+export const worthAnotherTry = (site: Pick<PeopleSearchSite, 'humanCheck'> | undefined, r: { outcome: string; at: number }, now: number): boolean =>
+  TRY_AGAIN.has(r.outcome) || (r.outcome === 'captcha_failed' && site?.humanCheck === 'sometimes' && now - r.at >= CHECK_AGAIN_MS - HOUR)
 export const ANSWERED: ReadonlySet<string> = new Set(['found', 'none'])
 /** The site turned the search away: the other names are not tried there either. */
 const TURNED_AWAY: ReadonlySet<string> = new Set(['captcha_failed', 'blocked'])
@@ -484,7 +491,7 @@ export async function scheduleScans(deps: Deps, now = Date.now()): Promise<numbe
     const failedOk = now - fullAt <= RETRY_WINDOW_MS
     const waiting = (await deps.store.latestSiteResults(userId)).filter((r) => {
       const site = getSite(r.siteId)
-      return ((failedOk && TRY_AGAIN.has(r.outcome)) || r.outcome === POSTPONED) && !dead.has(r.siteId) && now - r.at >= 20 * HOUR && !!site && searchable(site)
+      return ((failedOk && worthAnotherTry(site, r, now)) || r.outcome === POSTPONED) && !dead.has(r.siteId) && now - r.at >= 20 * HOUR && !!site && searchable(site)
     })
     if (!waiting.length || (await deps.store.retryScansSince(userId, fullAt)) >= MAX_RETRY_SCANS) continue
     // Without a model (over the cap, or no key) only failed sites that plain code reads are worth another try. A site
@@ -651,16 +658,22 @@ export async function runScan(deps: Deps, { userId, scanId, siteIds, audit }: Sc
     let last: SearchResult['outcome'] | null = null
     const queries: SiteQuery[] = []
     const found = new Map<string, SearchCandidate>()
+    /** How each search ended, by its label. */
+    const ended = new Map<string, string>()
     // What every search of this site cost together (the extra ones are plain code and cost nothing).
     let spent: number | null = null
     for (const [i, v] of variants.entries()) {
       // A site that turned the first search away would turn the others away too.
       if (i > 0 && (!ANSWERED.has(res.outcome) || (last && TURNED_AWAY.has(last)))) break
+      // The site said that it has nobody of that name at all. A short list says less: how many people we could read is not how many it has.
+      if (v.narrower && ended.get(v.narrower) === 'none') continue
       // After the first search, a site plain code can read is read by plain code only: an old name mostly finds
       // nothing, and "nothing" must not fall through to a paid model run.
       const codeOnly = !!audit || (i > 0 && !!site.plainSearch) || early(site)
       const { res: r, attemptId } = await searchWithRetry(deps, site, { url: v.url, domains: site.domains, inputs: v.inputs, maxCandidates: MAX_LISTINGS, maxScreenshots: 3, timeoutSeconds: codeOnly ? 120 : 240, ...(codeOnly ? { useAi: false } : {}) }, { userId, scanId, again: again(site), label: v.label }, i === 0 ? 2 : 1)
       last = r.outcome
+      ended.set(v.label, r.outcome)
+      // Also the page of one city that could not be read: then the site is only partly searched, whatever it said for the whole country.
       queries.push({ label: v.label, outcome: r.outcome })
       if (r.costUsd != null) spent = (spent ?? 0) + r.costUsd
       for (const c of r.candidates) if (!found.has(normalizeListingUrl(c.listingUrl))) found.set(normalizeListingUrl(c.listingUrl), c)
@@ -1622,8 +1635,8 @@ export async function buildPeopleSearchReport(deps: Deps, userId: string): Promi
       // A newer scan looked again and does not count as a search (`noSearch`): said, so that an older answer is not taken for today's.
       const newest = attempts.at(-1)
       const latest = r && newest && newest.scanId !== r.scanId && newest.at > r.at && !(scan?.id === newest.scanId && scanInProgress(scan, Date.now())) ? { outcome: SearchOutcome.catch('failed').parse(newest.outcome), at: newest.at, ours: isOurs(newest.reason) } : null
-      // Of the investigator's rounds: planned searches this answer does not speak for.
-      const unanswered = now && r && status === 'not_found' ? r.queries.filter((q) => !ANSWERED.has(q.outcome)).map((q) => q.label) : []
+      // Searches this answer does not speak for: the page of their city that could not be read, or what an investigator's round planned and did not make.
+      const unanswered = r && status === 'not_found' ? r.queries.filter((q) => !ANSWERED.has(q.outcome)).map((q) => q.label) : []
       const answered = r?.queries.filter((q) => ANSWERED.has(q.outcome)).map((q) => q.label) ?? []
       const note =
         status === 'skipped'

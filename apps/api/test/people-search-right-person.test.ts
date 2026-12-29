@@ -126,24 +126,24 @@ describe.skipIf(!DATABASE_URL)('people-search: the right person', () => {
   it('searches the other names and old cities the person listed, where the first search got an answer, and says what it searched', async () => {
     await reset()
     await h.call('POST', '/api/people-search/hints', { otherNames: ['Carl Brock'], pastCities: [{ city: 'Dayton', region: 'OH' }] })
-    const OLD = 'https://www.usphonebook.com/carl-lindsey/UOLD'
+    const OLD = 'https://www.411.com/person-search/UOLD'
     browser.searchScript = (req) => {
       if (req.url.startsWith('https://www.beenverified.com/')) return { outcome: 'blocked' }
       // The old address only shows when the old city is searched.
-      if (req.url.startsWith('https://www.usphonebook.com/') && req.inputs.city === 'Dayton') return { outcome: 'found', candidates: [person(OLD, { age, locations: ['Dayton, OH'] })] }
+      if (req.url.startsWith('https://www.411.com/') && req.inputs.city === 'Dayton') return { outcome: 'found', candidates: [person(OLD, { age, locations: ['Dayton, OH'] })] }
       return { outcome: 'none' }
     }
-    await scan(['usphonebook', 'searchpeoplefree', 'beenverified'])
+    await scan(['411', 'searchpeoplefree', 'beenverified'])
     const on = (host: string) => browser.searches.filter((s) => s.url.includes(host)).map((s) => [s.inputs.fullName, s.inputs.city])
-    expect(on('usphonebook.com')).toEqual([['Carl Lindsey', 'Columbus'], ['Carl Brock', 'Columbus'], ['Carl Lindsey', 'Dayton']])
+    expect(on('411.com')).toEqual([['Carl Lindsey', 'Columbus'], ['Carl Brock', 'Columbus'], ['Carl Lindsey', 'Dayton']])
     // This is a paid scan. Only the first search of a site may fall back on the model: the extra ones are plain code.
-    expect(browser.searches.filter((s) => s.url.includes('usphonebook.com')).map((s) => s.useAi)).toEqual([undefined, false, false])
+    expect(browser.searches.filter((s) => s.url.includes('411.com')).map((s) => s.useAi)).toEqual([undefined, false, false])
     // A site only the model can read costs money per search: no extra there unless the operator turns it on.
     expect(browser.searches.filter((s) => s.url.includes('searchpeoplefree.com')).map((s) => s.url)).toEqual(['https://www.searchpeoplefree.com/find/carl-lindsey/oh/columbus'])
     // A site that turned the first search away is not asked again under other names.
     expect(on('beenverified.com')).toEqual([['Carl Lindsey', undefined]])
     const r = await report()
-    const row = r.sites.find((s) => s.siteId === 'usphonebook')!
+    const row = r.sites.find((s) => s.siteId === '411')!
     expect(row.searched).toEqual(['Carl Lindsey in Columbus, OH', 'Carl Brock in Columbus, OH', 'Carl Lindsey in Dayton, OH'])
     expect(row.listings.map((l) => [l.listingUrl, l.verdict])).toEqual([[OLD, 'match']])
     await h.call('POST', '/api/people-search/hints', { otherNames: null, pastCities: null })

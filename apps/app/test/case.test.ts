@@ -392,10 +392,10 @@ describe('the example account', () => {
       leads[s] = answer(r, x).lead
     }
     expect(leads).toEqual({
-      start: 'We are looking for you on 11 sites.',
+      start: 'We are looking for you on 12 sites.',
       question: 'You may be listed on Spokeo.',
       middle: 'We found you on 7 sites. 2 are gone, 3 were asked to remove you, 2 need you.',
-      none: 'We did not find you on the 9 sites that answered.',
+      none: 'We did not find you on the 10 sites that answered.',
       gone: 'All 4 listings we found are gone.',
       closed: 'You may be listed on Whitepages.',
       off: 'We found you on 2 sites. 1 is gone, 1 needs you.',

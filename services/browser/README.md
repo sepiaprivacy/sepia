@@ -220,7 +220,7 @@ always headless, healthcheck on `/health`. In compose give the service `shm_size
 | `BROWSER_CDP_HEADERS` | — | `cdp` only: optional JSON object of headers the endpoint wants. Secret: never logged, redacted in errors. |
 | `BROWSER_BLOCK_PRIVATE` | `true` when `MODE` is `self` or `cloud`, else `false` | Refuse a site whose address is loopback, private or cloud metadata. Off in dev, where the fixtures are local. |
 | `BROWSER_ALLOWED_HOSTS` | none | Extra names the service answers to, comma-separated. It always answers to `localhost`, `127.0.0.1`, `browser` and `host.docker.internal`; a request addressed to any other name gets `400` (a web page that points its own domain at this computer). |
-| `BROWSER_USE_LOGGING_LEVEL` | `warning` | `info` logs every step, **including the typed personal data**. Local debugging only. |
+| `BROWSER_USE_LOGGING_LEVEL` | `warning` | `info` logs every step, **including the typed personal data** and the cloud browser's signed address. Local debugging only. Set in `app/main.py`: Browser Use leaves its own level alone once somebody else has set up logging |
 
 Browser Use telemetry and cloud sync are forced off, and its runtime-downloaded extensions are disabled.
 
@@ -309,12 +309,19 @@ caller composes the query and says which names make a result fit.
 
 - Engines: `app/engines.py`. The page is opened by its address. Nothing is typed or clicked, and no result is visited.
 - `app/serp.js` reads titles, addresses and snippets, and notices a human check. Tests use invented result pages.
-- A human check or a refusal ends it (`captcha_failed`, `blocked`) with a picture. A cookie wall is `failed` / `consent_page`:
+- Startpage shows "Verifying your request..." first. That page goes by itself, in up to 20 seconds so far: it is left untouched and waited for,
+  30 seconds at most. When it stays, the answer is `failed` / `no_answer` with its words in `proof.answer`.
+- A page that never opened (`not_opened`) is asked for once more. Nothing else is tried twice.
+- A human check or a refusal ends it (`captcha_failed`, `blocked`) with a picture. Google's page for too many queries is a check when it has a
+  box to tick, else `blocked` with `proof.httpStatus` 429. DuckDuckGo answers a browser it does not want with 202 and no results: `blocked`. A cookie wall is `failed` / `consent_page`:
   nobody agrees to anything here for the person.
 - Results that show one of the names (at most ten) get a picture of their own. Where the engine hides the address behind its own
   link, the link is followed in a tab of its own and the first request that leaves the engine is stopped before it is sent
-  (`quality: resolved`). `display` was rebuilt from the address the engine prints and may be simplified. With `truncated` and
-  `opaque` the address is not known.
+  (`quality: resolved`). After a few links Google puts a page in between that goes on by itself. When time runs short, pictures and addresses
+  are left out and the results still come back. `display` was rebuilt from the address the engine prints and may be simplified. With `truncated` and
+  `opaque` the address is not known; an address cut in the middle (`site/.../NV`) is `truncated`.
+- Tried in December 2026 from a cloud browser, one query each: Bing showed ten results that had nothing to do with the query, DuckDuckGo refused, and
+  Brave's page opened but nothing on it could be read. Google and Startpage are the two that work.
 - The query holds the person's name, so only the engine and counts are logged.
 
 ## People-search: `POST /search`
@@ -323,7 +330,13 @@ caller composes the query and says which names make a result fit.
 returns the candidate listings, each with its own screenshot. It shares the `/fill` queue and limits. Read-only by
 construction:
 
-- Navigation is limited to the site's own `domains` (plus CAPTCHA widgets; no privacy vendors).
+- Navigation is limited to the site's own `domains` (plus CAPTCHA widgets; no privacy vendors). A page of anybody else is stopped before its request is sent, and
+  a new tab of the site itself opens in the same tab (`app/stay.py`). A site that sends the search on to another company ends as `blocked` / `left_site`: its own page was
+  to go there, or a new tab with the searched surname or city in its address. An advertisement's tab stays shut too, and the result stays `failed` when nothing could be read.
+- It accepts no terms and no legal statement for the person (`app/walls.py` `agreement`): a click on "I agree" beside terms of use or the FCRA, a tick in such a box, and
+  Enter on either are refused. A plain cookie notice may be closed. No search is sent under such a box, with such a box ticked in its form, or where a sentence around its button ties the act
+  (clicking Search, searching, continuing, submitting, using this search) to "you agree" and to terms, conditions, a policy or the FCRA, in any order. That holds for code, for the model's click and for
+  its Enter in a field, which is judged by the button of the form. "By using this site you agree" is said to every visitor and stops nothing, unless the sentence names the FCRA.
 - The only text it may type is `inputs` (name, city, state; age or phone only when given), as in `/fill`.
 - Opt-out, removal, account, sign-up, checkout and payment pages are refused (`app/search.py` `forbidden_for_search`):
   a `navigate` there is refused, and a click that lands there is undone by going back.
@@ -332,7 +345,18 @@ construction:
   or the form would post to an opt-out, account or payment page, it does nothing and the agent starts as usual. It
   waits for the form to appear and the page to load first. Without a model the search still runs: code reads the page,
   and only the agent step is left out (`no_model_key` when code finds nothing). The
-  agent then reads the results page (`app/prefill.py`).
+  agent then reads the results page (`app/prefill.py`). A search that is no `<form>` is used too, when the name fields stand in a box with a button that says "Search".
+  When nothing happens after the press and a list has opened below a field, the entry that says just what was typed is picked, and the button pressed once more.
+- A site that is still searching is waited for (`app/progress.py`): as long as its "Searching ..." screen moves, up to 85 seconds and at most part of the job's time (40% where a
+  model may follow, 85% without one). The wait ends when the page names people, says that it has nobody, or wants something. A question on the way is answered with its own "I'm not sure" or
+  "Skip" and with nothing else. Still searching at the end is `failed` / `timed_out`.
+- What a site wants before it shows anything is named in `why`, with `blocked`: `wants_agreement`, `wants_email`, `wants_card`, `wants_account` (`app/answer.py` `asked_first`). None of them
+  is given, and no model is asked.
+- People whom a page shows without a page of their own that may be opened (a teaser before a sign-up or a payment) come back in `teasers`: name, age, places, relatives. The outcome is not `found`:
+  there is no listing. It does say that the site has somebody of that name, so such a search is never "nobody". Such a card has no link that says where it ends, so it ends at a box of the same kind
+  beside it or at a line with another name, and one that then says nothing by itself is left out.
+- An advertiser's people, links to other lists ("Ohio (12)") and a relative of the same name in somebody's card are no listings (`app/results.py` `NOT_A_LISTING_JS`).
+- With people listed, `proof.searchedPlace` names a place only when the page answers for it: in its address, its title, or in the homes of half of those listed. Some sites take a city and list the whole country.
 - A name is typed as first and last name, never with the middle name (`SearchInputs.search_name`): a site with one name
   box splits it after the first word and would look for the surname "Middle Last".
 - The outcome comes from what the page says (`app/answer.py`), never from an empty page or from the model's word alone:

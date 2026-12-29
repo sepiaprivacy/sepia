@@ -144,6 +144,7 @@ scripts/smoke-self.sh                            # the self-host path, start to 
 - [docs/CONVENTIONS.md](docs/CONVENTIONS.md): the rules the code follows.
 - [docs/playbook.md](docs/playbook.md): what all agents know about each company, how it gets in, and how to add researched facts.
 - [docs/investigator.md](docs/investigator.md): the model that leads a person's search and removals: limits, settings, reading a case, and its trial.
+- [docs/benchmark.md](docs/benchmark.md): how many real sites can be read today, measured within fixed limits, and two runs compared.
 
 ## Legal review
 

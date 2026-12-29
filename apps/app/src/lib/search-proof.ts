@@ -15,6 +15,15 @@ export const OUTCOME: Record<SearchOutcome, string> = {
   failed: 'Could not be read',
 }
 
+/** Not turned away: let in, and asked for something Sepia does not give. */
+const WANTS: Partial<Record<SearchWhy, string>> = {
+  wants_agreement: 'Wants an agreement',
+  wants_email: 'Wants an email address',
+  wants_card: 'Wants a payment card',
+  wants_account: 'Wants an account',
+  left_site: 'Sends you to another company',
+}
+
 /** Sepia's own browser or model was down: not one of the five, and nothing the site did. */
 const OURS = 'Sepia could not search'
 
@@ -31,10 +40,15 @@ const WHY: Record<SearchWhy, string> = {
   check_form: 'The page is a human check: it holds nothing but the check itself.',
   page_title: 'The title of the page says so.',
   http_status: 'The site refused with an HTTP error code.',
+  wants_agreement: 'The site wants a legal agreement accepted before it shows anything. Sepia does not accept one for you.',
+  wants_email: 'The site wants an email address before it shows anything. Sepia did not give it yours.',
+  wants_card: 'The site wants a payment card before it shows anything.',
+  wants_account: 'The site wants an account before it shows anything.',
+  left_site: 'The site sends the search on to another company. That page was not opened.',
 }
 
 /** A site's result in a list. `searching`: a scan is running, so a site that waits is about to be searched. */
-export function siteResult(s: Pick<PeopleSearchSiteRow, 'status' | 'outcome' | 'ours' | 'unanswered'>, name: string | null, searching = false): { label: string; tone: Tone } {
+export function siteResult(s: Pick<PeopleSearchSiteRow, 'status' | 'outcome' | 'ours' | 'unanswered'> & Partial<Pick<PeopleSearchSiteRow, 'attempts'>>, name: string | null, searching = false): { label: string; tone: Tone } {
   const you = name ?? 'you'
   switch (s.status) {
     case 'found':
@@ -51,6 +65,8 @@ export function siteResult(s: Pick<PeopleSearchSiteRow, 'status' | 'outcome' | '
       return { label: s.outcome === 'none' ? OUTCOME.none : s.outcome === 'found' ? `None clearly ${you}` : 'No clear match', tone: 'neutral' }
     case 'error':
       if (s.ours) return { label: OURS, tone: 'neutral' }
+      const wants = s.outcome === 'blocked' ? deciding({ attempts: s.attempts ?? [], outcome: s.outcome })?.why : null
+      if (wants && WANTS[wants]) return { label: WANTS[wants]!, tone: 'neutral' }
       // An older API does not say which of the three it was.
       return { label: s.outcome && s.outcome !== 'found' && s.outcome !== 'none' ? OUTCOME[s.outcome] : 'No answer', tone: 'neutral' }
   }
@@ -112,7 +128,7 @@ export function proofFacts(a: PeopleSearchAttempt, domain: string): ProofFact[] 
         : 'Not recorded.'
   const unsent = a.nameSent === false
   return [
-    { k: 'Result', v: a.ours ? 'Sepia’s own browser or model was down. This says nothing about the site.' : `${OUTCOME[a.outcome]}.` },
+    { k: 'Result', v: a.ours ? 'Sepia’s own browser or model was down. This says nothing about the site.' : `${a.why && WANTS[a.why] ? WANTS[a.why] : OUTCOME[a.outcome]}.` },
     ...(a.why && !a.ours ? [{ k: 'Why', v: WHY[a.why] }] : []),
     ...(unsent
       ? [{ k: 'Name to search', v: a.searchedName }, { k: 'Search', v: 'Not sent. It ended before the site was given the name.' }]

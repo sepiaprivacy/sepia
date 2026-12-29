@@ -89,8 +89,9 @@ describe.skipIf(!DATABASE_URL)('the case in the report', { timeout: 60_000 }, ()
     // Drained queues can be a step ahead: the job is still there, as waiting or as done.
     expect([...during.now, ...during.done].find((s) => s.siteId === A && s.kind === 'search_site')).toMatchObject({ chosenBy: 'lead', why: line })
     const r = await scan2()
-    const step = r.case!.done.find((s) => s.siteId === A && s.kind === 'search_site')!
-    expect(step).toMatchObject({ what: `Searched ${nameOf(A)} for Dale Lindsey`, state: 'done', result: '1 listing that fits you.', why: line })
+    // The same site is searched for the past city afterwards.
+    const step = r.case!.done.find((s) => s.siteId === A && s.kind === 'search_site' && s.why === line)!
+    expect(step).toMatchObject({ what: expect.stringMatching(new RegExp(`^Searched ${nameOf(A)} for Dale Lindsey`)), state: 'done', result: '1 listing that fits you.', why: line })
     expect(r.case!.state).toBe('needs_you')
     expect(r.case!.done.find((s) => s.siteId === B && s.kind === 'search_site')?.result ?? 'It asked for a human check, and we stop there.').toBe('It asked for a human check, and we stop there.')
     const asked = r.sites.find((s) => s.siteId === A)!.listings[0]!

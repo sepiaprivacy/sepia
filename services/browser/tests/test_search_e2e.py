@@ -314,3 +314,29 @@ async def test_a_model_reads_a_page_code_cannot_and_only_what_it_prints_counts(s
 async def test_only_the_first_listings_get_a_screenshot(site):
 	res = await run_search(request(site).model_copy(update={'useAi': False, 'maxCandidates': 40, 'maxScreenshots': 1}), settings())
 	assert [bool(c.screenshot) for c in res.candidates][:2] == [True, False]
+
+
+class PressesLLM(ScriptedSearchLLM):
+	"""Presses the elements whose line in the page's state matches, one after another, then reports `final`."""
+
+	def __init__(self, lines: list[str], final: dict[str, Any]):
+		super().__init__([], final)
+		self.lines, self.told = list(lines), ''
+
+	async def ainvoke(self, messages: list[Any], output_format: Any = None, **kwargs: Any) -> ChatInvokeCompletion:
+		text = '\n'.join(_text_of(m) for m in messages)
+		self.told += text if 'accepts a legal statement' in text else ''
+		self.steps = [[]] * self.calls
+		if self.lines:
+			found = re.findall(r'\[(\d+)\]<' + self.lines.pop(0), text)
+			assert found, text[-3000:]
+			self.steps.append([{'click': {'index': int(found[-1])}}])
+		return await super().ainvoke(messages, output_format, **kwargs)
+
+
+async def test_a_search_never_accepts_terms_for_the_person(site):
+	llm = PressesLLM([r'button', r'input[^>]*type=checkbox', r'label'], {'outcome': 'blocked', 'notes': 'The site wants an agreement first.', 'candidates': []})
+	res = await run_search(request(site, '/people/agree'), settings(), llm=llm)
+	assert (res.outcome, res.candidates) == ('blocked', []) and 'wants an agreement' in res.notes and 'Refused 3' in res.notes
+	assert 'accepts a legal statement' in llm.told
+	assert not any(v.startswith('/people/results') for v in site.visits)

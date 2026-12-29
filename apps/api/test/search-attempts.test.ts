@@ -252,26 +252,28 @@ describe.skipIf(!DATABASE_URL)('the record of every search', { timeout: 30_000 }
     expect((await h.deps.store.listScanHistory(me)).attempts[0]).toMatchObject({ pageTitle: null, answer: null, finalUrl: START, screenshotSha256: expect.any(String) })
 
     await scan()
-    const [, file] = await keys()
+    const files = (await keys()).filter((k) => k !== null)
+    expect(files.map(onDisk)).toEqual([true, true]) // the whole country, and the page of their city
     expect(await traces()).toContain('Reno')
     const { listing } = await h.deps.store.upsertListing(me, { siteId: SITE, listingUrl: theirs, verdict: 'possible', details: { name: 'Jordan Sample', age: 71, locations: ['Reno, NV'], relatives: [], phones: [], reasons: [] }, screenshot: null, scanId: 's', now: Date.now() })
     expect((await h.call('POST', `/api/people-search/listings/${listing.id}/confirm`, { isMe: false })).status).toBe(200)
     expect(await traces()).not.toMatch(/Reno|Nevada|Quill|p71/)
-    expect(onDisk(file!)).toBe(false)
+    expect(files.map(onDisk)).toEqual([false, false])
   })
 
   it('a newer scan replaces the pictures of the one before; the record and its hash stay', async () => {
     await start((req) => ({ outcome: 'found', screenshot: picture(), proof: proof(req, { answer: '1 result: Jordan Sample, 71, Reno' }) }), { PEOPLE_SEARCH_AI: 'off' })
     const first = await scan()
-    const [old] = await keys()
-    expect(onDisk(old!)).toBe(true)
+    // Two searches each time: the whole country, and the page of their city.
+    const old = (await keys()) as string[]
+    expect(old.map(onDisk)).toEqual([true, true])
     await scan()
     const all = (await h.deps.store.listScanHistory(me)).attempts
-    expect(all.map((a) => [a.scanId === first, !!a.screenshotKey, a.answer !== null, !!a.screenshotSha256, a.searchedName])).toEqual([[true, false, false, true, 'Jordan Sample'], [false, true, true, true, 'Jordan Sample']])
-    expect(onDisk(old!)).toBe(false)
-    expect(onDisk(all[1]!.screenshotKey!)).toBe(true)
+    expect(all.map((a) => [a.scanId === first, !!a.screenshotKey, a.answer !== null, !!a.screenshotSha256, a.searchedName])).toEqual([true, true, false, false].map((earlier) => [earlier, !earlier, !earlier, true, 'Jordan Sample']))
+    expect(old.map(onDisk)).toEqual([false, false])
+    expect(all.slice(2).map((a) => onDisk(a.screenshotKey!))).toEqual([true, true])
     // The report shows the newest scan's searches.
-    expect((await row()).attempts!.map((a) => a.id)).toEqual([all[1]!.id])
+    expect((await row()).attempts!.map((a) => a.id)).toEqual(all.slice(2).map((a) => a.id))
   })
 
   it('retention: after 30 days the picture and the line about people go; what the page said about nobody stays', async () => {
@@ -280,8 +282,8 @@ describe.skipIf(!DATABASE_URL)('the record of every search', { timeout: 30_000 }
     const files = (await keys()) as string[]
     expect(await runRetention(h.deps, Date.now() + 29 * DAY)).toMatchObject({ resultScreenshots: 0, quotedPeople: 0 })
     // One file each, though the result names it as well.
-    expect(await runRetention(h.deps, Date.now() + 31 * DAY)).toMatchObject({ resultScreenshots: 2, quotedPeople: 1, files: 2 })
-    expect(files.map(onDisk)).toEqual([false, false])
+    expect(await runRetention(h.deps, Date.now() + 31 * DAY)).toMatchObject({ resultScreenshots: 3, quotedPeople: 2, files: 3 })
+    expect(files.map(onDisk)).toEqual([false, false, false])
     expect(await runRetention(h.deps, Date.now() + 31 * DAY)).toMatchObject({ resultScreenshots: 0, quotedPeople: 0, files: 0 })
     const [found, none] = [(await row('spokeo')), (await row('mylife'))]
     expect(found).toMatchObject({ resultsScreenshotUrl: null, outcome: 'found' })

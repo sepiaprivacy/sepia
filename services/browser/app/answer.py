@@ -21,6 +21,7 @@ from .evidence import clean
 from .models import SearchRequest, Why
 from .places import STATE_NAMES
 from .prefill import already_searched, evaluate
+from .walls import _CARD, Field as FormField, agreement
 
 log = logging.getLogger('sepia.browser.answer')
 
@@ -69,6 +70,42 @@ _LOOK_JS = r"""
   const big = (el) => { const r = el.getBoundingClientRect(); return r.width >= 100 && r.height >= 50 && shown(el) && !el.closest('.grecaptcha-badge'); };
   const some = (sel, test) => [...document.querySelectorAll(sel)].some(test);
   const nav = performance.getEntriesByType('navigation')[0];
+  // What the page asks of its visitor: the fields to fill in, and the buttons and boxes that may accept something, each with the words around it.
+  const CHECK = '#challenge-form, .challenge-form, .cf-turnstile, .g-recaptcha, .h-captcha';
+  const said = (el) => [el.innerText || '', el.type === 'submit' || el.type === 'button' ? el.value || '' : '', el.getAttribute('aria-label') || ''].join(' ').replace(/\s+/g, ' ').trim();
+  const labels = (el) => [...(el.labels || [])];
+  const words = (el) => ['name', 'id', 'placeholder', 'aria-label'].map((a) => el.getAttribute(a) || '').join(' ') + ' ' + labels(el).map((l) => l.innerText).join(' ').slice(0, 200);
+  const inputs = [...document.querySelectorAll('input:not([type=hidden]):not([type=submit]):not([type=button]), textarea, select')].filter((el) => shown(el) && !el.closest(CHECK)).slice(0, 40);
+  const wanted = inputs.map((el) => ({type: el.type || '', autocomplete: el.getAttribute('autocomplete') || '', words: words(el), main: !el.closest(SIDE)}));
+  const middle = document.elementFromPoint(innerWidth / 2, innerHeight / 2);
+  const over = (el) => { for (let p = el; p && p !== document.body; p = p.parentElement) if (p.matches('dialog, [role=dialog], [aria-modal=true]') || getComputedStyle(p).position === 'fixed') return !!middle && p.contains(middle); return false; };
+  const names = (x) => x.type !== 'hidden' && x.type !== 'email' && /name|surname/i.test(words(x)) && !/user|company/i.test(words(x));
+  // A search that is no <form>: the box around the button that has fields in it.
+  const named = (el) => {
+    const f = el.closest('form');
+    if (f) return [...f.elements].some(names);
+    for (let p = el.parentElement, i = 0; p && p !== document.body && i < 8; p = p.parentElement, i++) { const has = [...p.querySelectorAll('input')].filter((x) => shown(x)); if (has.length) return has.some(names); }
+    return false;
+  };
+  const accepts = [];
+  const LEGAL = /agree|accept|certif|acknowledg|consent|FCRA|terms/i, SAYS = /accept|agree|consent|acknowledge|certif/i;
+  const GOES = /confirm|continue|proceed|understand|search|submit|find|view|see|start|next|enter|\b(?:go|yes|ok)\b/i;
+  const presses = [...document.querySelectorAll('button, [role=button], input[type=submit], input[type=button], input[type=checkbox], [role=checkbox], a')].flatMap((el) => {
+    const box = el.type === 'checkbox' || el.getAttribute('role') === 'checkbox';
+    // A box to tick is often drawn by its label, and hidden itself.
+    if (el.closest(CHECK) || !(shown(el) || (box && labels(el).some(shown)))) return [];
+    const label = (box ? [said(el), ...labels(el).map((l) => l.innerText)].join(' ').trim() || (el.parentElement.innerText || '').slice(0, 400) : said(el)).slice(0, 400);
+    return SAYS.test(label) ? [{el, label, rank: 0}] : GOES.test(label) && el.tagName !== 'A' ? [{el, label, rank: 1}] : [];
+  }).sort((x, y) => x.rank - y.rank);
+  for (const {el, label} of presses.slice(0, 40)) {
+    if (accepts.length >= 12) break;
+    let around = '', near = '';
+    for (let q = el; q && q !== document.documentElement && (q.innerText || '').length <= 2500; q = q.parentElement) {
+      around = q.innerText || around;
+      if (!near && LEGAL.test(around.replace(/\s+/g, ' ').replace(label, ''))) near = around;
+    }
+    if (LEGAL.test(label + around)) accepts.push({label, around, near: near || around, over: over(el), search: named(el)});
+  }
   return {
     url: location.href, title: document.title || '', status: (nav && nav.responseStatus) || 0, blocks,
     loading: document.readyState !== 'complete' || some('[aria-busy=true], [role=progressbar], progress', shown),
@@ -76,7 +113,8 @@ _LOOK_JS = r"""
     widget: some('iframe[src*="challenges.cloudflare.com"], iframe[src*="/recaptcha/"], iframe[src*="recaptcha.net"], ' +
       'iframe[src*="hcaptcha.com"], .cf-turnstile, .g-recaptcha, .h-captcha', big),
     fields: some('input:not([type=hidden]):not([type=submit]):not([type=button]), textarea, select',
-      (el) => shown(el) && !el.closest('#challenge-form, .challenge-form, .cf-turnstile, .g-recaptcha, .h-captcha')),
+      (el) => shown(el) && !el.closest(CHECK)),
+    wanted, accepts,
   };
 })()
 """
@@ -106,6 +144,20 @@ _REFUSED_STATUS = (401, 403, 429, 451)
 
 
 @dataclass(frozen=True)
+class Accept:
+	"""A button or a box to tick that may accept something, with the words around it."""
+
+	label: str
+	around: str
+	near: str = ''
+	"""The smallest of these boxes that has legal words in it."""
+	over: bool = False
+	"""It stands in a box over the middle of the page: nothing under it can be used."""
+	search: bool = False
+	"""It belongs to the form that asks for the name."""
+
+
+@dataclass(frozen=True)
 class PageView:
 	"""One look at the page. `blocks`: the visible text of each block, and whether it is main text (None: a button)."""
 
@@ -118,6 +170,9 @@ class PageView:
 	widget: bool = False
 	fields: bool = False
 	"""Something to fill in that is not part of a human check."""
+	wanted: tuple[tuple[FormField, bool], ...] = ()
+	"""The fields a visitor can see, and whether each is in the main part of the page."""
+	accepts: tuple[Accept, ...] = ()
 
 	@property
 	def said(self) -> list[str]:
@@ -335,7 +390,8 @@ def _somebody_shown(texts: list[str], first: str, last: str, place: Place) -> bo
 def human_check(view: PageView) -> PageAnswer | None:
 	"""The page is a human check, with its words when it has any. A widget embedded in an ordinary page is not one."""
 	if not view.short:
-		return None
+		# Some sites put the check between their own menu and footer. Then the refused status and the title of the check say it together.
+		return _answer(view, 'captcha_failed', why='page_title') if view.status in _REFUSED_STATUS and _CHECK_TITLE.search(view.title) and 'attention required' not in view.title.lower() and not view.fields else None
 	for text in view.said:
 		for sentence in _sentences(text):
 			if _CHECK_TEXT.search(sentence.replace('’', "'")):
@@ -398,12 +454,48 @@ def classify(view: PageView, req: SearchRequest, place: Place, sent: bool = True
 	none = no_results(view, req, place)
 	if none:
 		return _answer(view, 'none', none)
+	first = asked_first(view, sent)
+	if first:
+		return first
 	if not view.widget:
 		return _answer(view, None)
 	# No answer, and a CAPTCHA box on the page. That is a human check only when there is nothing else on it and the search
 	# never went out. Beside other words it may be a contact form's, and the page an answer code does not know.
 	bare = not sent and sum(len(text.strip()) for text, _ in view.blocks) < _BARE_PAGE
 	return _answer(view, 'captcha_failed' if bare else None, why='captcha_box')
+
+
+_COOKIES = re.compile(r'\bcookies?\b', re.I)
+_FOR_THE_PERSON = re.compile(r'\bFCRA\b|fair credit|permissible|\bcertify\b|own (?:purposes?|use)', re.I)
+_NAME_WORDS = re.compile(r'\b(?:first|last|full|sur)[ _-]?name\b|\bsurname\b', re.I)
+_EMAIL_WORDS = re.compile(r'\be-?mail\b', re.I)
+_NEWSLETTER = re.compile(r'newsletter|subscribe', re.I)
+
+
+def asked_first(view: PageView, sent: bool) -> PageAnswer | None:
+	"""What the site wants before it shows anything: a legal agreement, a payment card, an account or an email address. None of them is given.
+	Only for a page on which nobody could be read. `sent`: the name went out. Before that only what stands in front of the search counts."""
+	def says(why: Why, text: str = '') -> PageAnswer:
+		return _answer(view, 'blocked', text, why)
+
+	main = [f for f, in_main in view.wanted if in_main]
+	if sent and any((f.autocomplete.lower().split() or [''])[-1].startswith('cc-') or _CARD.search(f.words) for f in main):
+		return says('wants_card')
+	# The site's own search is still there: a field below it is no wall.
+	asks = main if sent and not any(_NAME_WORDS.search(f.words) for f in main) else []
+	other: Why | None = 'wants_account' if any(f.type == 'password' for f in asks) else 'wants_email' if any((f.type == 'email' or _EMAIL_WORDS.search(f.words)) and not _NEWSLETTER.search(f.words) for f in asks) else None
+	for a in view.accepts:
+		near = a.near or a.around
+		purpose = _FOR_THE_PERSON.search(f'{a.label} {near}')
+		# Once the name went out, the site's own search has nothing more to ask: what its button says is no wall before the results.
+		# A cookie notice that names some terms stands in nobody's way. Terms under a field for an email address: the address is what is asked for.
+		if not (sent or a.over or a.search) or (sent and a.search and not a.over) or not agreement(a.label, a.around, sends=a.search) or (not purpose and (other or _COOKIES.search(near))):
+			continue
+		return says('wants_agreement', next((s for s in _sentences(near) if len(s) <= 400 and s.strip() != a.label.strip() and _LEGAL.search(s)), a.label))
+	return says(other) if other else None
+
+
+_LEGAL = re.compile(r'\b(?:agree|accept|certify|acknowledge|consent|FCRA)\b|fair credit reporting|own (?:purposes?|use)|permissible', re.I)
 
 
 def name_sent(req: SearchRequest, typed: set[str]) -> bool:
@@ -420,6 +512,17 @@ def searched_place(req: SearchRequest, typed: set[str]) -> Place:
 		city=city if typed & {'city', 'place'} or in_address(city) else '',
 		state=state if typed & {'state', 'place'} or in_address(state, STATE_NAMES.get(state.upper(), '')) else '',
 	)
+
+
+def place_answered(place: Place, view: PageView, homes: list[list[str]]) -> Place:
+	"""The part of the searched place that a page listing people really answers for. Some sites take a city and list the whole country all the
+	same. It counts when the page's address or title names it, or at least half of the listed people (`homes`) have lived there."""
+	page = f' {_norm(_address_words(view.url))} {_norm(view.title)} '
+	state = [x for x in (_norm(place.state), _norm(STATE_NAMES.get(place.state.upper(), ''))) if x]
+	city = _norm(place.city)
+	listed = [f' {" | ".join(_norm(h) for h in home)} ' for home in homes]
+	holds = lambda words: any(f' {w} ' in page for w in words if w) or (bool(listed) and 2 * sum(any(f' {w} ' in home for w in words if w) for home in listed) >= len(listed))  # noqa: E731
+	return Place(city=place.city if city and holds([city]) else '', state=place.state if state and holds(state) else '')
 
 
 def _address_words(url: str) -> str:
@@ -441,6 +544,8 @@ async def look(session: Any) -> PageView:
 		check_form=bool(raw.get('checkForm')),
 		widget=bool(raw.get('widget')),
 		fields=bool(raw.get('fields')),
+		wanted=tuple((FormField(str(f['type']), str(f['autocomplete']), str(f['words'])), bool(f['main'])) for f in raw.get('wanted') or []),
+		accepts=tuple(Accept(str(a['label']), str(a['around']), str(a['near']), bool(a['over']), bool(a['search'])) for a in raw.get('accepts') or []),
 	)
 
 
@@ -501,4 +606,4 @@ def quote(text: str) -> str | None:
 	return clean(text, 200) or None
 
 
-__all__ = ['BLOCKS_MAX', 'PageAnswer', 'PageView', 'Place', 'check_page', 'classify', 'found_line', 'human_check', 'human_check_page', 'in_the_way', 'look', 'name_sent', 'no_results', 'quote', 'read_answer', 'searched_place', 'turned_away']
+__all__ = ['BLOCKS_MAX', 'PageAnswer', 'PageView', 'Place', 'check_page', 'classify', 'found_line', 'human_check', 'human_check_page', 'in_the_way', 'look', 'name_sent', 'no_results', 'place_answered', 'quote', 'read_answer', 'searched_place', 'turned_away']

@@ -10,15 +10,18 @@
       ],
       "active": true,
       "searchUrl": "https://www.spokeo.com/{first}-{last}",
+      "placeUrl": "https://www.spokeo.com/{first}-{last}/{state_words}/{city_words}",
       "searchInputs": [
-        "name"
+        "name",
+        "city",
+        "state"
       ],
       "optOutUrl": "https://www.spokeo.com/optout",
       "needsListingUrl": true,
       "confirmation": "email_link",
       "needsAccount": false,
       "parent": "Spokeo, Inc.",
-      "notes": "Privacy page (footer: Spokeo, Inc.) says listings are removed through the Opt Out form at /optout, but that page returned 403, so the fields and confirmation step are unverified. The public /people-search page links name pages shaped like /First-Last (capitalized, no state or city). robots.txt also hints at deeper /First-Last/State/City/... paths, but those weren't verified. robots.txt disallows ClaudeBot except a few public pages. Could not fetch https://www.spokeo.com/optout (403) or https://help.spokeo.com/hc/en-us (403). Update 2026-12-21 (real browser): the opt-out page asks for the profile URL (e.g. /Last-First/City/ST/p<id>, or a /purchase?q= URL) and an email address; Spokeo emails a confirmation link to click. Each listing has its own URL and must be opted out separately; processing takes 24-48h and listings can reappear.",
+      "notes": "Privacy page (footer: Spokeo, Inc.) says listings are removed through the Opt Out form at /optout, but that page returned 403, so the fields and confirmation step are unverified. The public /people-search page links name pages shaped like /First-Last (capitalized, no state or city). robots.txt also hints at deeper /First-Last/State/City/... paths, but those weren't verified. robots.txt disallows ClaudeBot except a few public pages. Could not fetch https://www.spokeo.com/optout (403) or https://help.spokeo.com/hc/en-us (403). Update 2026-12-21 (real browser): the opt-out page asks for the profile URL (e.g. /Last-First/City/ST/p<id>, or a /purchase?q= URL) and an email address; Spokeo emails a confirmation link to click. Each listing has its own URL and must be opted out separately; processing takes 24-48h and listings can reappear. Update 2026-12-29 (cloud browser, common names only): /First-Last lists people of the whole country, 30 to a page; /First-Last/State/City lists those of the city.",
       "checkedAt": "2026-12-21",
       "source": "site+big-ass-list",
       "sources": [
@@ -75,7 +78,7 @@
       "confirmation": "email_link",
       "needsAccount": false,
       "parent": "The Lifetime Value Co. (BeenVerified)",
-      "notes": "/app/optout/search redirects to /svc/optout/search/optouts (Cloudflare check cleared on its own). You search the opt-out database by first name, last name and optional state (Turnstile widget on the form), pick your record, give an email, then click the verification link; a second email confirms the opt-out, usually live within 24h. Free, no membership needed. Separate opt-outs exist for property search and contact search. Covered persons can email privacy@beenverified.com. One opt-out per email address (Big-Ass list). The family also includes PeopleLooker and PeopleSmart. Search form read on this page 2026-12-22.",
+      "notes": "/app/optout/search redirects to /svc/optout/search/optouts (Cloudflare check cleared on its own). You search the opt-out database by first name, last name and optional state (Turnstile widget on the form), pick your record, give an email, then click the verification link; a second email confirms the opt-out, usually live within 24h. Free, no membership needed. Separate opt-outs exist for property search and contact search. Covered persons can email privacy@beenverified.com. One opt-out per email address (Big-Ass list). The family also includes PeopleLooker and PeopleSmart. Search form read on this page 2026-12-22. Update 2026-12-29 (cloud browser, common names only): after the search it asks for age and middle name (can be skipped), then wants a box ticked about the FCRA before it shows anybody.",
       "checkedAt": "2026-12-22",
       "source": "site+big-ass-list",
       "sources": [
@@ -103,7 +106,7 @@
       "needsAccount": false,
       "parent": "PeopleConnect",
       "optOutGroup": "peopleconnect",
-      "notes": "https://www.truthfinder.com/opt-out/ redirects to the PeopleConnect Suppression Center (https://suppression.peopleconnect.us/login). Step 1 asks only for an email address; a verification email with a link is sent to continue. The page says one suppression covers name searches on all PeopleConnect people-search sites (TruthFinder, Instant Checkmate, Intelius, USSearch) and is free; it does not cover phone/address/email reverse lookups. Later steps not viewed (nothing submitted), so whether a listing URL is asked is unverified. Covered persons (judges, law enforcement) can email privacy@peopleconnect.us instead. Search form read on this page 2026-12-22.",
+      "notes": "https://www.truthfinder.com/opt-out/ redirects to the PeopleConnect Suppression Center (https://suppression.peopleconnect.us/login). Step 1 asks only for an email address; a verification email with a link is sent to continue. The page says one suppression covers name searches on all PeopleConnect people-search sites (TruthFinder, Instant Checkmate, Intelius, USSearch) and is free; it does not cover phone/address/email reverse lookups. Later steps not viewed (nothing submitted), so whether a listing URL is asked is unverified. Covered persons (judges, law enforcement) can email privacy@peopleconnect.us instead. Search form read on this page 2026-12-22. Update 2026-12-29 (cloud browser, common names only): a notice with \"I AGREE\" (FCRA) stands over the search form.",
       "checkedAt": "2026-12-22",
       "source": "site+big-ass-list",
       "sources": [
@@ -133,7 +136,7 @@
       "needsAccount": false,
       "parent": "PeopleConnect",
       "optOutGroup": "peopleconnect",
-      "notes": "https://www.intelius.com/opt-out/ redirects to the PeopleConnect Suppression Center (https://suppression.peopleconnect.us/login). Step 1 asks only for an email address; a verification email with a link is sent to continue. The page says one suppression covers name searches on all PeopleConnect people-search sites (TruthFinder, Instant Checkmate, Intelius, USSearch) and is free; it does not cover phone/address/email reverse lookups. Later steps not viewed (nothing submitted), so whether a listing URL is asked is unverified. Covered persons (judges, law enforcement) can email privacy@peopleconnect.us instead. The Intelius privacy center (app.intelius.com/privacy-center) also points to this tool for its 'family of people search websites'. Search form read on this page 2026-12-22.",
+      "notes": "https://www.intelius.com/opt-out/ redirects to the PeopleConnect Suppression Center (https://suppression.peopleconnect.us/login). Step 1 asks only for an email address; a verification email with a link is sent to continue. The page says one suppression covers name searches on all PeopleConnect people-search sites (TruthFinder, Instant Checkmate, Intelius, USSearch) and is free; it does not cover phone/address/email reverse lookups. Later steps not viewed (nothing submitted), so whether a listing URL is asked is unverified. Covered persons (judges, law enforcement) can email privacy@peopleconnect.us instead. The Intelius privacy center (app.intelius.com/privacy-center) also points to this tool for its 'family of people search websites'. Search form read on this page 2026-12-22. Update 2026-12-29 (cloud browser, common names only): by pressing Search one certifies to have read and accepted the terms of use; a notice with \"I AGREE\" (FCRA) follows.",
       "checkedAt": "2026-12-22",
       "source": "site+big-ass-list",
       "sources": [
@@ -152,6 +155,7 @@
       ],
       "active": true,
       "searchUrl": "https://www.peoplefinders.com/",
+      "humanCheck": "sometimes",
       "searchInputs": [
         "name",
         "city",
@@ -182,6 +186,7 @@
       ],
       "active": true,
       "searchUrl": "https://www.mylife.com/",
+      "humanCheck": "sometimes",
       "searchInputs": [
         "name"
       ],
@@ -226,7 +231,7 @@
       "needsAccount": false,
       "parent": "PeopleConnect",
       "optOutGroup": "peopleconnect",
-      "notes": "https://www.instantcheckmate.com/opt-out/ redirects to the PeopleConnect Suppression Center (https://suppression.peopleconnect.us/login). Step 1 asks only for an email address; a verification email with a link is sent to continue. The page says one suppression covers name searches on all PeopleConnect people-search sites (TruthFinder, Instant Checkmate, Intelius, USSearch) and is free; it does not cover phone/address/email reverse lookups. Later steps not viewed (nothing submitted), so whether a listing URL is asked is unverified. Covered persons (judges, law enforcement) can email privacy@peopleconnect.us instead. Search form read on this page 2026-12-22.",
+      "notes": "https://www.instantcheckmate.com/opt-out/ redirects to the PeopleConnect Suppression Center (https://suppression.peopleconnect.us/login). Step 1 asks only for an email address; a verification email with a link is sent to continue. The page says one suppression covers name searches on all PeopleConnect people-search sites (TruthFinder, Instant Checkmate, Intelius, USSearch) and is free; it does not cover phone/address/email reverse lookups. Later steps not viewed (nothing submitted), so whether a listing URL is asked is unverified. Covered persons (judges, law enforcement) can email privacy@peopleconnect.us instead. Search form read on this page 2026-12-22. Update 2026-12-29 (cloud browser, common names only): by pressing Search one certifies to have read and accepted the terms of use.",
       "checkedAt": "2026-12-22",
       "source": "site+big-ass-list",
       "sources": [
@@ -374,6 +379,7 @@
       ],
       "active": true,
       "searchUrl": "https://www.411.com/",
+      "humanCheck": "sometimes",
       "searchInputs": [
         "name",
         "city",
@@ -577,7 +583,7 @@
       "needsAccount": false,
       "parent": "PeopleConnect",
       "optOutGroup": "peopleconnect",
-      "notes": "https://www.ussearch.com/opt-out/ redirects to the PeopleConnect Suppression Center (https://suppression.peopleconnect.us/login). Step 1 asks only for an email address; a verification email with a link is sent to continue. The page says one suppression covers name searches on all PeopleConnect people-search sites (TruthFinder, Instant Checkmate, Intelius, USSearch) and is free; it does not cover phone/address/email reverse lookups. Later steps not viewed (nothing submitted), so whether a listing URL is asked is unverified. Covered persons (judges, law enforcement) can email privacy@peopleconnect.us instead. The home page starts a guided search (Get started); no plain form seen 2026-12-22.",
+      "notes": "https://www.ussearch.com/opt-out/ redirects to the PeopleConnect Suppression Center (https://suppression.peopleconnect.us/login). Step 1 asks only for an email address; a verification email with a link is sent to continue. The page says one suppression covers name searches on all PeopleConnect people-search sites (TruthFinder, Instant Checkmate, Intelius, USSearch) and is free; it does not cover phone/address/email reverse lookups. Later steps not viewed (nothing submitted), so whether a listing URL is asked is unverified. Covered persons (judges, law enforcement) can email privacy@peopleconnect.us instead. The home page starts a guided search (Get started); no plain form seen 2026-12-22. Update 2026-12-29 (cloud browser, common names only): an \"I Agree\" box of its own (terms) stands before the search. It is no human check.",
       "checkedAt": "2026-12-22",
       "source": "site+big-ass-list",
       "sources": [
@@ -604,7 +610,7 @@
       "confirmation": "email_link",
       "needsAccount": false,
       "parent": "The Lifetime Value Co. (BeenVerified)",
-      "notes": "Privacy policy says the site is provided by The Lifetime Value Co. LLC acting through PeopleLooker LLC. Opt-out page /svc/optout/search/optouts (Cloudflare check cleared by itself): search for your record by first and last name (Turnstile widget), select it, give an email, click the verification link; a second email confirms the opt-out. Separate property-search opt-out. Contact privacy@peoplelooker.com. Same layout as BeenVerified's opt-out. Search form read on this page 2026-12-22.",
+      "notes": "Privacy policy says the site is provided by The Lifetime Value Co. LLC acting through PeopleLooker LLC. Opt-out page /svc/optout/search/optouts (Cloudflare check cleared by itself): search for your record by first and last name (Turnstile widget), select it, give an email, click the verification link; a second email confirms the opt-out. Separate property-search opt-out. Contact privacy@peoplelooker.com. Same layout as BeenVerified's opt-out. Search form read on this page 2026-12-22. Update 2026-12-29 (cloud browser, common names only): after more than a minute of progress screens it wants a box ticked about the FCRA and an email address before it shows anybody.",
       "checkedAt": "2026-12-22",
       "source": "site+big-ass-list",
       "sources": [
@@ -672,6 +678,7 @@
       ],
       "active": true,
       "searchUrl": "https://www.addresses.com/",
+      "humanCheck": "sometimes",
       "searchInputs": [
         "name",
         "state"
@@ -787,6 +794,7 @@
       ],
       "active": true,
       "searchUrl": "https://www.usphonebook.com/{first_slug}-{last_slug}",
+      "placeUrl": "https://www.usphonebook.com/{first_slug}-{last_slug}/{state_name_slug}/{city_slug}",
       "searchInputs": [
         "name",
         "city",
@@ -798,7 +806,7 @@
       "confirmation": "email_link",
       "needsAccount": false,
       "parent": null,
-      "notes": "/opt-out redirects to /removal. First step asks for subject first/middle/last name and email (agent fields optional) plus a CAPTCHA; an emailed link (valid 24h) opens the record removal form, whose details must match the record. Confirmation email; allow ~3 days. Second-form fields (including any listing URL) not visible without the email link. Site's SearchAction target is /{search_term_string} and name pages are /{first}-{last}; header search POSTs to /search (name, city, state, or phone). Privacy notice names no operating company (footer mentions partner EnformionGO for an API, not as owner); opt-out phone 888-747-4095. Same page template as PeopleSearchNow. Reported (Big-Ass list, Dec 2026) to remove addresses only for residents of states with privacy laws.",
+      "notes": "/opt-out redirects to /removal. First step asks for subject first/middle/last name and email (agent fields optional) plus a CAPTCHA; an emailed link (valid 24h) opens the record removal form, whose details must match the record. Confirmation email; allow ~3 days. Second-form fields (including any listing URL) not visible without the email link. Site's SearchAction target is /{search_term_string} and name pages are /{first}-{last}; header search POSTs to /search (name, city, state, or phone). Privacy notice names no operating company (footer mentions partner EnformionGO for an API, not as owner); opt-out phone 888-747-4095. Same page template as PeopleSearchNow. Reported (Big-Ass list, Dec 2026) to remove addresses only for residents of states with privacy laws. Update 2026-12-29 (cloud browser, common names only): /first-last lists the whole country; /first-last/state/city the city. The names in a card's list of relatives are links too: a relative of the same name has a listing of their own.",
       "checkedAt": "2026-12-21",
       "source": "site+big-ass-list",
       "sources": [
@@ -839,13 +847,15 @@
     },
     {
       "id": "clustal",
+      "plainSearch": true,
       "name": "Clustal",
       "domains": [
         "clustal.org",
         "nictusa.com"
       ],
       "active": true,
-      "searchUrl": "https://nictusa.com/",
+      "searchUrl": "https://nictusa.com/directory/{last_initial}/{first_slug}-{last_slug}/",
+      "placeUrl": "https://nictusa.com/directory/{last_initial}/{first_slug}-{last_slug}/{state_lc}/{city_slug}/",
       "searchInputs": [
         "name",
         "city",
@@ -856,7 +866,7 @@
       "confirmation": "email_link",
       "needsAccount": false,
       "parent": null,
-      "notes": "Take the URL from the full-record view (not the results page), give an email, then click the emailed link. One email address per listing. Update 2026-12-22: the site now redirects to nictusa.com. Search form read on this page 2026-12-22.",
+      "notes": "Take the URL from the full-record view (not the results page), give an email, then click the emailed link. One email address per listing. Update 2026-12-22: the site now redirects to nictusa.com. Search form read on this page 2026-12-22. Update 2026-12-29 (cloud browser, common names only): the form wants a suggestion picked; the directory address lists the same people without it, for the country or for a city.",
       "checkedAt": "2026-12-22",
       "source": "site+big-ass-list",
       "sources": [
@@ -947,6 +957,7 @@
       ],
       "active": true,
       "searchUrl": "https://nationalpublicdata.com/",
+      "placeUrl": "https://nationalpublicdata.com/people/{last_initial}/{first_slug}-{last_slug}/{state_lc}/{city_slug}/",
       "searchInputs": [
         "name",
         "city",
@@ -957,7 +968,7 @@
       "confirmation": "email_link",
       "needsAccount": false,
       "parent": null,
-      "notes": "Copy the record URL from its search, paste it into the opt-out form with an email, confirm by link. Search form read on this page 2026-12-22.",
+      "notes": "Copy the record URL from its search, paste it into the opt-out form with an email, confirm by link. Search form read on this page 2026-12-22. Update 2026-12-29 (cloud browser, common names only): the search form ignores the city. The address with state and city lists the people there.",
       "checkedAt": "2026-12-22",
       "source": "site+big-ass-list",
       "sources": [
@@ -1058,7 +1069,7 @@
       "confirmation": "email_link",
       "needsAccount": false,
       "parent": null,
-      "notes": "Removal takes the URL of each page that shows the person (also email, phone, address), then an emailed confirmation link. Search form read on this page 2026-12-22.",
+      "notes": "Removal takes the URL of each page that shows the person (also email, phone, address), then an emailed confirmation link. Search form read on this page 2026-12-22. Update 2026-12-29 (cloud browser, common names only): a notice with \"I Accept\" (own purposes, terms of use) stands before the search.",
       "checkedAt": "2026-12-22",
       "source": "site+big-ass-list",
       "sources": [
@@ -1125,7 +1136,7 @@
         "infotracer.com"
       ],
       "active": true,
-      "searchUrl": "https://infotracer.com/",
+      "searchUrl": "unknown",
       "searchInputs": [
         "name",
         "city",
@@ -1136,13 +1147,14 @@
       "confirmation": "unknown",
       "needsAccount": false,
       "parent": null,
-      "notes": "Online opt-out form; a mail or fax form also exists. Search form read on this page 2026-12-22.",
+      "notes": "Online opt-out form; a mail or fax form also exists. Search form read on this page 2026-12-22. Update 2026-12-29 (cloud browser, common names only): the search button opens BeenVerified through a partner link that carries the name, city and state. Not searched for that reason.",
       "checkedAt": "2026-12-22",
       "source": "site+big-ass-list",
       "sources": [
         "https://github.com/yaelwrites/Big-Ass-Data-Broker-Opt-Out-List",
         "https://infotracer.com/"
-      ]
+      ],
+      "noSearch": "Its search sends your name and city on to another company."
     },
     {
       "id": "voterrecords",
@@ -1263,7 +1275,7 @@
       "confirmation": "unknown",
       "needsAccount": "unknown",
       "parent": "The Lifetime Value Co. (BeenVerified)",
-      "notes": "Part of the BeenVerified family (Big-Ass list). Search form read on this page 2026-12-22.",
+      "notes": "Part of the BeenVerified family (Big-Ass list). Search form read on this page 2026-12-22. Update 2026-12-29 (cloud browser, common names only): after about a minute of progress screens it wants an email address before it shows anybody.",
       "checkedAt": "2026-12-22",
       "source": "site+big-ass-list",
       "sources": [

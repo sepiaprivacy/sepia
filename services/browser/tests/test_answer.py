@@ -123,6 +123,10 @@ def test_a_human_check(said):
 	assert kind(said, NONE) == 'captcha_failed'  # such a page answers nothing
 	assert kind(said, 'An ordinary page. ' * 100) is None  # the words alone, on a long page, are not a check
 	assert kind('Checking', title='Just a moment...', status=403) == 'captcha_failed'
+	# Between the site's own menu and footer: long, and still a check. With an ordinary status, or the title of a flat refusal, it is not.
+	long = 'Our family trees are free for everybody. ' * 60
+	assert kind(long, title='Just a moment...', status=403) == 'captcha_failed'
+	assert kind(long, title='Just a moment...') is None and kind(long, title='Attention Required!', status=403) is None
 
 
 def test_a_refusal():

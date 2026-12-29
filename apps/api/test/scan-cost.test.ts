@@ -7,7 +7,7 @@ import type { Me, PeopleSearchReport, SearchCandidate } from '@sepia/contracts'
 import { call, createFakeBrowser, scriptedModel, type FakeBrowser } from '@sepia/agent/testing'
 import { checkBudget, createBrokerDirectory, readConfig } from '@sepia/agent'
 import { newRef, newRequest } from '@sepia/core'
-import { auditSites, MAX_RETRY_SCANS, NOT_SEARCHABLE, POSTPONED, FRESH_AUDIT_MS, rescanOnVisit, scanOrder, scanSites, searchAgainAt, scheduleScans, startScan } from '../src/people-search.ts'
+import { auditSites, MAX_RETRY_SCANS, NOT_SEARCHABLE, POSTPONED, FRESH_AUDIT_MS, rescanOnVisit, scanOrder, scanSites, searchAgainAt, scheduleScans, startScan, worthAnotherTry } from '../src/people-search.ts'
 import { DATABASE_URL, setup, type Harness } from './helpers.ts'
 
 const DAY = 86_400_000
@@ -47,6 +47,16 @@ describe('when a site is searched again', () => {
 })
 
 describe('the order a scan searches sites in', () => {
+  it('a human check that comes and goes is worth one more try on another day; any other check is not', () => {
+    const now = Date.now()
+    const check = (days: number) => ({ outcome: 'captcha_failed', at: now - days * DAY })
+    expect(worthAnotherTry({ humanCheck: 'sometimes' }, check(1), now)).toBe(false)
+    expect(worthAnotherTry({ humanCheck: 'sometimes' }, check(3), now)).toBe(true)
+    expect(worthAnotherTry({}, check(3), now)).toBe(false)
+    expect(worthAnotherTry({ humanCheck: 'sometimes' }, { outcome: 'blocked', at: now - 3 * DAY }, now)).toBe(false)
+    expect(worthAnotherTry({}, { outcome: 'failed', at: now - DAY }, now)).toBe(true)
+  })
+
   it('searches the sites with an open or opted-out listing first, then the ones not searched for longest', () => {
     const [a, b, c, d, e] = scanSites()
     const order = scanOrder(
@@ -335,7 +345,7 @@ describe.skipIf(!DATABASE_URL)('what scans cost', { timeout: 30_000 }, () => {
 
   it('a site that waited for room is searched when there is room, however long after the scan', async () => {
     const browser = paidSearches()
-    await start(browser, { PEOPLE_SEARCH_AI: 'on', SPEND_CAP_MONTH_USD: '1', SPEND_CAP_SCAN_SHARE: '0.5' })
+    await start(browser, { PEOPLE_SEARCH_AI: 'on', SPEND_CAP_MONTH_USD: '0.9', SPEND_CAP_SCAN_SHARE: '0.5' })
     await startScan(h.deps, me, 'manual')
     await drain()
     const waited = (await h.deps.store.latestSiteResults(me)).filter((r) => r.outcome === POSTPONED).map((r) => r.siteId)
@@ -344,7 +354,7 @@ describe.skipIf(!DATABASE_URL)('what scans cost', { timeout: 30_000 }, () => {
     expect(await scheduleScans(h.deps, Date.now() + 6 * DAY)).toBe(1)
     expect((await drain()).trigger).toBe('retry')
     const after = await h.deps.store.latestSiteResults(me)
-    expect(after.filter((r) => waited.includes(r.siteId) && r.outcome !== POSTPONED)).toHaveLength(9)
+    expect(after.filter((r) => waited.includes(r.siteId) && r.outcome !== POSTPONED)).toHaveLength(8)
     // Still bounded: a few retry scans per full scan, as for failed sites.
     let retries = 1
     for (const days of [6.2, 6.4, 6.6, 6.8]) {
@@ -402,6 +412,33 @@ describe.skipIf(!DATABASE_URL)('what scans cost', { timeout: 30_000 }, () => {
     }
     expect(retries).toBe(MAX_RETRY_SCANS)
     expect(MAX_RETRY_SCANS).toBe(3)
+  })
+
+  it('the page of their city is asked however few people the page of the whole country showed, unless that one said nobody', async () => {
+    const other = (n: number): SearchCandidate => ({ listingUrl: `https://www.spokeo.com/p/${n}`, name: 'Sam Other', age: 50, locations: ['Reno, NV'], relatives: [], phones: [], screenshot: null })
+    for (const [listed, pages] of [[1, 2], [5, 2], [30, 2], [0, 1]] as const) {
+      const browser = createFakeBrowser(undefined, () => (listed ? { outcome: 'found', steps: 0, candidates: Array.from({ length: listed }, (_, i) => other(i)) } : { outcome: 'none', steps: 0 }))
+      await start(browser, { PEOPLE_SEARCH_AI: 'on' })
+      await startScan(h.deps, me, 'manual', ['spokeo'])
+      await drain()
+      expect(browser.searches.filter((s) => !s.readUrls).length, `${listed} listed`).toBe(pages)
+      if (listed) await h.close()
+    }
+  })
+
+  it('a page of their city that could not be read is said, and the site does not count as one without a match', async () => {
+    const cityPage = (url: string) => new URL(url).pathname.split('/').length > 2
+    const browser = createFakeBrowser(undefined, (req) => (cityPage(req.url) ? { outcome: 'failed', why: 'no_answer', steps: 0 } : { outcome: 'found', steps: 0, candidates: [{ listingUrl: 'https://www.spokeo.com/p/1', name: 'Sam Other', age: 50, locations: ['Reno, NV'], relatives: [], phones: [], screenshot: null }] }))
+    await start(browser, { PEOPLE_SEARCH_AI: 'on' })
+    await startScan(h.deps, me, 'manual', ['spokeo'])
+    await drain()
+    const r = (await h.call('GET', '/api/people-search')).json as PeopleSearchReport
+    const row = r.sites.find((s) => s.siteId === 'spokeo')!
+    const city = browser.searches.find((s) => cityPage(s.url))!.inputs
+    const label = `${city.fullName} in ${city.city}, ${city.state}`
+    expect(row).toMatchObject({ status: 'not_found', unanswered: [label], searched: [city.fullName] })
+    expect(row.note).toBe(`No match for ${city.fullName}. No answer for ${label}. So this site is only partly searched.`)
+    expect(r.totals.notFound).toBe(0)
   })
 
   it('the retry window is counted from the full scan and ends', async () => {

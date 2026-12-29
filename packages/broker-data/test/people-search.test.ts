@@ -108,6 +108,21 @@ describe('people-search catalog', () => {
     expect(stateCode('ON')).toBeNull()
   })
 
+  it("a site's page for one city has the city and the state in its address", () => {
+    const place = (id: string) => fillSearchUrl(getSite(id)!.placeUrl!, { first: 'José', last: "O'Neil", city: 'St. Louis Park', state: 'mn' })
+    expect(place('spokeo')).toBe("https://www.spokeo.com/Jos%C3%A9-O'Neil/Minnesota/St-Louis-Park")
+    expect(place('usphonebook')).toBe('https://www.usphonebook.com/jose-o-neil/minnesota/st-louis-park')
+    expect(place('clustal')).toBe('https://nictusa.com/directory/o/jose-o-neil/mn/st-louis-park/')
+    for (const s of peopleSearchSites.filter((x) => x.placeUrl)) {
+      expect(searchable(s) && urlOnSite(fillSearchUrl(s.placeUrl!, { first: 'Jane', last: 'Public', city: 'New York', state: 'NY' })!, s), s.id).toBe(true)
+      expect(fillSearchUrl(s.placeUrl!, { first: 'Jane', last: 'Public' })).toBeNull()
+    }
+    const ok = getSite('spokeo')!
+    expect(() => validateSite({ ...ok, placeUrl: 'https://www.spokeo.com/{first}' })).toThrow(/placeUrl/)
+    expect(() => validateSite({ ...ok, placeUrl: 'https://elsewhere.example/{state_lc}/{city_slug}' })).toThrow(/domains/)
+    expect(() => validateSite({ ...ok, humanCheck: 'always' as never })).toThrow(/humanCheck/)
+  })
+
   it('every searchable template fills for a typical profile', () => {
     for (const s of peopleSearchSites.filter(searchable)) {
       const url = fillSearchUrl(s.searchUrl!, { first: 'Jane', last: 'Public', city: 'Oakland', state: 'CA' })
@@ -118,7 +133,7 @@ describe('people-search catalog', () => {
 
   it('every active site can be searched, or says why not', () => {
     const cannot = peopleSearchSites.filter((s) => s.active && !searchable(s))
-    expect(cannot.map((s) => s.id).sort()).toEqual(['clustrmaps', 'nuwber', 'unpan'])
+    expect(cannot.map((s) => s.id).sort()).toEqual(['clustrmaps', 'infotracer', 'nuwber', 'unpan'])
     for (const s of cannot) expect(s.noSearch, s.id).toMatch(/\.$/)
     const { noSearch: _, ...silent } = getSite('nuwber')!
     expect(() => validateSite(silent)).toThrow(/noSearch/)

@@ -587,7 +587,7 @@ describe.skipIf(!DATABASE_URL)('the investigator', { timeout: 60_000 }, () => {
     const r = (await h.call('GET', '/api/people-search')).json
     const row = r.sites.find((x: any) => x.siteId === A)
     expect(row).toMatchObject({ status: 'not_found', unanswered: [expect.stringMatching(/^Dale Holt/)] })
-    expect(row.searched).toEqual([expect.stringMatching(/^Dale Lindsey/)])
+    expect(row.searched.length > 0 && row.searched.every((x: string) => /^Dale Lindsey/.test(x))).toBe(true)
     expect(row.note).toMatch(/^No match for Dale Lindsey.*\. No answer for Dale Holt.*\./)
     const clear = r.sites.filter((x: any) => x.status === 'not_found' && !x.listings.length)
     expect(r.totals.notFound).toBe(clear.filter((x: any) => !x.unanswered).length)

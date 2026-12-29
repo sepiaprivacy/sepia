@@ -10,7 +10,7 @@ import pytest
 
 from app.agent import run_fill
 from app.models import FillRequest
-from app.walls import Field, address_wall, button_wall, form_wall
+from app.walls import Field, address_wall, agreement, button_wall, form_wall
 from tests import fixture_site
 from tests.scripted_llm import ScriptedLLM, _text_of
 from tests.test_e2e_fixture import VALUES, _chromium_available, settings, site  # noqa: F401
@@ -190,3 +190,56 @@ async def test_a_person_named_pay_gets_their_form_sent(site):  # noqa: F811
 	llm.fill['fullName'] = 'Bill Pay'
 	res = await go(site, '/to-listing', llm, values={**VALUES, 'fullName': 'Bill Pay', 'listingUrl': site.base_url + path}, identify={'name': 'Bill Pay'})
 	assert len(site.submissions) == 1 and 'payment' not in res.missing, res.notes
+
+
+OWN_PURPOSE = 'Private search. I use this service for my own purposes and not for a third party. I accept the Terms of Use and Privacy Policy.'
+FCRA = 'You may not use this for hiring or credit. By continuing you agree to use the reports only as the FCRA allows.'
+COOKIES = 'We use cookies to run the site and share data with third parties. Privacy Policy'
+
+
+@pytest.mark.parametrize(('label', 'around', 'refused'), [
+	('I Accept', OWN_PURPOSE, True), ('I AGREE', FCRA, True), ('Continue', FCRA, True), ('Yes, I understand', FCRA, True),
+	('I certify that I will not use this for a purpose the Fair Credit Reporting Act covers', '', True),
+	# A cookie notice, a refusal, and buttons that only stand near a footer with its terms.
+	('Accept all', COOKIES, False), ('Agree & proceed', COOKIES, False), ('Reject all', OWN_PURPOSE, False), ('I do not agree', FCRA, False),
+	# The press itself is the statement, whatever the button is called.
+	('Search', 'By clicking "Search" you certify that you have read and agree to our Privacy Policy and Terms of Use.', True),
+	('Find people', 'By clicking the button below, you agree to our Terms of Service.', True),
+	('Search', 'By clicking "Subscribe" you agree to our Terms of Service.', False), ('Menu', 'By clicking Search you agree to our Terms of Use.', False),
+	('Search', 'By using this site you agree to our Terms of Use.', False),
+	('Search', FCRA, True), ('Menu', FCRA, False), ('Continue', 'Choose an age range. Terms of Use', False), ('', FCRA, False),
+])
+def test_what_accepts_a_legal_statement(label, around, refused):
+	assert agreement(label, around) is refused
+
+
+# Any act that a search is made of, tied to an agreement, in either order.
+PRESSES = [
+	'By searching, you agree to our Terms of Use', 'By continuing, you agree to our Terms of Service', 'By clicking Search, you agree to our Terms',
+	'By using this search you agree to the Terms of Service and FCRA', 'You agree to our Terms of Service by clicking Search', 'By proceeding, I agree to the Terms of Service',
+	'By submitting this form you accept our conditions.', 'By running a search, you consent to our Terms and Privacy Policy.', 'When you search, you agree to the Terms.', 'Clicking "Search" means you agree to our Terms.',
+	'Your search constitutes acceptance of our Terms & Conditions.', 'I certify by pressing the button below that I will respect the FCRA.', 'You acknowledge the Terms of Use by performing a search.',
+	'By using this service you agree to the Terms.', 'By using this site you agree to follow the FCRA.', 'By continuing you agree to our cookie policy and Terms of Use.', 'By clicking Search you agree to Acme.com\'s Terms.',
+	'By tapping on Search you\nagree to our\nTerms', 'If you proceed, you accept the conditions.', 'By clicking Search you agree to the following. Terms of Use apply.',
+]
+NOT_PRESSES = [
+	'By using this site you agree to our Terms of Use.', 'By accessing or using our website, you agree to the Terms.', 'By continuing to use this site you agree to our Terms.', 'Your continued use of the website constitutes acceptance of the Terms.',
+	'By continuing, you agree to our use of cookies.', 'We use cookies. By continuing you agree. Terms of Use', 'By clicking "Subscribe" you agree to our Terms of Service.', 'By submitting your email you agree to our Terms.',
+	'By clicking "I Accept" you agree to our Terms.', 'Terms of Use. Privacy Policy. Search by name, phone or address.', 'Search the records of people who agree in terms of age.', 'You may not use this for a purpose under the FCRA. Search by name.',
+]
+
+
+@pytest.mark.parametrize('label', ['Search', 'Find people', 'GO', ''])
+@pytest.mark.parametrize(('around', 'refused'), [*((s, True) for s in PRESSES), *((s, False) for s in NOT_PRESSES)])
+def test_what_sending_a_search_agrees_to(label, around, refused):
+	assert agreement(label, f'Find anybody {label}\n{around}\nAbout us Contact', sends=True) is refused
+	if label:
+		assert agreement(label, around) is refused
+	assert agreement('Menu', around) is False
+
+
+@pytest.mark.parametrize(('label', 'around', 'refused'), [
+	('I agree', 'I agree to the Terms', True), ('Accept', 'I accept your conditions.', True), ('Accept', 'We use cookies. You accept our cookie terms.', False), ('Accept all', 'We use cookies. Terms Privacy', False),
+])
+def test_bare_terms_count_where_somebody_agrees_to_them(label, around, refused):
+	assert agreement(label, around) is refused
