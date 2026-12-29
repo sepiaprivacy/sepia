@@ -7,7 +7,7 @@ import { coveredWith, getSite as catalogSite, peopleSearchSites, registryBrokerF
 import { firstForm, formDoor, formHandedOver, isPeopleSearchRef, listingIdOfRef, OPT_OUT_ROUNDS, searchVariants, type CaseView, type SearchVariant } from '@sepia/agent'
 import { LOOK_ANSWERS, WEB_ENGINE_NAMES, type RoundState, type SearchHintsInput, type WebEngine } from '@sepia/contracts'
 import {
-  composeWebQuery, ENGINE_REST_MS, FRONTIER_LIMITS, factProves, frontier, isCommonName, isRelativeName, listingGaps, matchListing, nameCommonness, nameParts, plainWebQueries, recheckDueAt, RECHECK_DAYS, relatedName, sameRecord, webAddsNothing, webDirection, webQueryKey,
+  composeWebQuery, directionKey, ENGINE_REST_MS, FRONTIER_LIMITS, factProves, frontier, isCommonName, isRelativeName, listingGaps, matchListing, nameCommonness, nameParts, plainWebQueries, recheckDueAt, RECHECK_DAYS, relatedName, sameRecord, webAddsNothing, webDirection, webQueryKey,
   type Direction, type DirectionKind, type FactStanding, type Frontier, type FrontierCase, type FrontierListing, type FrontierSearch, type Judgement, type MatchCandidate, type MatchProfile, type QueryFact, type SearchEnd, type WebQuery,
 } from '@sepia/core'
 import { normalizeFact, normalizeListingUrl, type FactRecord, type FactValue, type IntentDetailRecord, type ListingRecord, type SubmissionRecord, type VerdictInput } from '@sepia/db'
@@ -58,6 +58,16 @@ export interface JobDetail {
   others?: SetAside[]
 }
 
+/** A search the lead planned. Code starts it when its turn comes and it is still allowed (case-work.ts `workPlan`). */
+export interface PlanStep {
+  siteId: string
+  nameId: string
+  cityId: string | null
+  /** The lead's reason, as `keepWhy` keeps it. */
+  why: string
+}
+export const planKey = (s: PlanStep): string => directionKey.search(s.siteId, s.nameId, s.cityId)
+
 export interface CaseFile {
   userId: string
   scanId: string
@@ -73,6 +83,9 @@ export interface CaseFile {
   hints: SearchHintsInput
   facts: FactRecord[]
   listings: ListingRecord[]
+  /** What is still to come of the lead's plan for this round, in its order, and the goal it is kept on. */
+  plan: readonly PlanStep[]
+  goalId: string | null
   /** Jobs of this round, newest first. */
   jobs: IntentDetailRecord[]
   /** Every job of the last `HISTORY_MS`, newest first. */
@@ -439,7 +452,9 @@ export function boardOf(deps: Pick<Deps, 'env'>, c: CaseFile, kinds: ReadonlySet
   const sure = fc.listings.filter((l) => l.verdict === 'match' && (l.question === 'none' || l.question === 'open')).length
   const f = frontier(fc, { searchesPerSite: searchesPerSite(deps), failedRestDays: 0.75, openQuestions: QUESTIONS + sure })
   const extraAi = 1 + extraSearches(deps as Deps, false)
-  const searched = (siteId: string) => fc.searches.filter((s) => s.siteId === siteId).length + c.taken.filter((j) => j.kind === 'search_site' && j.siteId === siteId).length
+  // One the lead dropped was never made: it takes nothing from what the site gets.
+  const searched = (siteId: string) => fc.searches.filter((s) => s.siteId === siteId).length + c.taken.filter((j) => j.kind === 'search_site' && j.siteId === siteId && j.status !== 'dropped').length
+  const offered = new Map<string, number>()
   const open = f.open.filter((d) => {
     if (!kinds.has(d.kind) || REMOVAL_KINDS.has(d.kind)) return false
     // Between rounds nothing new is looked for. A question about what was found may still be put.
@@ -448,7 +463,11 @@ export function boardOf(deps: Pick<Deps, 'env'>, c: CaseFile, kinds: ReadonlySet
     const site = catalogSite(d.siteId)
     if (!d.needsModel) return true
     // Without a model such a site can still be asked in a plain round only when code can read it.
-    return o.allowModel && !c.round.plain && !c.round.codeOnly.includes(d.siteId) && !!site && searched(d.siteId) < extraAi
+    if (!o.allowModel || c.round.plain || c.round.codeOnly.includes(d.siteId) || !site) return false
+    // No more of its searches than it may still get, the best first: a second one beside its only one would never be made.
+    const n = (offered.get(d.siteId) ?? 0) + 1
+    offered.set(d.siteId, n)
+    return searched(d.siteId) + n <= extraAi
   })
   const made = new Set([...c.jobs, ...c.taken].flatMap((j) => (j.query ? [webQueryKey(j.query)] : [])))
   const facts = queryFacts(c)
@@ -534,7 +553,10 @@ export async function loadCase(deps: Deps, userId: string, scanId: string, open:
   const theirs = listings.filter((l) => l.approved && l.status !== 'rejected' && l.status !== 'removed')
   const waitsForMail = theirs.some((l) => l.confirmMailAt !== null && SENT.includes(l.status))
   const mail = new Set(waitsForMail ? (await store.unhandledInbound(userId)).flatMap((m) => (m.authentic && isPeopleSearchRef(m.ref) ? [listingIdOfRef(m.ref)] : [])) : [])
+  const goal = open && all.find((j) => j.goal && j.kind === 'find_listings' && j.status === 'open')
+  const planned = (goal || null)?.detail as { scanId: string; steps: PlanStep[] } | null | undefined
   return {
+    plan: planned?.scanId === scanId ? planned.steps : [], goalId: goal ? goal.id : null,
     userId, scanId, round, now, searching: open !== null, ref: open ? scanId : betweenRounds(now), removal, mail, unsettled,
     ...(theirs.length ? await lettersTo(deps, userId, customer, new Set(theirs.map((l) => l.siteId))) : { letters: new Map(), lettersSentAt: new Map() }),
     history: jobs.filter((j) => j.createdAt > now - HISTORY_MS || (j.finishedAt ?? 0) > now - HISTORY_MS).reverse(), legalName: customer.legalName, city: customer.city, region: customer.region, hints, facts, listings,
@@ -596,13 +618,19 @@ function shorten(ids: readonly string[], letter: string): Map<string, string> {
   return new Map(ids.map((id, i) => [id, `${letter}${i + 1}`]))
 }
 
+/** What is open and not in the lead's plan already. */
+export function unplanned(c: Pick<CaseFile, 'plan'>, open: readonly Direction[]): Direction[] {
+  const planned = new Set(c.plan.map(planKey))
+  return open.filter((d) => !planned.has(d.key))
+}
+
 /** `before`: the ids the lead was shown earlier in this waking. A line keeps its number for as long as it is there. */
 export function shortIds(c: CaseFile, b: Board, before?: ShortIds): ShortIds {
   const fact = shorten(c.facts.map((f) => f.id), 'F')
   const listing = shorten([...c.listings].sort((a, z) => a.firstSeenAt - z.firstSeenAt || (a.id < z.id ? -1 : 1)).map((l) => l.id), 'L')
   const direction = new Map(before?.direction)
   const next = () => direction.size + 1
-  for (const d of [...b.removal, ...b.open, ...b.web.map((w) => w.direction)].slice(0, OPEN_SHOWN)) if (!direction.has(d.key)) direction.set(d.key, `D${next()}`)
+  for (const d of [...b.removal, ...unplanned(c, b.open), ...b.web.map((w) => w.direction)].slice(0, OPEN_SHOWN)) if (!direction.has(d.key)) direction.set(d.key, `D${next()}`)
   const back = (m: ReadonlyMap<string, string>) => (short: string) => [...m].find(([, s]) => s === short.trim().toUpperCase())?.[0] ?? null
   return { fact, listing, direction, factId: back(fact), listingId: back(listing), directionKey: back(direction) }
 }
@@ -669,7 +697,21 @@ function sayRemoval(l: ListingRecord, s: FrontierListing, c: CaseFile): string |
   return `${now}${looked}${own}${next}${back}${c.letters.get(l.siteId) === 'available' ? ', a letter can be sent' : c.letters.get(l.siteId) === 'sent' ? ', the company has a letter' : ''}`
 }
 
-export function toView(deps: Pick<Deps, 'env'>, c: CaseFile, b: Board, ids: ShortIds, left: { jobs: number }): CaseView {
+/** Those that answer often first. One nobody measured yet stands between them and those that mostly refuse. */
+export const byAnswers = <T>(xs: readonly T[], rate: (x: T) => number | null | undefined): T[] => [...xs].sort((a, b) => (rate(b) ?? 0.5) - (rate(a) ?? 0.5))
+
+/** The plan by what is asked, in the order in which each first comes. */
+function grouped(plan: readonly PlanStep[]): { nameId: string; cityId: string | null; sites: string[] }[] {
+  const out = new Map<string, { nameId: string; cityId: string | null; sites: string[] }>()
+  for (const { nameId, cityId, siteId } of plan) {
+    const same = out.get(`${nameId}|${cityId}`)
+    if (same) same.sites.push(siteId)
+    else out.set(`${nameId}|${cityId}`, { nameId, cityId, sites: [siteId] })
+  }
+  return [...out.values()]
+}
+
+export function toView(deps: Pick<Deps, 'env'>, c: CaseFile, b: Board, ids: ShortIds, left: { jobs: number; /** Jobs that may start now, and more searches than that may be planned. */ places?: number }): CaseView {
   const live = c.taken.filter((j) => j.status === 'queued' || j.status === 'running')
   const usable = new Set(usableFacts(c).map((f) => f.id))
   // Not the stand-in for a site that lets nobody in.
@@ -702,13 +744,14 @@ export function toView(deps: Pick<Deps, 'env'>, c: CaseFile, b: Board, ids: Shor
   return {
     name: nameCommonness(c.legalName),
     facts: c.facts.filter((f) => usable.has(f.id)).map((f) => ({ id: ids.fact.get(f.id)!, kind: f.kind, role: f.role, standing: f.standing, seenOn: [...new Set(f.sources.flatMap((s) => (s.siteId ? [s.siteId] : [])))], ...(f.kind === 'name' && !nameParts(f.text!)?.middle.length ? { note: 'no middle name' } : f.kind === 'relative' && f.standing !== 'given' ? { note: 'not for web searches' } : {}) })),
-    sites: b.case.sites.map((s) => {
+    sites: byAnswers(b.case.sites, (s) => s.answerRate).map((s) => {
       const mine = searches.filter((x) => x.siteId === s.id)
       const last = mine.at(-1)?.end
       const rate = s.answerRate
       return {
         id: s.id,
         state: busy.has(s.id) ? 'busy' as const : closed.has(s.id) || last === 'refused' || last === 'human_check' ? 'turned_away' as const : !c.round.siteIds.includes(s.id) ? 'other_round' as const : !s.searchable ? 'not_searchable' as const : full(s.id, mine) ? 'full' as const : mine.length ? 'searched' as const : 'ready' as const,
+        ...(getSite(s.id) && searchesThere(deps, getSite(s.id)!) === 1 ? { once: true } : {}),
         takes: s.takesPlace ? 'name_and_city' as const : 'name' as const,
         ...(c.history.some((j) => j.kind === 'hand_over_search' && j.siteId === s.id && j.status === 'done') ? { handed: true } : {}),
         ...(c.round.siteIds.includes(s.id) && before(s.id) ? { before: before(s.id)! } : {}),
@@ -730,14 +773,15 @@ export function toView(deps: Pick<Deps, 'env'>, c: CaseFile, b: Board, ids: Shor
       }
     }),
     open: [
-      ...[...b.removal, ...b.open].map((d) => ({ id: ids.direction.get(d.key), kind: d.kind as string, reason: d.reason === 'never_searched' && before(d.siteId) ? 'search_again' : (d.reason as string), siteId: d.siteId, nameId: d.nameId && (ids.fact.get(d.nameId) ?? null), cityId: d.cityId && (ids.fact.get(d.cityId) ?? null), listingId: d.listingId && (ids.listing.get(d.listingId) ?? null) })),
+      ...[...b.removal, ...unplanned(c, b.open)].map((d) => ({ id: ids.direction.get(d.key), kind: d.kind as string, reason: d.reason === 'never_searched' && before(d.siteId) ? 'search_again' : (d.reason as string), siteId: d.siteId, nameId: d.nameId && (ids.fact.get(d.nameId) ?? null), cityId: d.cityId && (ids.fact.get(d.cityId) ?? null), listingId: d.listingId && (ids.listing.get(d.listingId) ?? null) })),
       ...b.web.map((w) => ({ id: ids.direction.get(w.direction.key), kind: sayQuery(w.query, ids), reason: 'plain_query', siteId: '', nameId: null, cityId: null, listingId: null })),
     ].flatMap((d) => (d.id ? [{ ...d, id: d.id }] : [])),
     running: live.map((j) => `${sayJob(j, ids)}${j.runAfter > c.now + HOUR ? ` (in ${Math.max(1, Math.round((j.runAfter - c.now) / DAY))} days)` : ''}`),
     removal: c.removal.state === 'on' && !c.removal.model ? 'yes, but the money for forms and links is used up for now' : REMOVAL_WORDS[c.removal.state],
     recent: c.jobs.filter((j) => j.finishedAt !== null && !told(j)).sort((a, z) => z.finishedAt! - a.finishedAt!).slice(0, RECENT).map((j) => ({ what: sayJob(j, ids), result: [j.status === 'done' ? j.outcome : `${j.status}: ${j.outcome}`, why((j.detail as JobDetail | null)?.said ?? null)].filter(Boolean).join('. '), why: j.status === 'refused' ? null : why(j.why), ...(c.searching && j.status !== 'refused' && j.finishedAt! > c.round.lastWakeAt ? { fresh: true } : {}) })),
     web: { state: !c.searching ? 'between_rounds' : c.web.standing === 'on' ? 'on' : c.web.standing === 'declined' ? 'declined' : c.web.standing === 'off' ? 'off' : 'waiting_for_the_person', left: Math.max(0, deps.env.investigator.web.perRound - c.web.used), ...(webBefore ? { before: daysAgo(webBefore.finishedAt!) } : {}), engines: c.web.engines.map((e) => ({ name: WEB_ENGINE_NAMES[e.id], state: e.ready ? 'ready' : 'resting' })) },
-    left: { jobs: left.jobs, questions: Math.max(0, QUESTIONS - b.case.listings.filter((l) => l.question === 'open').length) },
+    ...(left.places === undefined ? {} : { plan: grouped(c.plan).map((g) => ({ nameId: ids.fact.get(g.nameId) ?? '?', cityId: g.cityId && (ids.fact.get(g.cityId) ?? '?'), sites: g.sites })) }),
+    left: { ...left, questions: Math.max(0, QUESTIONS - b.case.listings.filter((l) => l.question === 'open').length) },
   }
 }
 

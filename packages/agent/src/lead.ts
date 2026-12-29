@@ -1,7 +1,7 @@
-// The lead: one model that works a person's case step by step. Each time something changed it is woken, reads where the
-// case stands, and hands out a few small jobs, each with its reason. It chooses what to try, writes the web queries,
-// follows what was found, doubts a weak result, asks the person when only they can say, and stops when nothing is worth
-// trying.
+// The lead: one model that works a person's case. It plans the searches of a round, best first and with a reason for each group;
+// code keeps the plan and works through it. When there is something to decide it is woken, reads where the case stands, hands out
+// a few small jobs, each with its reason, and changes the plan. It chooses what to try, writes the web queries, follows what was
+// found, doubts a weak result, asks the person when only they can say, and stops when nothing is worth trying.
 //
 // What it cannot do is held elsewhere and by code. It sees ids and gaps, never a name, an age, a place or page text. A job
 // it asks for is checked (`LeadDesk.act`): consent, allowed sites, limits, money and repeats. It does not say who a listing
@@ -21,15 +21,17 @@ export interface CaseView {
   name: 'common' | 'uncommon' | 'unknown'
   facts: { id: string; kind: string; role: string | null; standing: string; seenOn: string[]; /** What cannot be done with it, such as a spelling. */ note?: string }[]
   /** `full`: it had as many searches as one round makes there. `other_round`: this round does not ask it. */
-  sites: { id: string; state: 'ready' | 'busy' | 'searched' | 'full' | 'turned_away' | 'not_searchable' | 'other_round'; takes: 'name' | 'name_and_city'; answers: 'often' | 'sometimes' | 'rarely' | 'unknown'; searches: string[]; /** The person has, or had, a ready search for it. */ handed?: boolean; /** How an earlier round ended there. */ before?: string }[]
+  sites: { id: string; state: 'ready' | 'busy' | 'searched' | 'full' | 'turned_away' | 'not_searchable' | 'other_round'; takes: 'name' | 'name_and_city'; answers: 'often' | 'sometimes' | 'rarely' | 'unknown'; searches: string[]; /** One search is all it gets in a round. */ once?: boolean; /** The person has, or had, a ready search for it. */ handed?: boolean; /** How an earlier round ended there. */ before?: string }[]
   listings: { id: string; siteId: string; state: string; agrees: string[]; conflicts: string[]; missing: string[]; seen: 'on_the_site' | 'own_page_read' | 'search_engine_only' | 'given_by_the_person'; /** Its own page cannot be opened. */ shut?: boolean; opened: number; removal: string | null }[]
   /** What code would do next, best first. */
   open: { id: string; kind: string; reason: string; siteId: string; nameId: string | null; cityId: string | null; listingId: string | null }[]
   running: string[]
+  /** What is still to come of its plan. Absent where nothing can be planned. */
+  plan?: { nameId: string; cityId: string | null; sites: string[] }[]
   /** The newest results, newest first. A site that has nobody is said under its site only. `fresh`: since the lead was last asked. */
   recent: { what: string; result: string; why: string | null; fresh?: boolean }[]
   web: { state: 'on' | 'off' | 'waiting_for_the_person' | 'declined' | 'between_rounds'; left: number; /** Days since an earlier round asked an engine. */ before?: number; engines: { name: string; state: 'ready' | 'resting' }[] }
-  left: { jobs: number; questions: number }
+  left: { jobs: number; questions: number; /** Jobs that may start now. */ places?: number }
   /** Whether anything may be done in the person's name now, or why not. */
   removal: string
 }
@@ -40,6 +42,7 @@ export type RemovalStep = (typeof REMOVAL_STEPS)[number]
 
 export type LeadAction =
   | { do: 'search_site'; site: string; name: string; city: string | null; why: string }
+  | { do: 'plan'; steps: { sites: string[]; name: string; city: string | null; why: string }[]; instead: boolean; why: string }
   | { do: 'web_search'; query: WebQuery; why: string }
   | { do: 'open_listing' | 'challenge' | 'ask_person'; listing: string; why: string }
   | { do: RemovalStep; listing: string; why: string }
@@ -52,9 +55,12 @@ export interface LeadDesk {
   view(): Promise<CaseView>
   /**
    * Checks the action and, when it is allowed, hands it out. `said` tells the lead what happened or which rule it met. `rest`: nothing
-   * was handed out and there is nothing to do before the running jobs end. `noted`: nothing had to be done for it.
+   * was handed out and there is nothing to do before the running jobs end. `noted`: nothing had to be done for it. `planned`: searches
+   * went into the plan, `started` of them at once.
    */
-  act(action: LeadAction): Promise<{ ok: boolean; said: string; then?: 'rest' | 'noted' }>
+  act(action: LeadAction): Promise<{ ok: boolean; said: string; then?: 'rest' | 'noted' | 'planned'; started?: number }>
+  /** It keeps a plan of searches: one that has no place now is planned, not refused. */
+  plans?: boolean
   /** What all agents know about the sites. Absent with PLAYBOOK=off. */
   playbook?: LeadPlaybook
 }
@@ -62,6 +68,7 @@ export interface LeadDesk {
 export interface LeadRun {
   sent: number
   dropped: number
+  /** Calls that met a rule. */
   refused: number
   /** Code agreed that there is nothing more to find. */
   finished: boolean
@@ -70,22 +77,38 @@ export interface LeadRun {
   costUsd: number
 }
 
-/** Jobs one waking may hand out, and refusals after which it is sent back to sleep: it is not getting anywhere. */
+/** Jobs one waking may hand out. */
 export const LEAD_JOBS = 6
-export const LEAD_REFUSALS = 5
+/**
+ * Answers with a refusal in them after which it is sent back to sleep: it is not getting anywhere. All calls of one answer were
+ * written before the first was refused, so together they are one mistake.
+ */
+export const LEAD_REFUSALS = 3
+/** Calls one waking may make in all. A model may ask for every site of the catalog in one answer. */
+const LEAD_CALLS = 150
+/** Searches one plan may name, and groups it may have. */
+const PLAN = { groups: 12, sites: 80 } as const
 
-const SYSTEM = `You lead a case for a privacy service. One person has asked us to find every people-search site that lists them, to get those listings taken down, and to make sure that they stay down. A missed listing leaves their home address online. A stranger's listing taken for theirs is worse.
+/** Only where there is a plan to keep: not between rounds, when nothing is searched, and not on paper. */
+const PLANNING = `Planning:
+- Searches are planned, not handed out one by one. plan takes all that are worth making, as groups in the order they should run: the same name and city on many sites, with one reason that is true for each of them. Code starts them in that order, each as soon as there is a place, and does not ask you again for sites that simply answered. A site that gets one search a round is asked for the legal name where the person lives now, so do not plan another there.
+- The case says how many places are free now. Only jobs other than searches need one of them.
+- When something was found, change the plan: new groups go ahead of what is still planned, and "instead" throws the rest away. What is under "Your plan" is on its way: do not name it again unless it should come sooner.
 
-You are woken when there is something to decide. Read the case, hand out the jobs worth doing now, all in one answer, and stop. You are woken again with what they brought. If nothing needs you now, just stop: code does what is planned on its day.
+`
+
+const system = (plans: boolean) => `You lead a case for a privacy service. One person has asked us to find every people-search site that lists them, to get those listings taken down, and to make sure that they stay down. A missed listing leaves their home address online. A stranger's listing taken for theirs is worse.
+
+You are woken when there is something to decide. Read the case, hand out the jobs worth doing now, all in one answer, and stop. You are woken again when something was found, when sites shut us out, or when little is left to do. If nothing needs you now, just stop: code does what is planned on its day.
 
 You see ids and gaps, not values: F1 is a fact (a name, a city, a relative), L1 a listing, D1 something code would do next. Code fills in the values, checks every job and judges every listing. You cannot declare that a listing is or is not the person.
 
-Finding:
+${plans ? PLANNING : ''}Finding:
 - One job per site at a time. Start with the legal name where the person lives now, on sites that answer. Then change one thing: another name, an earlier city. A site line says what the site takes and what it answered. Do not ask the same again.
 - Before the person is asked about a listing, its own page is read (open_listing). It often shows a city or a name nobody gave us.
 - Follow such a fact (standing "proven", or "lead" when only one listing shows it) to the other sites. This is how the listings are found that a plain search misses.
 - Doubt a weak result: when a listing fits on little, or two disagree, use challenge to have its page read afresh by somebody who does not know your opinion.
-- A site that turned us away stays closed: nobody gets past a human check here. Go around it with a web search for its pages, and if that shows nothing let the person look (hand_over_search).
+- A site that turned us away stays closed: nobody gets past a human check here. Go around it with a web search for its pages. One query names up to six sites, so let closed ones collect and ask for them together, not one by one as each closes. If that shows nothing let the person look (hand_over_search).
 - "Theirs" is only what the person said. "Asked, no answer yet" is not a yes, however well a listing fits.
 
 Web search asks a search engine from our own browser. You compose the query from fact ids: name (always the person); all: facts that must be there; any: facts of which one must be there; sites: only these; not_sites: not these; words.
@@ -125,7 +148,7 @@ export function renderCase(v: CaseView): string {
   const lines = new Map<string, string[]>()
   for (const s of v.sites) {
     if (s.state === 'other_round') continue
-    const text = `${SITE_STATES[s.state]}, takes a ${s.takes.replace(/_/g, ' ')}, answers ${s.answers}${s.handed ? ', the person had a ready search for it' : ''}${s.before ? `. Earlier round: ${s.before}` : ''}${s.searches.length ? `. Searched: ${s.searches.join('; ')}` : ''}`
+    const text = `${SITE_STATES[s.state]}, takes a ${s.takes.replace(/_/g, ' ')}, answers ${s.answers}${s.once ? ', one search a round' : ''}${s.handed ? ', the person had a ready search for it' : ''}${s.before ? `. Earlier round: ${s.before}` : ''}${s.searches.length ? `. Searched: ${s.searches.join('; ')}` : ''}`
     lines.set(text, [...(lines.get(text) ?? []), s.id])
   }
   const others = v.sites.filter((s) => s.state === 'other_round').length
@@ -141,10 +164,11 @@ export function renderCase(v: CaseView): string {
     part('Sites', sites),
     part('Newest results', recent),
     part('Running or waiting', v.running),
+    ...(v.plan ? [part('Your plan, still to come', v.plan.map((g) => `${g.nameId}${g.cityId ? `+${g.cityId}` : ''}: ${g.sites.join(', ')}`))] : []),
     part('What code would do next, best first (you may do something else)', open),
     `Removal in the person's name: ${v.removal}.`,
     `Web search: ${web}.`,
-    `Left this round: ${v.left.jobs} jobs, ${v.left.questions} questions to the person.`,
+    `Left this round: ${v.left.jobs} jobs, ${v.left.questions} questions to the person.${v.left.places === undefined ? '' : ` Places free now: ${v.left.places}.`}`,
   ].join('\n\n')
 }
 
@@ -165,6 +189,10 @@ const Id = z.string().min(1).max(60)
 const Ids = (max: number) => z.array(Id).max(max).optional()
 
 const Site = z.object({ site: Id, name: Id.describe('A name fact, like F1'), city: Id.nullable().optional().describe('A city fact, or null for no city'), why: Why })
+const Plan = z.object({
+  groups: z.array(z.object({ sites: z.array(Id).min(1).max(PLAN.sites), name: Id.describe('A name fact, like F1'), city: Id.nullable().optional().describe('A city fact. Sites that take none are asked without it'), why: Why.describe('One plain sentence, 25 words at most, true for each site of the group: what was seen that led to this') })).min(1).max(PLAN.groups).describe('Best first'),
+  instead: z.boolean().optional().describe('Throw away what is still planned. Without it these go ahead of the rest'),
+})
 const Web = z.object({
   name: Id.describe('A name fact of the person'),
   spelling: z.enum(WEB_SPELLINGS).optional(),
@@ -191,20 +219,43 @@ export async function runLead(o: { harness: AgentHarness; model: string; desk: L
   const out = { sent: 0, dropped: 0, refused: 0, finished: false }
   let over: 'refusals' | 'full' | null = null
   let rest = false
+  // Of the answer that is being worked on: did it meet a rule, and did it plan?
+  let struck = false
+  let planned = false
+  let strikes = 0
+  const refused = () => {
+    out.refused++
+    if (!struck && ++strikes >= LEAD_REFUSALS) over = 'refusals'
+    struck = true
+  }
+  const plans = !!o.desk.plans
 
   const act = async (action: LeadAction): Promise<{ ok: boolean; result: string }> => {
-    if (out.finished || over || rest) return { ok: false, result: 'This waking is over. Stop now.' }
+    // Past the last place a search can still be planned, and a step put off or dropped. No other can, and that is no mistake of the lead's.
+    const full = over === 'full'
+    const needsNone = action.do === 'drop' || action.do === 'wait' || (plans && (action.do === 'plan' || action.do === 'search_site'))
+    if (out.finished || rest || (over && !full) || (full && !needsNone)) return { ok: false, result: full ? 'No place is free now. Stop; you will be woken with the results.' : 'This waking is over. Stop now.' }
     const r = await o.desk.act(action)
     if (!r.ok) {
-      if (++out.refused >= LEAD_REFUSALS) over = 'refusals'
-      return { ok: false, result: over ? `${r.said} Too many jobs were refused. Stop now; you will be woken again.` : r.said }
+      refused()
+      return { ok: false, result: strikes >= LEAD_REFUSALS ? `${r.said} Too many answers were refused. Stop now; you will be woken again.` : r.said }
+    }
+    if (r.then === 'planned') {
+      planned = true
+      out.sent += r.started ?? 0
+      if (out.sent >= maxJobs) over = 'full'
+      return { ok: true, result: r.said }
     }
     if (r.then === 'rest') rest = true
     else if (r.then === 'noted') return { ok: true, result: r.said }
     else if (action.do === 'finish') out.finished = true
     else if (action.do === 'drop' || action.do === 'wait') out.dropped++
     else if (++out.sent >= maxJobs) over = 'full'
-    return { ok: true, result: over === 'full' ? `${r.said} That was the last job for now. Stop; you will be woken with the results.` : r.said }
+    return { ok: true, result: over === 'full' ? `${r.said} That was the last place for now. Stop; you will be woken with the results.` : r.said }
+  }
+  const misread = (error: z.ZodError) => {
+    refused()
+    return { ok: false, result: `Not understood: ${error.issues.map((i) => `${i.path.join('.')} ${i.message}`).join('; ').slice(0, 300)}` }
   }
   const tool = <T extends { why: string }>(name: string, description: string, schema: z.ZodType<T>, to: (args: T) => LeadAction): HarnessTool => ({
     name,
@@ -213,8 +264,7 @@ export async function runLead(o: { harness: AgentHarness; model: string; desk: L
     async execute(raw) {
       const args = schema.safeParse(raw)
       if (args.success) return act(to({ ...args.data, why: shortWhy(args.data.why) }))
-      if (++out.refused >= LEAD_REFUSALS) over = 'refusals'
-      return { ok: false, result: `Not understood: ${args.error.issues.map((i) => `${i.path.join('.')} ${i.message}`).join('; ').slice(0, 300)}` }
+      return misread(args.error)
     },
   })
   /** What a new look could tell it: results and facts. Its own jobs, now waiting, are no news. */
@@ -228,6 +278,12 @@ export async function runLead(o: { harness: AgentHarness; model: string; desk: L
       shown = newsIn(v)
       return { ok: true, result: renderCase(v) }
     } },
+    ...(plans ? [{ name: 'plan', description: 'Plan the searches of this round, best first: groups of sites that are asked the same. Code works through it and wakes you when there is something to decide.', schema: Plan, execute: async (raw: unknown) => {
+      const args = Plan.safeParse(raw)
+      if (!args.success) return misread(args.error)
+      const steps = args.data.groups.map((g) => ({ sites: g.sites, name: g.name, city: g.city ?? null, why: shortWhy(g.why) }))
+      return act({ do: 'plan', steps, instead: args.data.instead ?? false, why: steps[0]!.why })
+    } }] : []),
     tool('search_site', "Search one people-search site with a name and, where it takes one, a city. One job per site at a time.", Site, (a) => ({ do: 'search_site', site: a.site, name: a.name, city: a.city ?? null, why: a.why })),
     tool('web_search', 'Ask a search engine. You compose the query from fact ids; code writes it out. Two at most may wait at once.', Web, (a) => ({
       do: 'web_search',
@@ -252,17 +308,20 @@ export async function runLead(o: { harness: AgentHarness; model: string; desk: L
   const known = await o.desk.playbook?.known()
   const run = await o.harness.run({
     model: o.model,
-    system: o.desk.playbook ? SYSTEM + LEAD_PLAYBOOK : SYSTEM,
+    system: system(plans) + (o.desk.playbook ? LEAD_PLAYBOOK : ''),
     prompt: `Something changed in the case. This is where it stands.\n\n${renderCase(first)}${known ? `\n\nWhat all agents know about the sites with a listing of theirs\n\n${known}` : ''}`,
     tools,
     maxSteps: maxJobs + (o.desk.playbook ? 9 : 6),
-    maxToolCalls: maxJobs + LEAD_REFUSALS + (o.desk.playbook ? 13 : 6),
+    maxToolCalls: LEAD_CALLS,
     maxCostUsd: o.maxCostUsd,
     halt: o.halt ?? (async () => false),
-    finished: () => out.finished || rest || over !== null,
-    onRejected: async () => {
-      if (++out.refused >= LEAD_REFUSALS) over = 'refusals'
+    // Asked after each answer. One that planned and met no rule has said what it wanted: it is not asked whether there is more.
+    finished: () => {
+      const end = out.finished || rest || over !== null || (planned && !struck)
+      struck = planned = false
+      return end
     },
+    onRejected: async () => refused(),
   })
   return { ...out, stop: over ?? run.stop, ...(run.error ? { error: run.error } : {}), costUsd: run.costUsd }
 }

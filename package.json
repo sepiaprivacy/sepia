@@ -9,6 +9,7 @@
     "test": "vitest run",
     "typecheck": "for p in packages/* apps/api; do tsc -p $p || exit 1; done",
     "trial": "node scripts/trial.mjs",
+    "trial:round": "vitest run -c apps/api/trial/round/vitest.config.ts",
     "sync:brokers": "pnpm --filter @sepia/broker-data sync"
   },
   "devDependencies": {
