@@ -147,10 +147,11 @@ describe.skipIf(!DATABASE_URL)('the investigator', { timeout: 60_000 }, () => {
     const s = await scan()
     expect(s.status).toBe('done')
     const refused = (await jobs()).filter((j) => j.status === 'refused')
-    expect(new Set(refused.map((j) => j.outcome))).toEqual(new Set(['unknown_site', 'relative_as_person', 'unknown_fact', 'web_off', 'not_finished']))
+    expect(new Set(refused.map((j) => j.outcome))).toEqual(new Set(['unknown_site', 'relative_as_person', 'unknown_fact', 'web_off', 'not_finished', 'already_done', 'already_there']))
     // Asked for again and again, it stays one row that counts.
     expect(refused.find((j) => j.outcome === 'unknown_site')!.repeats).toBeGreaterThan(2)
-    expect(s.round!.byLead).toBe(0)
+    // The one good step of each answer counts, whatever stands beside it.
+    expect(s.round!.byLead).toBe(1)
     expect(new Set(browser.searches.map(siteOf)).size).toBe(scanSites().length)
     expect(browser.searches.every((q) => q.inputs.lastName === 'Lindsey')).toBe(true)
   })
@@ -664,6 +665,184 @@ describe.skipIf(!DATABASE_URL)('the investigator', { timeout: 60_000 }, () => {
     expect(mine.filter((j) => j.kind === 'web_search')).toHaveLength(1)
     // Woken for what is worth a thought and when few jobs are left, not for every site that has nobody.
     expect(s.round!.wakes).toBeLessThan(all.filter((j) => j.finishedAt !== null).length / 2)
+  })
+
+  describe('the plan of a round', () => {
+    const all = () => scanSites().map((s) => s.id)
+    const plan = (groups: { sites: string[]; name?: string; city?: string | null; why?: string }[], more: Record<string, unknown> = {}) => ['plan', { groups: groups.map((g) => ({ name: 'F1', city: 'F2', why, ...g })), ...more }] as [string, Record<string, unknown>]
+    const searched = async () => (await jobs()).filter((j) => j.kind === 'search_site' && j.status !== 'refused')
+    const refusedJobs = async () => (await jobs()).filter((j) => j.status === 'refused')
+
+    it('a lead that asks for every open site in one answer is refused nothing: code works through them, and it is not woken for each', async () => {
+      await start()
+      let asked = 0
+      model.always((v) => {
+        if (v.lastResults.length) return say('ok')
+        const ready = [...v.prompt.matchAll(/^- ([a-z0-9, -]+): ready/gm)].flatMap((m) => m[1]!.split(', '))
+        asked = Math.max(asked, ready.length)
+        return ready.length ? calls(...ready.map((s) => search(s))) : say('ok')
+      })
+      const s = await scan()
+      expect(asked).toBe(all().length)
+      expect(await refusedJobs()).toEqual([])
+      const mine = (await searched()).filter((j) => j.chosenBy === 'lead')
+      expect(new Set(mine.map((j) => j.siteId)).size).toBe(all().length)
+      expect(mine.every((j) => j.why === why)).toBe(true)
+      expect(s.round!.wakes).toBeLessThanOrEqual(4)
+    })
+
+    it('one call plans all of it, and sites that answer often go first', async () => {
+      const often = all().slice(-4)
+      await start({ env: { INVESTIGATOR_WORKERS: '1' } })
+      for (let i = 0; i < 3; i++) {
+        const scanId = await h.deps.store.createScan('local', { trigger: 'scheduled', mode: 'approve', sitesTotal: 1 })
+        await h.deps.store.updateScan('local', scanId, { status: 'done', finishedAt: Date.now() })
+        for (const id of often) await h.deps.store.addSiteResult('local', scanId, id, { outcome: 'none', candidates: 0, notes: '', finalUrl: null, screenshot: null })
+      }
+      await h.deps.db.$client`update people_search_results set user_id = 'somebody-else', at = at - 86400000`
+      await h.deps.db.$client`delete from people_search_scans`
+      const shown: string[] = []
+      model.always((v) => {
+        shown.push(v.prompt)
+        return shown.length === 1 ? calls(plan([{ sites: all() }])) : say('ok')
+      })
+      await scan()
+      expect(shown[0]).toContain('Places free now: 6.')
+      const mine = await searched()
+      expect(new Set(mine.map((j) => j.siteId)).size).toBe(all().length)
+      expect(new Set(mine.slice(0, 4).map((j) => j.siteId))).toEqual(new Set(often))
+      // Asked once for the plan, and next when it had run out.
+      expect(shown[1]).toMatch(/Your plan, still to come\n- none/)
+      // Nothing of the plan outlives the round.
+      expect((await h.deps.store.listIntents('local')).filter((j) => j.goal && j.detail)).toEqual([])
+    })
+
+    it('a finding wakes the lead in the middle, and what it plans then goes ahead of the rest', async () => {
+      await start({ env: { INVESTIGATOR_WORKERS: '1' }, found: (s, req) => (s === A ? [person(A, 'dale', { locations: ['Reno, NV', 'Boise, ID'] })] : s === C && req.inputs.city === 'Boise' ? [person(C, 'dale-b', { locations: ['Boise, ID'] })] : undefined) })
+      const others = all().filter((s) => s !== A && s !== C)
+      let left = -1
+      model.always((v) => {
+        const boise = /(F\d+) city \(past\), lead, seen on/.exec(v.prompt)?.[1]
+        if (model.requests.length === 1) return calls(plan([{ sites: [C] }, { sites: [A] }, { sites: others }]))
+        if (boise && left < 0) {
+          left = /Your plan, still to come\n- F1[^:]*: (.*)/.exec(v.prompt)?.[1]?.split(', ').length ?? 0
+          return calls(plan([{ sites: [C], city: boise, why: 'L1 shows a city nobody gave us, so it is asked there' }]))
+        }
+        return say('ok')
+      })
+      await scan()
+      expect(left).toBeGreaterThan(20)
+      const order = (await searched()).map((j) => `${j.siteId} ${j.reason}`)
+      const at = order.indexOf(`${C} found_fact`)
+      expect(at).toBeGreaterThan(1)
+      expect(at).toBeLessThan(12)
+      expect(new Set((await searched()).map((j) => j.siteId)).size).toBe(all().length)
+    })
+
+    it('a planned search is checked again when its turn comes, and one that is not allowed is left out and said once', async () => {
+      await start({ found: (s) => (s === A ? 'captcha_failed' : undefined) })
+      const said: string[] = []
+      model.always((v) => {
+        said.push(...v.lastResults)
+        const salem = idIn(v, /(F\d+) city \(past\), given/)
+        const relative = idIn(v, /(F\d+) relative, given/)
+        if (model.requests.length === 1) return calls(plan([{ sites: [A, B] }, { sites: [B, 'evil.example', 'also.example'], city: null }, { sites: [A, B], city: salem }, { sites: [C], name: relative }]))
+        if (model.requests.length === 2) return calls(plan([{ sites: ['evil.example', 'also.example'] }]))
+        return say('ok')
+      })
+      const s = await scan()
+      expect(s.status).toBe('done')
+      // It shut us out on the first search, so the second one never went there.
+      expect(browser.searches.filter((q) => siteOf(q) === A)).toHaveLength(1)
+      expect(browser.searches.every((q) => q.inputs.lastName === 'Lindsey')).toBe(true)
+      expect(browser.searches.map(siteOf)).toContain(B)
+      const refused = await refusedJobs()
+      expect(new Set(refused.map((j) => j.outcome))).toEqual(new Set(['unknown_site', 'relative_as_person']))
+      expect(refused.length).toBeLessThanOrEqual(3)
+      expect(said.join()).toContain('That site is not in this round')
+    })
+
+    it('a site that gets one search gets the one where they live, and no other is offered or planned', async () => {
+      const once = scanSites().filter((s) => !s.plainSearch && s.searchInputs.includes('city')).map((s) => s.id)
+      await start()
+      let lines = ''
+      model.always((v) => {
+        const salem = idIn(v, /(F\d+) city \(past\), given/)
+        if (model.requests.length > 1) return say('ok')
+        lines = /What code would do next[\s\S]*?\n\n/.exec(v.prompt)![0]
+        return calls(plan([{ sites: once, city: salem }]), plan([{ sites: once.slice(0, 5) }, { sites: once.slice(0, 5), city: salem }]))
+      })
+      await scan()
+      expect(lines).not.toContain('past_city')
+      const there = (await searched()).filter((j) => once.includes(j.siteId!))
+      expect(there.length).toBe(once.length)
+      expect(there.every((j) => j.reason === 'never_searched')).toBe(true)
+      expect(new Set((await refusedJobs()).map((j) => j.outcome))).toEqual(new Set(['home_first']))
+    })
+
+    it('plan and default order together do not go past the number of jobs a round may have', async () => {
+      for (const most of [7, 8, 9]) {
+        await start({ env: { INVESTIGATOR_MAX_JOBS: String(most) } })
+        // Its money is gone after the plan, so code hands out beside it.
+        model.always(() => ({ ...calls(plan([{ sites: all().slice(0, 12) }])), costUsd: 0.5 }))
+        const s = await scan()
+        expect(s.round).toMatchObject({ ended: 'jobs', leadOff: 'budget', wakes: 1 })
+        expect((await searched()).length).toBe(most)
+        if (most < 9) await h.close()
+      }
+    })
+
+    it('a planned search waits for a removal step that is on its site, and the round waits with it', async () => {
+      await start()
+      model.always((v) => (v.lastResults.length ? say('ok') : model.requests.length === 1 ? calls(plan([{ sites: all() }])) : say('ok')))
+      const { listing } = await h.deps.store.upsertListing('local', { siteId: A, listingUrl: urlOn(A, 'dale'), verdict: 'possible', details: { name: 'Dale Lindsey', age: 46, locations: ['Reno, NV'], relatives: [], phones: [], reasons: [], score: 3 }, screenshot: null, scanId: await h.deps.store.createScan('local', { trigger: 'scheduled', mode: 'approve', sitesTotal: 0 }), now: Date.now() })
+      await h.deps.db.$client`delete from people_search_scans`
+      const [step] = await h.deps.store.addIntents('local', [{ direction: { key: 'look-later', kind: 'recheck', reason: 'recheck_due', siteId: A, nameId: null, cityId: null, listingId: listing.id, needsModel: false, rank: 1 }, chosenBy: 'code', runAfter: Date.now() + 30 * 60_000 }])
+      expect(step!.result).toBe('added')
+      expect((await h.call('POST', '/api/people-search/scan')).status).toBe(200)
+      const others = all().length - 1
+      for (let i = 0; i < 400 && new Set(browser.searches.map(siteOf)).size < others; i++) {
+        await drain()
+        await new Promise((r) => setTimeout(r, 20))
+      }
+      for (let i = 0; i < 5; i++) await drain()
+      expect((await h.deps.store.latestScan('local'))!.status).toBe('running')
+      expect(browser.searches.map(siteOf)).not.toContain(A)
+      await h.deps.db.$client`delete from case_intents where id = ${step!.id!}`
+      await h.deps.jobs.enqueueLead('local')
+      expect((await finish()).status).toBe('done')
+      expect(browser.searches.map(siteOf)).toContain(A)
+    })
+
+    it('while the only search of a site is on its way, no second one is planned there', async () => {
+      const once = scanSites().filter((s) => !s.plainSearch && s.searchInputs.includes('city')).map((s) => s.id)[0]!
+      await start()
+      const said: string[] = []
+      model.always((v) => {
+        said.push(...v.lastResults)
+        const salem = idIn(v, /(F\d+) city \(past\), given/)
+        return model.requests.length === 1 ? calls(search(once), plan([{ sites: [once], city: salem }])) : say('ok')
+      })
+      await scan()
+      expect((await searched()).filter((j) => j.siteId === once)).toHaveLength(1)
+      expect((await refusedJobs()).map((j) => [j.siteId, j.outcome])).toEqual([[once, 'site_limit']])
+    })
+
+    it('withdrawn in the middle, nothing of the plan goes on', async () => {
+      await start()
+      model.always(() => calls(plan([{ sites: all() }])))
+      const real = browser.search.bind(browser)
+      browser.search = async (req) => {
+        if (browser.searches.length === 3) await h.deps.store.updateCustomer('local', { status: 'paused' })
+        return real(req)
+      }
+      expect((await h.call('POST', '/api/people-search/scan')).status).toBe(200)
+      for (let i = 0; i < 40; i++) {
+        await drain()
+        await new Promise((r) => setTimeout(r, 20))
+      }
+      expect(browser.searches.length).toBeLessThan(8)
+    })
   })
 
   it('more people due than fit wait in line: their hours have not begun, and a free audit goes ahead of them', async () => {

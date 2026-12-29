@@ -3,12 +3,14 @@
 // Removal is part of the same loop and goes on between rounds, for as long as a listing is up (`betweenRounds`): the yes of the
 // person, a mail from a site or a day that has come wakes the lead, and case-removal.ts has the workers.
 //
-//   a scan is due -> `openRound` -> the lead is woken (`stepCase`) -> it hands out a few jobs, each with a reason ->
-//   workers claim them (`workCase`) and do one thing each -> what they found is judged by code -> the lead is woken again
+//   a scan is due -> `openRound` -> the lead is woken (`stepCase`) -> it plans the searches and hands out a few jobs, each with a
+//   reason -> code works through the plan (`workPlan`) -> workers claim the jobs (`workCase`) and do one thing each -> what they
+//   found is judged by code -> the lead is woken when there is something to decide, and changes the plan
 //
-// Whatever changes the case wakes the lead: a job that ended, an answer of the person, a detail they added. Nothing is
-// planned ahead. The lead decides what to try; this file holds what it may: sites of the round, consent, repeats, money,
-// numbers and time. When the lead is off, down or out of budget, the open directions are worked through in the default
+// Whatever changes the case is looked at here: a job that ended, an answer of the person, a detail they added. It wakes the lead
+// only when a decision follows from it (`newsOf`, `SHUT_TOGETHER`) or the plan runs out: forty sites that simply answer are not
+// forty wakings. The lead decides what to try; this file holds what it may: sites of the round, consent, repeats, money,
+// numbers and time. A planned search is checked when it is planned and again when its turn comes. When the lead is off, down or out of budget, the open directions are worked through in the default
 // order, so a case never depends on a model.
 //
 // `stepCase` is the only place a round moves on or ends, under a lock per person, so two wakes at once are one after the
@@ -17,11 +19,11 @@
 import type { PeopleSearchSite } from '@sepia/broker-data/people-search'
 import { LEAD_JOBS, readConfig, runLead, verifyPage, type LeadAction, type LeadDesk, type LeadRun } from '@sepia/agent'
 import { NotReadyError, WEB_ENGINE_NAMES, type RoundState, type SearchCandidate, type SearchOutcome, type SearchResult, type WebResult, type WebSearchResult } from '@sepia/contracts'
-import { composeWebQuery, directionKey, matchListing, nextDirections, pageFits, plannedSearches, readResult, sameRecord, unknownSiteDomain, WEB, webAddsNothing, webDirection, webQueryKey, type Direction, type Judgement, type MatchCandidate, type WebQuery } from '@sepia/core'
+import { composeWebQuery, directionKey, matchListing, nextDirections, pageFits, plannedSearches, readResult, sameRecord, unknownSiteDomain, WEB, webAddsNothing, webDirection, webQueryKey, WEB_QUERY_LIMITS, type Direction, type Judgement, type MatchCandidate, type WebQuery } from '@sepia/core'
 import { normalizeListingUrl, ProfileGoneError, type ClaimedIntent, type FoundAs, type IntentResult, type ListingRecord, type NewIntent, type SiteQuery } from '@sepia/db'
 import { createHash } from 'node:crypto'
 import { normName } from './authorization.ts'
-import { askedOnWeb, boardOf, closedSites, enginesFirst, givenFacts, isKinsName, judgeFor, keepWhy, loadCase, nameIsCommon, nameTextOf, MUST_DO, onSite, pagesShut, queryable, queryFacts, REMOVAL_KINDS, resting, SEARCHES_HANDED, searchesPerSite, searchesThere, shortIds, shownFacts, siteOfHost, standings, isTheirs, takesCity, toView, variantsFor, type Board, type CaseFile, type JobDetail, type Judge, type SetAside, type ShortIds } from './case-file.ts'
+import { askedOnWeb, boardOf, byAnswers, closedSites, enginesFirst, givenFacts, isKinsName, judgeFor, keepWhy, loadCase, nameIsCommon, nameTextOf, MUST_DO, onSite, pagesShut, planKey, queryable, queryFacts, REMOVAL_KINDS, resting, SEARCHES_HANDED, searchesPerSite, searchesThere, shortIds, shownFacts, siteOfHost, standings, isTheirs, takesCity, toView, unplanned, variantsFor, type Board, type CaseFile, type JobDetail, type Judge, type PlanStep, type SetAside, type ShortIds } from './case-file.ts'
 import { confirmLinkJob, handOverLookJob, handOverRemovalJob, handOverSearchJob, letterJob, noteMayHaveSent, optOutJob, recheckJob } from './case-removal.ts'
 import { allowOtherNames } from './identity.ts'
 import { askAboutWebSearch, INVESTIGATOR_STOP_STATE, investigatorFor, TOLD, webStanding } from './investigator.ts'
@@ -59,6 +61,10 @@ const PAGE_COUNTS_MS = 30 * 24 * HOUR
 const WEB_WAITING = 2
 /** With no more than this many jobs left the lead is asked for the next ones, also when nothing new was found. */
 const FEW_LEFT = 2
+/** Code adds from the plan while fewer jobs than this wait or run: what the workers do now and one more. The other places are free for what the lead decides. */
+const PLAN_LIVE = PER_PERSON + 1
+/** So many more sites that shut us out are a reason to ask for another way: one web query names as many. Fewer wait for the end of the plan. */
+const SHUT_TOGETHER = WEB_QUERY_LIMITS.sites
 /** Steps that went as they should. Nothing follows from them that needs a thought: what comes next has its day, or comes by mail. */
 const ROUTINE: ReadonlySet<string> = new Set(['sent', 'confirmed', 'covered', 'letter_sent', 'handed_over', 'still_there'])
 /** Model steps one site search is expected to take, for the money set aside before the first one shows what it costs. */
@@ -287,16 +293,16 @@ export const roomFor = (deps: Deps, job: ClaimedIntent, c: Pick<CaseFile, 'ref'>
 const needsMoney = (j: { kind: string | null; siteId: string | null }) => j.kind === 'search_site' && !!j.siteId && !getSite(j.siteId)?.plainSearch
 
 /**
- * Everything of a case that can change what the lead would do, as a hash: facts, listings, sites that shut us out, the web search,
- * and jobs whose result is worth a thought. A link the site mailed is opened by code (`MUST_DO`). A site that has nobody of that name changes nothing: such answers collect until
- * few jobs are left.
+ * Everything of a case that can change what the lead would do, as a hash: facts, listings, the web search, and jobs whose result
+ * is worth a thought. A link the site mailed is opened by code (`MUST_DO`). A site that has nobody of that name changes nothing, nor
+ * does a query that brought nothing: such answers collect until few jobs are left. Sites that shut us out collect too (`SHUT_TOGETHER`).
  */
 function newsOf(c: CaseFile): string {
-  const told = c.jobs.filter((j) => j.finishedAt !== null && (j.status === 'done' || j.status === 'failed') && j.kind !== 'search_site' && j.kind !== 'ask_person' && !ROUTINE.has(j.outcome ?? ''))
+  const told = c.jobs.filter((j) => j.finishedAt !== null && (j.status === 'done' || j.status === 'failed') && j.kind !== 'search_site' && j.kind !== 'ask_person' && !(j.kind === 'web_search' && j.outcome === 'none') && !ROUTINE.has(j.outcome ?? ''))
   return createHash('sha256').update(JSON.stringify([
     c.facts.map((f) => `${f.id}:${f.standing}`).sort(),
     c.listings.map((l) => `${l.id}:${l.verdict}:${l.status}:${l.approved}:${!!l.ruledOut}`).sort(),
-    [...closedSites(c)].sort(), c.web.standing, c.web.engines.filter((e) => e.ready).map((e) => e.id), told.map((j) => j.id).sort(),
+    c.web.standing, c.web.engines.filter((e) => e.ready).map((e) => e.id), told.map((j) => j.id).sort(),
   ])).digest('hex')
 }
 
@@ -359,21 +365,31 @@ async function stepCase(deps: Deps, userId: string): Promise<void> {
   const asksNow = () => boardOf(deps, c!, KINDS, { allowModel: false, readFirst: false }).open.filter((d) => d.kind === 'ask_person')
   // What a round waits for is its searching. A removal takes weeks and never holds it open.
   const live = () => c!.taken.filter((j) => (j.status === 'queued' || j.status === 'running') && !REMOVAL_KINDS.has(j.kind as Direction['kind'])).length
-  const jobsLeft = cfg.maxJobs - round.byLead - round.byCode
-  if (late || jobsLeft <= 0) {
+  const jobsLeft = () => cfg.maxJobs - round.byLead - round.byCode
+  if (late || jobsLeft() <= 0) {
     if (live()) return
     // Questions cost nothing and are what the round was for.
     if (await handOut(deps, c, asksNow(), 'code', LEAD_JOBS)) return
     return endRound(deps, c, late ? 'too_late' : 'jobs')
   }
-  // Removal is never kept waiting by a full round: there is always room for a step or two of it.
-  const room = Math.max(Math.min(LEAD_JOBS - live(), jobsLeft), board.removal.length ? 2 : 0)
-  if (room <= 0) return
-
-  if (await openLinks(deps, c, board)) {
+  const reload = async () => {
     c = (await loadCase(deps, userId, scan.id, round))!
     board = boardOf(deps, c, KINDS, { allowModel: mayModel })
   }
+  // The lead's plan goes on without it, also when it is not asked any more.
+  const goOn = async () => {
+    const n = await workPlan(deps, c!, board, Math.min(PLAN_LIVE - live(), jobsLeft()), searchesLeft())
+    if (!n) return
+    round.byLead += n
+    await save()
+    await reload()
+  }
+  if (c.plan.length) await goOn()
+  // Removal is never kept waiting by a full round: there is always room for a step or two of it.
+  const room = Math.max(Math.min(LEAD_JOBS - live(), jobsLeft()), board.removal.length ? 2 : 0)
+  if (room <= 0) return
+
+  if (await openLinks(deps, c, board)) await reload()
 
   // ── the lead ──
   if (!round.leadOff) {
@@ -387,15 +403,15 @@ async function stepCase(deps: Deps, userId: string): Promise<void> {
   const seen = newsOf(c)
   // While something runs, few jobs left is a reason only when there is something to add to them.
   const more = board.open.length + board.web.length + board.removal.length > 0
-  const news = seen !== round.seen || live() <= (round.idle || !more ? 0 : FEW_LEFT)
+  const shut = closedSites(c).size
+  const another = board.web.length > 0 && shut - (round.closed ?? 0) >= SHUT_TOGETHER
+  const news = seen !== round.seen || another || (!c.plan.length && live() <= (round.idle || !more ? 0 : FEW_LEFT))
   // What the lead may cost now: its own money, and what the searches under way leave of the round's.
   const purse = Math.min(cfg.leadUsd - spent.lead, cfg.roundUsd - spent.all - each * pricedJobs())
   if (deps.harness && mayThink && !round.leadOff && news && purse > 0 && (board.open.length || board.removal.length || board.web.length || c.web.standing === 'on' || c.jobs.some((j) => j.finishedAt !== null && j.finishedAt > round.lastWakeAt))) {
-    const run = await askLead(deps, () => c!, () => board, room, async () => {
-      c = (await loadCase(deps, userId, scan.id, round))!
-      board = boardOf(deps, c, KINDS, { allowModel: mayModel })
-    }, purse, async () => (await store.getScan(userId, scan.id))?.status !== 'running' || (await investigatorFor(deps, userId)) !== 'on', searchesLeft)
-    round.seen = seen
+    const run = await askLead(deps, () => c!, () => board, room, reload, purse, async () => (await store.getScan(userId, scan.id))?.status !== 'running' || (await investigatorFor(deps, userId)) !== 'on', searchesLeft)
+    // A model that did not answer has decided nothing: what woke it is asked about again.
+    if (run.stop !== 'error') Object.assign(round, { seen, closed: shut })
     round.idle = run.sent === 0
     round.wakes++
     round.byLead += run.sent
@@ -403,10 +419,9 @@ async function stepCase(deps: Deps, userId: string): Promise<void> {
     round.errors = run.stop === 'error' ? round.errors + 1 : 0
     finished = run.finished
     if (finished) round.leadOff = 'finished'
-    log.info('lead woken', { userId, scanId: scan.id, sent: run.sent, dropped: run.dropped, refused: run.refused, finished, stop: run.stop, costUsd: run.costUsd, ...(run.error ? { error: run.error.slice(0, 200) } : {}) })
+    log.info('lead woken', { userId, scanId: scan.id, sent: run.sent, planned: c.plan.length, dropped: run.dropped, refused: run.refused, finished, stop: run.stop, costUsd: run.costUsd, ...(run.error ? { error: run.error.slice(0, 200) } : {}) })
     await save()
-    c = (await loadCase(deps, userId, scan.id, round))!
-    board = boardOf(deps, c, KINDS, { allowModel: mayModel })
+    await reload()
     if (run.sent) {
       await deps.jobs.nudgeCaseWork(run.sent)
       await handOut(deps, c, board.removal.filter((d) => MUST_DO.has(d.kind)), 'code', 2)
@@ -417,20 +432,92 @@ async function stepCase(deps: Deps, userId: string): Promise<void> {
   // the lead, or the default order when there is none.
   if (board.removal.length) await handOut(deps, c, (round.leadOff && round.leadOff !== 'finished') || !deps.harness || !mayThink ? board.removal.filter((d) => d.kind !== 'hand_over_search') : board.removal.filter((d) => MUST_DO.has(d.kind)), 'code', 2)
   // It waits for what is running: it is woken when that ends.
-  if (live() && !round.leadOff && !finished && round.wakes > 0 && round.errors === 0) return
+  if (live() && !round.leadOff && !finished && round.wakes > 0 && (round.errors === 0 || c.plan.length)) return
 
   // ── the default order ──
-  const plan = finished ? asksNow() : [...board.open, ...board.web.map((w) => w.direction)].sort((a, b) => b.rank - a.rank)
+  const plan = finished ? asksNow() : [...unplanned(c, board.open), ...board.web.map((w) => w.direction)].sort((a, b) => b.rank - a.rank)
   const n = await handOut(deps, c, plan, 'code', room, board, searchesLeft())
   if (n) {
     round.byCode += n
     await save()
     return
   }
-  if (live()) return
+  // A planned search whose site a removal is on now has its turn when that ends.
+  const busy = new Set(soon(c).map((j) => j.siteId))
+  if (live() || c.plan.some((s) => busy.has(s.siteId))) return
   if (!mayAi && !round.plain && spent.all < cfg.roundUsd) await scanMayUseAi(deps, userId) // tells the person, once, when a limit is why
   const short = mayAi && (spent.all >= cfg.roundUsd || affordable <= 0) && round.siteIds.some((id) => !getSite(id)?.plainSearch && !round.codeOnly.includes(id) && !c!.jobs.some((j) => j.kind === 'search_site' && j.siteId === id && j.finishedAt !== null && j.outcome !== 'budget'))
   await endRound(deps, c, finished ? 'lead_finished' : short || spent.all >= cfg.roundUsd ? 'budget' : 'nothing_left')
+}
+
+/**
+ * Starts the next searches of the lead's plan, in its order. Each is checked once more: a site may have shut us out since, a fact may
+ * be gone. What is not allowed any more, or was done meanwhile, leaves the plan; what only has to wait, for its site or for money, stays. Returns how many.
+ */
+async function workPlan(deps: Deps, c: CaseFile, board: Board, count: number, searchesLeft: number): Promise<number> {
+  if (!c.goalId || !c.plan.length || count <= 0) return 0
+  const busy = new Set(soon(c).flatMap((j) => (j.siteId ? [j.siteId] : [])))
+  const rest: PlanStep[] = []
+  const start: NewIntent[] = []
+  let priced = 0
+  for (const step of c.plan) {
+    if (start.length >= count || busy.has(step.siteId)) {
+      rest.push(step)
+      continue
+    }
+    const checked = checkSearch(deps, c, board, step)
+    if (!('direction' in checked)) continue
+    // The money may be back when the searches under way cost less than was set aside. When it is not, `checkSearch` says so.
+    if (needsMoney(checked.direction) && priced >= searchesLeft) {
+      rest.push(step)
+      continue
+    }
+    if (needsMoney(checked.direction)) priced++
+    busy.add(step.siteId)
+    start.push(intent(deps, c, checked.direction, 'lead', c.goalId, { why: step.why }))
+  }
+  const n = (await deps.store.addIntents(c.userId, start)).filter((a) => a.result === 'added').length
+  if (rest.length !== c.plan.length) await savePlan(deps, c, rest)
+  if (n) await deps.jobs.nudgeCaseWork(n)
+  return n
+}
+const savePlan = (deps: Deps, c: CaseFile, steps: readonly PlanStep[]) => deps.store.planGoal(c.userId, c.goalId!, { scanId: c.scanId, steps })
+
+/** May this site be searched for this name and place now? `also`: other searches planned there, which count toward what one site gets. */
+function checkSearch(deps: Deps, c: CaseFile, b: Board, s: { siteId: string; nameId: string | null; cityId: string | null }, also: readonly PlanStep[] = []): { direction: Direction } | { no: string } {
+  const { round } = c
+  const site = getSite(s.siteId)
+  if (!site || !round.siteIds.includes(site.id)) return { no: site && b.case.sites.some((x) => x.id === site.id) ? 'other_round' : 'unknown_site' }
+  const facts = queryFacts(c)
+  const name = facts.find((f) => f.id === s.nameId)
+  const meant = c.facts.find((f) => f.id === s.nameId)
+  if (meant && isKinsName(meant, c)) return { no: 'relative_as_person' }
+  if (!name || (s.cityId !== null && facts.find((f) => f.id === s.cityId)?.kind !== 'city')) return { no: 'unknown_fact' }
+  if (name.kind !== 'name') return { no: name.kind === 'relative' ? 'relative_as_person' : 'not_a_name' }
+  const place = takesCity(site) ? s.cityId : null
+  const key = directionKey.search(site.id, name.id, place)
+  const mine = b.case.searches.filter((x) => x.siteId === site.id)
+  const most = Math.min(searchesPerSite(deps, site), searchesThere(deps, site))
+  const under = c.taken.filter((j) => j.kind === 'search_site' && j.siteId === site.id && j.status !== 'dropped')
+  const others = new Set([...mine, ...under, ...also].map((x) => `${x.nameId}|${x.cityId}`).filter((x) => x !== `${name.id}|${place}`))
+  const planned = b.open.find((d) => d.key === key)
+  if (planned && !also.length && planned.reason === 'never_searched') return { direction: planned }
+  // One search is all it gets: that is the one for the name and place they are likeliest under, not an old address.
+  if (most === 1 && !mine.length && planned?.reason !== 'never_searched' && b.open.some((d) => d.kind === 'search_site' && d.siteId === site.id && d.reason === 'never_searched')) return { no: 'home_first' }
+  const full = others.size >= most
+  if (planned) return also.length && full ? { no: 'site_limit' } : { direction: planned }
+  // Not what code would do next, and allowed when no rule stands against it.
+  const last = mine.at(-1)?.end
+  if (last === 'refused' || last === 'human_check') return { no: 'turned_away' }
+  const same = mine.filter((x) => x.nameId === name.id && x.cityId === place).at(-1)
+  if (same) return { no: same.end === 'answered' ? 'already_done' : 'resting' }
+  if (c.taken.some((j) => j.key === key)) return { no: 'already_there' }
+  if (full) return { no: 'site_limit' }
+  if (!site.plainSearch && (round.plain || round.codeOnly.includes(site.id) || !b.open.some((d) => d.needsModel))) return { no: 'no_model' }
+  if (!variantsFor(c, site, name.id, place, c.now).length) return { no: takesCity(site) && !place ? 'needs_city' : 'not_searchable' }
+  const city = facts.find((f) => f.id === place)
+  const found = name.standing === 'lead' || city?.standing === 'lead' || name.standing === 'proven' || city?.standing === 'proven'
+  return { direction: { key, kind: 'search_site', reason: found ? 'found_fact' : name.role === 'legal' ? 'past_city' : 'other_name', siteId: site.id, nameId: name.id, cityId: place, listingId: null, visitsSite: true, needsModel: !site.plainSearch, rank: 4000 } }
 }
 
 /** One waking of the lead, and its cost in the ledger. */
@@ -549,6 +636,7 @@ const REFUSED: Record<string, string> = {
   busy: 'Another job is on that site or uses the search engines now. One at a time: try elsewhere, or wait.',
   turned_away: 'That site turned our browser away in this round. It is not asked again. A web search with it under sites may show its listing.',
   site_limit: 'That site had all the searches it gets in one round. Try another site.',
+  home_first: 'That site gets one search in a round. That is the one for the legal name where the person lives now, and nothing else is asked there.',
   other_round: 'This round does not ask that site: it was asked not long ago, and its turn comes again by itself.',
   needs_city: 'That site only searches a name together with a city. Name a city fact.',
   resting: 'It could not be read a moment ago and rests for now.',
@@ -593,9 +681,11 @@ function desk(deps: Deps, file: () => CaseFile, board: () => Board, room: number
   const { round } = file()
   let ids: ShortIds = shortIds(file(), board())
   let sent = 0
+  /** The ids stay those the lead was shown: they change only when it looks again. */
+  const whyOf = (why: string) => keepWhy(why, ids, (key) => [...board().removal, ...board().open].find((d) => d.key === key)?.siteId ?? null)
   const refuse = async (action: LeadAction, why: string, siteId?: string) => {
-    const { why: _, ...asked } = action
-    await store.refuseIntent(file().userId, { key: JSON.stringify(asked).slice(0, 500), chosenBy: 'lead', outcome: why, why: action.why, ...(siteId && getSite(siteId) ? { siteId } : {}), ...(action.do === 'drop' || action.do === 'wait' || action.do === 'finish' ? {} : { kind: action.do === 'challenge' ? 'open_listing' : action.do }) })
+    const { why: _, ...asked } = action.do === 'plan' ? { ...action, steps: action.steps.map(({ why: _w, ...s }) => s) } : action
+    await store.refuseIntent(file().userId, { key: JSON.stringify(asked).slice(0, 500), chosenBy: 'lead', outcome: why, why: action.why, ...(siteId && getSite(siteId) ? { siteId } : {}), ...(action.do === 'drop' || action.do === 'wait' || action.do === 'finish' ? {} : { kind: action.do === 'challenge' ? 'open_listing' : action.do === 'plan' ? 'search_site' : action.do }) })
     return { ok: false, said: REFUSED[why] ?? `Not allowed: ${why.replace(/_/g, ' ')}.` }
   }
   const give = async (action: LeadAction, d: Direction, query?: WebQuery) => {
@@ -609,6 +699,48 @@ function desk(deps: Deps, file: () => CaseFile, board: () => Board, room: number
     sent++
     await reload()
     return { ok: true, said: `Handed out (${room - sent} more for now).` }
+  }
+
+  /** Puts searches into the plan, ahead of what is there, and starts as many as have a place. What a rule stands against is left out and said once. */
+  const plan = async (action: Extract<LeadAction, { do: 'plan' | 'search_site' }>, groups: Extract<LeadAction, { do: 'plan' }>['steps'], instead: boolean): ReturnType<LeadDesk['act']> => {
+    const c = file()
+    if (!c.searching || !c.goalId) return refuse(action, 'round_over')
+    const b = board()
+    const rates = new Map(b.case.sites.map((s) => [s.id, s.answerRate]))
+    const steps: PlanStep[] = []
+    const left = new Map<string, string[]>()
+    for (const g of groups) {
+      for (const asked of byAnswers([...new Set(g.sites.map((s) => s.trim().toLowerCase()))], (s) => rates.get(s))) {
+        const cityId = g.city ? (ids.factId(g.city) ?? '?') : null
+        const checked = checkSearch(deps, c, b, { siteId: asked, nameId: ids.factId(g.name), cityId }, [...steps, ...(instead ? [] : c.plan)].filter((s) => s.siteId === asked))
+        if ('no' in checked) left.set(checked.no, [...(left.get(checked.no) ?? []), asked])
+        else if (c.taken.some((j) => j.key === checked.direction.key)) left.set('already_there', [...(left.get('already_there') ?? []), asked])
+        else {
+          const { siteId, nameId, cityId: place } = checked.direction
+          const step: PlanStep = { siteId, nameId: nameId!, cityId: place, why: g.why }
+          if (!steps.some((s) => planKey(s) === planKey(step))) steps.push(step)
+        }
+      }
+    }
+    // Named again although it is done or on its way: nothing is wrong with that, and nothing follows from it.
+    const loud = [...left].filter(([why]) => why !== 'already_done' && why !== 'already_there')
+    for (const [why, sites] of loud) if (steps.length) await refuse(action, why, sites[0])
+    if (!steps.length && loud.length) {
+      for (const [why, sites] of loud.slice(1)) await refuse(action, why, sites[0])
+      return refuse(action, loud[0]![0], loud[0]![1][0])
+    }
+    const mine = new Set(steps.map(planKey))
+    const old = instead ? [] : c.plan.filter((s) => !mine.has(planKey(s)))
+    // Nothing usable in it: the plan stays as it is.
+    if (!steps.length) return { ok: true, then: 'noted', said: 'All of that was done or is on its way.' }
+    await savePlan(deps, c, [...steps, ...old])
+    await reload()
+    const running = soon(file()).filter((j) => j.kind === 'search_site').length
+    const started = await workPlan(deps, file(), board(), Math.min(room - sent, PLAN_LIVE - running), searchesLeft())
+    sent += started
+    await reload()
+    const out = loud.map(([why, sites]) => `Left out ${sites.slice(0, 8).join(', ')}${sites.length > 8 ? ` and ${sites.length - 8} more` : ''}: ${REFUSED[why] ?? why}`)
+    return { ok: true, then: 'planned', started, said: [`Planned: ${count(steps.length, 'search', 'searches')}, ${started} of them now. Code starts the others as places get free.`, ...out].join(' ') }
   }
 
   /** Why a step toward a removal that is not on the list is not open, in the lead's words. Null: it may be done all the same. */
@@ -689,33 +821,17 @@ function desk(deps: Deps, file: () => CaseFile, board: () => Board, room: number
       case 'search_site': {
         if (!c.searching) return refuse(action, 'round_over')
         const site = getSite(action.site.trim().toLowerCase())
-        if (!site || !round.siteIds.includes(site.id)) return refuse(action, site && b.case.sites.some((s) => s.id === site.id) ? 'other_round' : 'unknown_site')
         const nameId = ids.factId(action.name)
         const cityId = action.city ? ids.factId(action.city) : null
-        const facts = queryFacts(c)
-        const name = facts.find((f) => f.id === nameId)
-        const meant = c.facts.find((f) => f.id === nameId)
-        if (meant && isKinsName(meant, c)) return refuse(action, 'relative_as_person', site.id)
-        if (!name || (action.city && facts.find((f) => f.id === cityId)?.kind !== 'city')) return refuse(action, 'unknown_fact', site.id)
-        if (name.kind !== 'name') return refuse(action, name.kind === 'relative' ? 'relative_as_person' : 'not_a_name', site.id)
-        const place = takesCity(site) ? cityId : null
-        const key = directionKey.search(site.id, name.id, place)
-        const planned = b.open.find((d) => d.key === key)
-        if (planned) return give(action, planned)
-        // Not what code would do next, and allowed when no rule stands against it.
-        const mine = b.case.searches.filter((s) => s.siteId === site.id)
-        const last = mine.at(-1)?.end
-        if (last === 'refused' || last === 'human_check') return refuse(action, 'turned_away', site.id)
-        const same = mine.filter((s) => s.nameId === name.id && s.cityId === place).at(-1)
-        if (same) return refuse(action, same.end === 'answered' ? 'already_done' : 'resting', site.id)
-        if (c.taken.some((j) => j.key === key)) return refuse(action, 'already_there', site.id)
-        if (new Set(mine.map((s) => `${s.nameId}|${s.cityId}`)).size >= Math.min(searchesPerSite(deps, site), searchesThere(deps, site))) return refuse(action, 'site_limit', site.id)
-        if (!site.plainSearch && (round.plain || round.codeOnly.includes(site.id) || !b.open.some((d) => d.needsModel))) return refuse(action, 'no_model', site.id)
-        if (!variantsFor(c, site, name.id, place, c.now).length) return refuse(action, takesCity(site) && !place ? 'needs_city' : 'not_searchable', site.id)
-        const city = facts.find((f) => f.id === place)
-        const found = name.standing === 'lead' || city?.standing === 'lead' || name.standing === 'proven' || city?.standing === 'proven'
-        return give(action, { key, kind: 'search_site', reason: found ? 'found_fact' : name.role === 'legal' ? 'past_city' : 'other_name', siteId: site.id, nameId: name.id, cityId: place, listingId: null, visitsSite: true, needsModel: !site.plainSearch, rank: 4000 })
+        const checked = checkSearch(deps, c, b, { siteId: site?.id ?? action.site, nameId, cityId: action.city ? (cityId ?? '?') : null })
+        if ('no' in checked) return refuse(action, checked.no, site?.id)
+        // No place, or a job is there already: it has its turn when there is one.
+        const { direction: d } = checked
+        if (c.goalId && (sent >= room || soon(c).some((j) => j.siteId === d.siteId)) && !c.taken.some((j) => j.key === d.key)) return plan(action, [{ sites: [d.siteId], name: action.name, city: action.city, why: action.why }], false)
+        return give(action, d)
       }
+      case 'plan':
+        return plan(action, action.steps, action.instead)
       case 'web_search': {
         if (!c.searching) return refuse(action, 'round_over')
         if (c.web.standing !== 'on') return refuse(action, 'web_off')
@@ -771,9 +887,11 @@ function desk(deps: Deps, file: () => CaseFile, board: () => Board, room: number
       }
       case 'finish': {
         const n = (f: (d: Direction) => boolean) => b.open.filter(f).length
-        const [never, unopened] = [n((d) => d.kind === 'search_site' && d.reason === 'never_searched'), n((d) => d.kind === 'open_listing')]
+        const planned = new Set(c.plan.map(planKey))
+        const [never, unopened] = [n((d) => d.kind === 'search_site' && d.reason === 'never_searched' && !planned.has(d.key)), n((d) => d.kind === 'open_listing')]
         const running = soon(c).length
         const removals = b.removal.filter((d) => !mayDrop(d)).length
+        if (!never && !unopened && !removals && planned.size) return { ok: true, then: 'rest', said: `${count(planned.size, 'planned search is', 'planned searches are')} still to come. You are woken when there is something to decide.` }
         if (!never && !unopened && !running && !removals) return { ok: true, said: c.searching ? 'Agreed. The round ends once the person has their questions.' : 'Agreed.' }
         // Only its own jobs are on their way: it was a step too early, and there is nothing else to do.
         if (!never && !unopened && !removals) return { ok: true, then: 'rest', said: `${count(running, 'job')} still run${running === 1 ? 's' : ''}. You are woken with what they bring.` }
@@ -786,14 +904,13 @@ function desk(deps: Deps, file: () => CaseFile, board: () => Board, room: number
   const playbook = leadPlaybook(deps, file, (short) => ids.listingId(short) ?? undefined)
   return {
     ...(playbook ? { playbook } : {}),
+    plans: file().goalId !== null,
     async view() {
       ids = shortIds(file(), board(), ids)
-      return toView(deps, file(), board(), ids, { jobs: file().searching ? Math.max(0, deps.env.investigator.maxJobs - round.byLead - round.byCode - sent) : room - sent })
+      return toView(deps, file(), board(), ids, { jobs: file().searching ? Math.max(0, deps.env.investigator.maxJobs - round.byLead - round.byCode - sent) : room - sent, ...(file().goalId ? { places: room - sent } : {}) })
     },
     async act(action) {
-      // The ids stay those the lead was shown: they change only when it looks again.
-      const b = board()
-      return act({ ...action, why: keepWhy(action.why, ids, (key) => [...b.removal, ...b.open].find((d) => d.key === key)?.siteId ?? null) })
+      return act(action.do === 'plan' ? { ...action, why: whyOf(action.why), steps: action.steps.map((s) => ({ ...s, why: whyOf(s.why) })) } : { ...action, why: whyOf(action.why) })
     },
   }
 }

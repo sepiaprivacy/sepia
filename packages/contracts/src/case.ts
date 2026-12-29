@@ -33,6 +33,8 @@ export interface RoundState {
   seen?: string
   /** Its last waking handed out nothing: it waits for what runs. */
   idle?: boolean
+  /** Sites that let nobody in, when it was last asked: some more of them are a reason to ask it for another way. */
+  closed?: number
   /** Why the lead is not asked any more in this round. */
   leadOff?: 'budget' | 'wakes' | 'errors' | 'finished'
   /** Model errors in a row. */

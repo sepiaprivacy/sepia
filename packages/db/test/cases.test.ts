@@ -279,6 +279,21 @@ describe.skipIf(!DATABASE_URL)('cases (Postgres)', () => {
       for (const id of [child!.id!, grandchild!.id!]) expect(await statusOf(id)).toEqual({ status: 'stopped', outcome: 'goal_closed' })
     })
 
+    it('the plan of a goal is unreadable at rest, nobody else can write it, and it goes when the goal closes', async () => {
+      const [u, stranger] = [await person(), await person()]
+      const goal = await store.openGoal(u, { kind: 'find_listings' })
+      const plan = { scanId: 's1', steps: [{ siteId: 'alpha', nameId: 'n1', cityId: null, why: 'Corvin was never asked for here' }] }
+      const kept = async () => (await store.listIntents(u)).find((i) => i.id === goal)!.detail
+      await store.planGoal(u, goal, plan)
+      await store.planGoal(stranger, goal, { scanId: 's1', steps: [] })
+      expect(await kept()).toEqual(plan)
+      expect(await dump('case_intents')).not.toContain('Corvin')
+      await store.closeGoal(u, goal, { status: 'dropped', outcome: 'round_ended' })
+      expect(await kept()).toBeNull()
+      await store.planGoal(u, goal, plan)
+      expect(await kept()).toBeNull()
+    })
+
     it('shadow choices are written down and never run, and do not stand in the way of real ones', async () => {
       const u = await person()
       const { name, city } = await given(u)

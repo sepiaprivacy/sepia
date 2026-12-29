@@ -294,6 +294,8 @@ export interface CaseStore {
   listingsToJudge(userId: string): Promise<string[]>
 
   // goals and jobs
+  /** The searches still planned for a goal that is open, kept encrypted on it (`IntentDetailRecord.detail`). They are gone when it closes. */
+  planGoal(userId: string, id: string, plan: unknown): Promise<void>
   /** Opens a goal, or finds the open one: one per kind, and per listing where it is about one. */
   openGoal(userId: string, g: { kind: CaseGoal; listingId?: string | null; chosenBy?: CaseChooser; reason?: string; why?: string }): Promise<string>
   /** `done` needs evidence. Its waiting jobs are called off with it. */
@@ -798,6 +800,10 @@ export function createCaseStore(db: Db, cipher: Cipher, now: () => number, opts:
       })
     },
 
+    async planGoal(userId, id, plan) {
+      await change(userId, (tx) => tx.update(caseIntents).set({ detail: encJson(plan), updatedAt: now() }).where(and(eq(caseIntents.userId, userId), eq(caseIntents.id, id), eq(caseIntents.isGoal, true), eq(caseIntents.status, 'open'))))
+    },
+
     async closeGoal(userId, id, r) {
       return change(userId, async (tx) => {
         const [g] = await tx.select({ id: caseIntents.id }).from(caseIntents).where(and(eq(caseIntents.userId, userId), eq(caseIntents.id, id), eq(caseIntents.isGoal, true), eq(caseIntents.status, 'open')))
@@ -806,7 +812,7 @@ export function createCaseStore(db: Db, cipher: Cipher, now: () => number, opts:
         if (r.status === 'done') await checkEvidence(tx, userId, r.evidence)
         await tx
           .update(caseIntents)
-          .set({ status: r.status, outcome: word(r.outcome), updatedAt: t, finishedAt: t, ...(r.status === 'done' ? { evidenceKind: r.evidence.kind, evidenceId: r.evidence.id } : r.why ? { why: encText(r.why) } : {}) })
+          .set({ status: r.status, outcome: word(r.outcome), detail: null, updatedAt: t, finishedAt: t, ...(r.status === 'done' ? { evidenceKind: r.evidence.kind, evidenceId: r.evidence.id } : r.why ? { why: encText(r.why) } : {}) })
           .where(eq(caseIntents.id, id))
         await stopWhere(tx, and(eq(caseIntents.userId, userId), under(id)), 'goal_closed', t)
         return true

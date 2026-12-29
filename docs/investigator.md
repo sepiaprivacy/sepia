@@ -9,7 +9,8 @@ How it is built is in [ARCHITECTURE.md](ARCHITECTURE.md#6e-people-search-sites-t
 
 1. A scan that is due opens a *round* and wakes the lead. It gets the case as text: facts, listings, sites, results, what is
    running, what code would do next. Facts and listings have short ids (F1, L2). It sees no name, place, age, address or page text.
-2. It hands out up to six jobs, each with a reason, and stops. A job does one thing: search a site, open a listing, ask a
+2. It plans the searches of the round, best first, in groups that each have a reason, hands out what else is worth doing, and stops. Code keeps the plan
+   and works through it, so forty sites take one call and not forty. The lead changes the plan when something is found. Six jobs at most wait or run at once. A job does one thing: search a site, open a listing, ask a
    search engine, ask the person, send a form, open a mailed link, look again, write a letter, hand a step to the person.
 3. Code checks each job before it is stored, and again before it acts. A refused job is written down, and the lead is told why.
 4. What a job finds is judged by code, at once. A second model run, the *checker*, reads a saved page without knowing what the
@@ -18,7 +19,7 @@ How it is built is in [ARCHITECTURE.md](ARCHITECTURE.md#6e-people-search-sites-t
    It is no sign against them either: when a listing they approved is looked at again, a city, age or phone we knew that is still on the page, unclear whose,
    keeps it theirs. It is taken for another person's only when nothing we knew is there any more, or a detail that is clearly the page's person's does not fit.
 5. What is worth a thought wakes the lead again: a listing, a new fact, a refusal, an answer, a day that has come. Sites that have
-   nobody of that name do not, one by one: such answers collect until few jobs are left. Steps that simply went well do not either. It follows
+   nobody of that name do not, one by one: the plan goes on, and the lead is asked when it runs out. Sites that shut us out collect until one web query can name six of them. Steps that simply went well do not wake it either. It follows
    new facts, doubts weak ones and tries another way where one is closed.
 6. Before the person is asked about a listing, its own page is read once, where the site lets us: it often names a city or another name
    that leads to more listings. No more pages are read for this than there are questions to ask. Free audits leave it out.
@@ -134,7 +135,7 @@ yours with `pnpm trial --modes real:<id>` first, and read its reasons.
   with its result.
 - **As staff:** the admin panel says it in sentences where the question comes up ([admin.md](admin.md)): cases that run or are stuck, steps that wait for customers and what the rules refused
   under Customers, the cost of a case under Money, sites we do not know yet under Sites. Today names it only when cases are stuck. No personal data.
-- **In the log:** `lead woken` (jobs handed out, dropped, refused, cost), `case job done`, `round ended` with why:
+- **In the log:** `lead woken` (jobs handed out, searches still planned, jobs dropped and refused, cost), `case job done`, `round ended` with why:
 
 | `why` | The round ended because |
 |---|---|
@@ -207,6 +208,25 @@ pages that give orders. Then six that need a search engine, and four where somet
 | listings proven | Their listings that were found and settled, of those that are up | 90% or more with the lead |
 | shown to be gone | Of the listings that went away, those whose own page could be read saying so. A closed site keeps this below 100%: then the app says that it could not look | |
 | sure before asking | How often the rules alone were sure | |
+
+**A whole round.** Those cases have six sites. How the lead does with all of the catalog (how often it is woken, how many of its calls are refused, whether
+its money lasts) is measured on its own, with a stand-in for the browser that answers for every site about an invented person:
+
+```sh
+DATABASE_URL=... pnpm trial:round                      # a script that asks for every open site in one answer
+DATABASE_URL=... OPENROUTER_API_KEY=... ROUND_MODEL=openai/gpt-6.1-terra TRIAL_USD=0.5 pnpm trial:round   # a real model, about seven minutes
+```
+
+With `openai/gpt-6.1-terra` in December 2026, 43 sites, two workers and some twelve seconds a site, on the same invented answers:
+
+| | Every search handed out by itself (two rounds) | A plan (one round) |
+|---|---|---|
+| wakings | 34 and 35 | 16 |
+| calls refused | 472 and 488 | 14 |
+| cost of the lead, of the default `INVESTIGATOR_LEAD_USD` | 74% each | 23% |
+| minutes | 8.0 and 7.4 | 7.1 |
+
+Both found the same seven listings and asked every site. Real sites take longer, so a lead that is woken for each site is woken more often there than here.
 
 **What it does not show.** With the script as the lead it is no measure of how well a real model chooses or writes its reasons, and one run of a
 real model is not one either: run it several times. The sites

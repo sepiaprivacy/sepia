@@ -479,17 +479,23 @@ money that removal does not need ([spend-limits.md](spend-limits.md#how-often-a-
     (`services/browser/app/replay.py`), and a proven run brings new ones back (`FillResult.recipe`). `packages/db/src/playbook-recipes.ts` keeps, counts and retires them.
 - **The investigator** (`INVESTIGATOR=off|shadow|on`, `INVESTIGATOR_ALLOW`; how to run it, read a case and repeat its trial: [investigator.md](investigator.md)). On, a scan is a
   *round* that a model, the lead, works step by step (`apps/api/src/case-work.ts`). Off, the scan job below runs as before.
-  - *The loop:* a scan that is due opens a round and wakes the lead. It reads the case, hands out a few jobs (six at most),
-    each with a reason that is kept, and stops. Workers do one job each. What they find is judged at once, by code. Then the
-    lead is woken when there is something to decide (`newsOf`), or few jobs are left. An answer of the person or a new detail wakes it too; without an open round, a city or
+  - *The loop:* a scan that is due opens a round and wakes the lead. It reads the case, plans the searches in groups, best first, each
+    group with a reason that is kept, hands out what else is worth doing (six jobs at most wait at once), and stops. Code works through the plan
+    (`workPlan`): three searches wait or run at a time, so that places stay free for what the lead decides next. Workers do one job each. What they find is judged at once, by code. Then the
+    lead is woken when there is something to decide (`newsOf`: a listing, a fact, a page that was read), when six more sites shut us out and an engine can be asked (`SHUT_TOGETHER`),
+    or when the plan has run out and few jobs are left. A site that has nobody wakes nobody. An answer of the person or a new detail wakes it too; without an open round, a city or
     name that an answer proved starts a short one that searches only with that.
   - *The lead* (`packages/agent/src/lead.ts`) sees ids and gaps (`case-file.ts` `toView`): "L4 on that site: city agrees, age
     missing". Never a name, an age, a place, an address or page text. It may search a site, compose a web search, open a
     listing, have a doubtful one checked afresh, ask the person, drop a direction, or say that nothing is left. It does not
     have to follow the default order. A line of the case says what can be done with it, so that the lead need not find out by being refused:
     what a site takes, whether it had its searches, when a listing's next look is planned, what is running. `look` answers in full only when a job ended.
+  - *The plan* is kept encrypted on the round's goal (`planGoal`) and is gone when the goal closes. What the lead plans later goes ahead of the rest, or takes its place. Within
+    a group the sites that answer often go first. A search the lead asks for by itself when no place is free goes into the plan too. Each is checked when it is planned
+    and again when its turn comes (`checkSearch`). A site that gets one search a round is asked for the legal name and the current city.
   - *Code decides* what is allowed (`desk` in case-work.ts): sites of the round, facts of the case, one visit per site, no
-    repeats, numbers, money, time. A refused job is written down with why and the lead is told. Five refusals end a waking. The
+    repeats, numbers, money, time. A refused job is written down with why and the lead is told. Three answers with a refusal in them end a waking: the calls of one answer
+    were all written before the first was refused, so they count once. The
     lead can drop only what leaves no gap in the report, and a round ends early only when every site was asked and every
     unclear listing was opened.
   - *The checker* (`verifier.ts`) reads the saved page in a run of its own: the page and the name, not who asked or why. A
