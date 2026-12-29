@@ -17,7 +17,7 @@ const by = (id: PlanId) => {
 /** The difference people ask about first: how many sites are searched. Both numbers are counted from the catalog. */
 const searched: Partial<Record<PlanId, string>> = {
   free: `A search of ${audit.count} people-search sites`,
-  sepia: `A search of all ${audit.searchable} people-search sites we can search, not only the ${audit.count} in the free audit. Some turn us away, and we name them`,
+  sepia: `We try ${audit.searchable} people-search sites, not only the ${audit.count} in the free audit. Most of them turn automated searches away today, and your report names each one`,
 }
 const split = (price: string) => {
   const m = price.match(/^(\$[\d.]+)(.*)$/)
