@@ -1,7 +1,7 @@
 // What a people-search site did when it was searched, in words, and the proof behind it. Apart from how it is drawn, so
 // it can be tested. Finding no match never becomes "not on this site": a search shows what one page said on one day.
 
-import type { PeopleSearchAttempt, PeopleSearchPageCheck, PeopleSearchSiteRow, SearchOutcome, SearchWhy } from '@sepia/contracts'
+import { wantsFirst, type PeopleSearchAttempt, type PeopleSearchSiteRow, type SearchOutcome, type SearchWhy, type WantsFirst } from '@sepia/contracts'
 import { shortDate, stamp } from './format'
 
 type Tone = 'warn' | 'bad' | 'neutral'
@@ -11,8 +11,17 @@ export const OUTCOME: Record<SearchOutcome, string> = {
   found: 'Showed people',
   none: 'No match shown',
   captcha_failed: 'Asked for a human check',
-  blocked: 'Turned us away',
+  blocked: 'Refused to let us look',
   failed: 'Could not be read',
+}
+
+/** Not refused: let in, and asked for something Sepia does not give. */
+export const WANTS: Record<WantsFirst, string> = {
+  wants_agreement: 'Wants an agreement',
+  wants_email: 'Wants an email address',
+  wants_card: 'Wants a payment card',
+  wants_account: 'Wants an account',
+  left_site: 'Sends you to another company',
 }
 
 /** Sepia's own browser or model was down: not one of the five, and nothing the site did. */
@@ -31,10 +40,18 @@ const WHY: Record<SearchWhy, string> = {
   check_form: 'The page is a human check: it holds nothing but the check itself.',
   page_title: 'The title of the page says so.',
   http_status: 'The site refused with an HTTP error code.',
+  wants_agreement: 'The site wants a legal agreement accepted before it shows anything. Sepia does not accept one for you.',
+  wants_email: 'The site wants an email address before it shows anything. Sepia did not give it yours.',
+  wants_card: 'The site wants a payment card before it shows anything.',
+  wants_account: 'The site wants an account before it shows anything.',
+  left_site: 'The site sends the search on to another company. That page was not opened.',
 }
 
+/** How a search ended, in the words of the list. */
+export const outcomeSaid = (s: { outcome: SearchOutcome; wants?: WantsFirst | null | undefined }): string => (s.wants ? WANTS[s.wants] : OUTCOME[s.outcome])
+
 /** A site's result in a list. `searching`: a scan is running, so a site that waits is about to be searched. */
-export function siteResult(s: Pick<PeopleSearchSiteRow, 'status' | 'outcome' | 'ours' | 'unanswered'>, name: string | null, searching = false): { label: string; tone: Tone } {
+export function siteResult(s: Pick<PeopleSearchSiteRow, 'status' | 'outcome' | 'ours' | 'unanswered' | 'wants'>, name: string | null, searching = false): { label: string; tone: Tone } {
   const you = name ?? 'you'
   switch (s.status) {
     case 'found':
@@ -52,18 +69,18 @@ export function siteResult(s: Pick<PeopleSearchSiteRow, 'status' | 'outcome' | '
     case 'error':
       if (s.ours) return { label: OURS, tone: 'neutral' }
       // An older API does not say which of the three it was.
-      return { label: s.outcome && s.outcome !== 'found' && s.outcome !== 'none' ? OUTCOME[s.outcome] : 'No answer', tone: 'neutral' }
+      return { label: s.outcome && s.outcome !== 'found' && s.outcome !== 'none' ? outcomeSaid({ outcome: s.outcome, wants: s.wants }) : 'No answer', tone: 'neutral' }
   }
 }
 
 /** The result is from an earlier search: a newer one could not be read, or did not show the people listed here. */
-export function sinceThen(s: Pick<PeopleSearchSiteRow, 'status' | 'outcome' | 'ours' | 'latest'> & Partial<Pick<PeopleSearchSiteRow, 'searchedAt' | 'listings'>>): string | null {
-  if (s.latest) return `Latest search on ${shortDate(s.latest.at)}: ${s.latest.ours ? 'Sepia could not search' : OUTCOME[s.latest.outcome].toLowerCase()}. This result is from ${s.searchedAt ? shortDate(s.searchedAt) : 'an earlier one'}.`
+export function sinceThen(s: Pick<PeopleSearchSiteRow, 'status' | 'outcome' | 'ours' | 'latest' | 'wants'> & Partial<Pick<PeopleSearchSiteRow, 'searchedAt' | 'listings'>>): string | null {
+  if (s.latest) return `Latest search on ${shortDate(s.latest.at)}: ${s.latest.ours ? 'Sepia could not search' : outcomeSaid(s.latest).toLowerCase()}. This result is from ${s.searchedAt ? shortDate(s.searchedAt) : 'an earlier one'}.`
   if ((s.status !== 'found' && s.status !== 'possible') || !s.outcome || s.outcome === 'found') return null
   // Found without the site: a search engine showed it, or the person gave its address.
   const up = (s.listings ?? []).filter((l) => l.status !== 'removed' && l.status !== 'rejected')
-  if (up.length && up.every((l) => l.shownBy || l.givenByYou)) return `The site itself: ${s.ours ? 'Sepia could not search' : OUTCOME[s.outcome].toLowerCase()}. What is listed here comes from ${up.every((l) => l.givenByYou) ? 'you' : 'a search engine'}.`
-  return `Latest search: ${s.ours ? 'Sepia could not search' : OUTCOME[s.outcome].toLowerCase()}. What is listed here is from an earlier one.`
+  if (up.length && up.every((l) => l.shownBy || l.givenByYou)) return `The site itself: ${s.ours ? 'Sepia could not search' : outcomeSaid({ outcome: s.outcome, wants: s.wants }).toLowerCase()}. What is listed here comes from ${up.every((l) => l.givenByYou) ? 'you' : 'a search engine'}.`
+  return `Latest search: ${s.ours ? 'Sepia could not search' : outcomeSaid({ outcome: s.outcome, wants: s.wants }).toLowerCase()}. What is listed here is from an earlier one.`
 }
 
 /** Is there anything to open for this site? */
@@ -112,7 +129,7 @@ export function proofFacts(a: PeopleSearchAttempt, domain: string): ProofFact[] 
         : 'Not recorded.'
   const unsent = a.nameSent === false
   return [
-    { k: 'Result', v: a.ours ? 'Sepia’s own browser or model was down. This says nothing about the site.' : `${OUTCOME[a.outcome]}.` },
+    { k: 'Result', v: a.ours ? 'Sepia’s own browser or model was down. This says nothing about the site.' : `${outcomeSaid({ outcome: a.outcome, wants: wantsFirst(a) })}.` },
     ...(a.why && !a.ours ? [{ k: 'Why', v: WHY[a.why] }] : []),
     ...(unsent
       ? [{ k: 'Name to search', v: a.searchedName }, { k: 'Search', v: 'Not sent. It ended before the site was given the name.' }]
@@ -125,22 +142,6 @@ export function proofFacts(a: PeopleSearchAttempt, domain: string): ProofFact[] 
     ...(a.httpStatus && a.httpStatus >= 400 ? [{ k: 'HTTP status', v: `The site answered with HTTP ${a.httpStatus}.`, technical: true as const }] : []),
     { k: 'The page said', v: said },
     ...(a.browser ? [{ k: 'Browser', v: BROWSER[a.browser] ?? a.browser, technical: true as const }] : []),
-  ]
-}
-
-const VERDICT: Record<PeopleSearchPageCheck['verdict'], string> = {
-  gone: 'Gone. The page says so and names nobody with this surname.',
-  listed: 'Still there. The page names the person.',
-  unreadable: 'Not proven. The page could not be read, or did not say either way.',
-}
-
-/** The last look at a listing's own page after an opt-out, as facts. */
-export function checkFacts(k: PeopleSearchPageCheck): ProofFact[] {
-  return [
-    { k: 'Its own page', v: VERDICT[k.verdict] },
-    { k: 'Checked', v: stamp(k.finishedAt) },
-    { k: 'Reached', technical: true as const, ...(k.finalUrl ? { v: k.finalUrl, ...(/^https:\/\//i.test(k.finalUrl) ? { url: k.finalUrl } : null) } : { v: 'No page could be read.' }) },
-    { k: 'The page said', v: k.answer ? `“${k.answer}”` : k.verdict === 'listed' ? 'No line is kept. It can describe other people.' : 'Nothing that settles it.' },
   ]
 }
 

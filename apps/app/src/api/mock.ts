@@ -20,6 +20,7 @@ import { getActiveProfile } from './profile'
 import { mockProgress, mockReport, mockUpdate, type MockWork } from './mock-progress'
 import { mockCaseTasks, mockPaste } from './mock-case'
 import { MOCK_SCREENSHOT, mockAnswerListing, mockHints, mockPeopleSearchReport, mockPeopleSearchTasks, mockRescan, mockResolvePeopleSearchTask, mockSaveHints } from './mock-people-search'
+import { inScene, sceneReads } from './mock-scenes'
 import { ApiError, type Api, type Customer } from './types'
 
 const HOUR = 3_600_000
@@ -829,7 +830,7 @@ function countNameChange(p: ProfileState) {
 
 // ───────────────────────────── the API ─────────────────────────────
 
-export const mockApi: Api = {
+const fixtures: Api = {
   async me() {
     await load()
     await wait(150)
@@ -1154,6 +1155,8 @@ export const mockApi: Api = {
     state.progressSeen = { ...state.progressSeen, [current().id]: Date.now() }
     await save()
   },
+  // What's new, what would help, reports and your information: the made-up accounts of scenes/.
+  ...sceneReads,
   async update(id) {
     await load()
     await wait(150)
@@ -1537,6 +1540,9 @@ export const mockApi: Api = {
     return mockMarketingView()
   },
 }
+
+/** With `?scene=busy` (mock-scenes.ts) the account is one of the made-up ones the API was asked about. */
+export const mockApi: Api = inScene(fixtures)
 
 function mockMarketingView(): MarketingConsent {
   if (!needsSignIn) return { available: false, optedIn: false, source: null, at: null, wordingVersion: null, suppressed: false }

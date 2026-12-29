@@ -90,7 +90,7 @@ export default function Invite() {
         mode={mode}
         title="Join a household"
         quiet="on Sepia Privacy."
-        lead={mode === 'register' ? 'There is a place for you on their plan. Create your account to accept: you get your own agent and your own private dashboard.' : 'Sign in to accept the invite.'}
+        lead={mode === 'register' ? 'There is a place for you on their plan. Create your account to accept: you get your own letters and your own private reports.' : 'Sign in to accept the invite.'}
         note={<Privacy />}
         next={path}
         onSwitchMode={() => setMode(mode === 'register' ? 'signIn' : 'register')}
@@ -126,7 +126,7 @@ export default function Invite() {
         <Text tone="muted">They never see your letters, replies, emails, mailbox or tasks. You sign your own authorization, and you can leave at any time.</Text>
       </View>
       {error ? (
-        <Notice tone="danger" icon="alert-circle-outline" action={already && household ? <Button label="Open my household" size="sm" variant="secondary" onPress={() => router.replace('/people')} /> : undefined}>
+        <Notice tone="danger" action={already && household ? <Button label="Open my household" size="sm" variant="secondary" onPress={() => router.replace('/people')} /> : undefined}>
           {error instanceof Error ? error.message : 'Could not accept the invite.'}
         </Notice>
       ) : null}
@@ -136,7 +136,7 @@ export default function Invite() {
 
 function Privacy() {
   return (
-    <Text variant="callout" tone="muted" center>
+    <Text variant="small" tone="muted" center>
       Your data stays yours. The household's owner and admins see your name and totals, never your letters or emails.
     </Text>
   )

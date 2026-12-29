@@ -1,4 +1,4 @@
-import type { AccountDeleted, AuthorizationView, ComplaintPacket, AuthorizeInput, BillingStatus, ChangeNameInput, CreateHouseholdInput, Dashboard, DeleteAccountInput, DependentInput, EditProfileInput, ProgressReport, ProgressView, FirstLetters, Household, InviteInput, LetterPreview, MarketingConsent, MarketingConsentInput, Me, MessageDetail, MessageRow, NotificationsInput, PeopleSearchReport, ProfileInput, PushTokenInput, RequestDetail, SearchHintsInput, SessionRow, SharedView, Task, UpdateDetail } from '@sepia/contracts'
+import type { AccountDeleted, AskAnswerInput, AskPutAwayInput, AsksView, AuthorizationView, ComplaintPacket, AuthorizeInput, BillingStatus, ChangeNameInput, CreateHouseholdInput, Dashboard, DeleteAccountInput, DependentInput, EditProfileInput, ProgressReport, ProgressView, FirstLetters, Household, InfoTrail, InformationView, InviteInput, LetterPreview, MarketingConsent, MarketingConsentInput, Me, MessageDetail, MessageRow, NewsPage, NotificationsInput, PageStory, PeopleSearchReport, ProfileInput, PushTokenInput, ReportsView, RequestDetail, RequestReport, SearchHintsInput, SearchReport, SessionRow, SharedView, Task, UpdateDetail } from '@sepia/contracts'
 import type { z } from 'zod'
 
 export type { PeopleSearchListing, PeopleSearchReport, PeopleSearchSiteRow } from '@sepia/contracts'
@@ -66,6 +66,29 @@ export interface Api {
   /** One message, as it was written. The login's own, whatever profile is open. */
   update(id: string): Promise<UpdateDetail>
   report(kind: ProgressReport['kind']): Promise<ProgressReport>
+
+  // What's new, what would help, the reports and your information (contracts SIGNED_IN_ROUTES).
+  /** `before`: the `before` of the page above. */
+  news(before?: number): Promise<NewsPage>
+  /** Read up to the newest item that was on screen. */
+  newsSeen(upTo: number): Promise<void>
+  asks(): Promise<AsksView>
+  /** For exactly the pages on screen. 409 `ask_changed`: they are not the same any more. */
+  answerAsk(input: AskAnswerInput): Promise<AsksView>
+  putAwayAsk(input: AskPutAwayInput): Promise<AsksView>
+  /** Undo of putting away. */
+  recallAsk(key: string): Promise<AsksView>
+  reports(): Promise<ReportsView>
+  search(id: string): Promise<SearchReport>
+  requestReport(ref: string): Promise<RequestReport>
+  /** The page of a site, from the day it was found. */
+  pageStory(listingId: string): Promise<PageStory>
+  /** A report as one file to keep: `file` of a SearchReport, RequestReport or PageStory. */
+  reportFile(kind: 'search' | 'request' | 'page', id: string): Promise<ExportResult>
+  information(): Promise<InformationView>
+  /** Who has had one item so far. */
+  informationTrail(id: string): Promise<InfoTrail>
+  removeInformation(id: string): Promise<InformationView>
   sessions(): Promise<SessionRow[]>
   signOutEverywhere(): Promise<{ ok: true; ended: number }>
 

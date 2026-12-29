@@ -13,7 +13,7 @@
 // - Nothing is sold here, no work is invented, no effort is shown in place of a result.
 
 import { PROGRESS_PATH, type PageMarks, type ProgressStanding, type UpdateKind, type UpdateLine, type UpdateMessage, type UpdateSection } from '@sepia/contracts'
-import { dueWithin, inTime, newsLines, otherEndings, passedLine, sitesSeen, standingLines, unableLines, type Facts, type News } from './notice-facts.ts'
+import { dueWithin, inTime, newsLines, otherEndings, passedLine, sitesSeen, standingLines, unableLines, type Facts, type News, type SitesSeen } from './notice-facts.ts'
 import { addDays, dayName, localTime } from './time-zone.ts'
 
 export interface Dates {
@@ -292,14 +292,30 @@ export const halfWay = (step: SetupStep): UpdateMessage =>
     button: { label: 'Finish setup', path: '/onboarding' },
   })
 
+/** Sites that did not let us look, by what each did: whether it was a check, a condition or a refusal is not the same for the reader. */
+const shutLines = (a: Partial<SitesSeen>): UpdateLine[] => [
+  ...(a.humanCheck ? [{ n: a.humanCheck, text: 'asked for a human check' }] : []),
+  ...(a.wantsFirst ? [{ n: a.wantsFirst, text: `${a.wantsFirst === 1 ? 'wants' : 'want'} something first, such as an agreement, an email address or a card` }] : []),
+  ...(a.refused ? [{ n: a.refused, text: 'refused' }] : []),
+]
+/** The same as a sentence. Null: every site let us look. */
+function shutSaid(a: Partial<SitesSeen>): string | null {
+  const lines = shutLines(a)
+  if (!lines.length) return null
+  const all = lines.reduce((n, l) => n + (l.n ?? 0), 0)
+  return lines.length === 1 ? `${plural(all, 'site')} did not let us look: ${all === 1 ? 'it' : 'they'} ${lines[0]!.text}.` : `${plural(all, 'site')} did not let us look: ${lines.map((l) => `${l.n} ${l.text}`).join('; ')}.`
+}
+
 /** `again`: the day a new search is planned, when one is. */
-export function auditReady(a: { searched: number; turnedAway: number; unread?: number; pages: number; possible: number; pictures: boolean; nothingSent: boolean; again?: string | null }): UpdateMessage {
+export function auditReady(a: Pick<SitesSeen, 'searched'> & Partial<SitesSeen> & { pages: number; possible: number; pictures: boolean; nothingSent: boolean; again?: string | null }): UpdateMessage {
   const button = { label: 'Open the report', path: '/people-search' }
   if (!a.searched) {
-    // "All" only when it was all of them: some may have been opened and not been readable.
-    const sites = a.unread ? 0 : a.turnedAway
-    return message('audit_ready', 'Your audit could not finish', ['We could not search today.', !sites ? 'No site gave an answer.' : sites === 1 ? 'The one site turned us away.' : `All ${sites} sites turned us away.`], 'This says nothing about whether you are on them.', {
-      paragraphs: [a.again ? `We try again around ${a.again}. You do not need to do anything.` : 'You can start a new search from the report, once a day.'],
+    // "All" only when it was all of them, for the same reason: some may have been opened and not been readable.
+    const lines = shutLines(a)
+    const [only] = !a.unread && lines.length === 1 ? lines : []
+    const what = shutSaid(a)
+    return message('audit_ready', 'Your audit could not finish', ['We could not search today.', !only ? 'No site gave an answer.' : a.wantsFirst ? (only.n === 1 ? 'The one site wants something first.' : `All ${only.n} sites want something first.`) : only.n === 1 ? `The one site ${only.text}.` : `All ${only.n} sites ${only.text}.`], 'This says nothing about whether you are on them.', {
+      paragraphs: [...(what && (!only || a.wantsFirst) ? [what] : []), a.again ? `We try again around ${a.again}. You do not need to do anything.` : 'You can start a new search from the report, once a day.'],
       button,
     })
   }
@@ -307,7 +323,8 @@ export function auditReady(a: { searched: number; turnedAway: number; unread?: n
     ...(a.pages ? [{ n: a.pages, text: a.pages === 1 ? 'page looks like you' : 'pages look like you' }] : []),
     ...(a.possible ? [{ n: a.possible, text: `${a.possible === 1 ? 'page' : 'pages'} might be you, or somebody with the same name` }] : []),
   ]
-  const turned = a.turnedAway ? [`${plural(a.turnedAway, 'site')} did not let us search. The report names ${a.turnedAway === 1 ? 'it' : 'them'}.`] : []
+  const shut = shutSaid(a)
+  const turned = shut ? [`${shut} The report names ${shutLines(a).reduce((n, l) => n + (l.n ?? 0), 0) === 1 ? 'it' : 'them'}.`] : []
   if (a.unread) turned.push(`${plural(a.unread, 'site')} could not be read. That says nothing about whether ${a.unread === 1 ? 'it lists' : 'they list'} you.`)
   if (!found.length)
     return message('audit_ready', 'Your audit is ready', ['Your audit is ready.', 'No page that looks like you.'], `We searched ${plural(a.searched, 'site')}.`, {
@@ -546,7 +563,7 @@ export function month(s: Scene, since: number, startedAt: number): UpdateMessage
   ]
   const search: UpdateLine[] = [
     ...(sites.searched ? [{ n: sites.searched, text: `people-search ${sites.searched === 1 ? 'site' : 'sites'} searched again` }] : []),
-    ...(sites.turnedAway ? [{ n: sites.turnedAway, text: 'did not let us in' }] : []),
+    ...shutLines(sites),
   ]
   const build = (x: Lead | { subject: string; headline: [string, string] }, intro: string, done: UpdateLine[], mine = true) =>
     message('month', x.subject, x.headline, intro, {
@@ -560,7 +577,7 @@ export function month(s: Scene, since: number, startedAt: number): UpdateMessage
   const other = aboutOther(s, (x, intro) => build(x, intro, all, false), ' this month')
   if (other) return other
   // Only what was searched, and only when a search finished: a quiet month without one says what is due instead.
-  if (looked) return build({ subject: 'A quiet month. We looked.', headline: ['A quiet month.', 'No page about you came back.'] }, `We searched ${plural(sites.searched, 'site')} again.${sites.turnedAway ? ` ${sites.turnedAway} did not let us in.` : ''}`, [])
+  if (looked) return build({ subject: 'A quiet month. We looked.', headline: ['A quiet month.', 'No page about you came back.'] }, `We searched ${plural(sites.searched, 'site')} again.${shutSaid(sites) ? ` ${shutSaid(sites)}` : ''}`, [])
   if (!open.length && !(s.nextSearchAt != null && s.nextSearchAt > s.now)) return null
   return build({ subject: 'A quiet month', headline: ['A quiet month.', open.length ? 'Here is what is still open.' : 'Here is what is next.'] }, open.length ? 'No answer, no deletion, no page gone.' : `The next search is planned around ${dayOf(s.nextSearchAt!, s)}.`, search)
 }

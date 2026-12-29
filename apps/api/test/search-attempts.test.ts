@@ -6,7 +6,7 @@ import { createHash } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
-import { PROFILE_HEADER, type Me, type PeopleSearchReport, type SearchProof, type SearchRequest } from '@sepia/contracts'
+import { PROFILE_HEADER, type Me, type PeopleSearchReport, type SearchReport, type SearchProof, type SearchRequest } from '@sepia/contracts'
 import { createFakeBrowser, type FakeBrowser, type SearchScript } from '@sepia/agent/testing'
 import { NOT_SEARCHABLE, runScan, scheduleScans, startScan } from '../src/people-search.ts'
 import { runRetention } from '../src/retention.ts'
@@ -148,13 +148,25 @@ describe.skipIf(!DATABASE_URL)('the record of every search', { timeout: 30_000 }
   })
 
   it('counts how the sites answered, and says it in the feed', async () => {
-    const how: Record<string, 'none' | 'captcha_failed' | 'blocked' | 'failed'> = { 'spokeo.com': 'none', 'mylife.com': 'captcha_failed', 'usphonebook.com': 'blocked', '411.com': 'failed' }
-    await start((req) => ({ outcome: how[req.domains[0]!]!, proof: proof(req) }), { PEOPLE_SEARCH_AI: 'off' })
-    await scan(['spokeo', 'mylife', 'usphonebook', '411'], true)
+    const how: Record<string, 'none' | 'captcha_failed' | 'blocked' | 'failed'> = { 'spokeo.com': 'none', 'mylife.com': 'captcha_failed', 'usphonebook.com': 'blocked', '411.com': 'failed', 'clustal.org': 'blocked' }
+    await start((req) => ({ outcome: how[req.domains[0]!]!, proof: proof(req), ...(req.domains[0] === 'clustal.org' ? { why: 'wants_email' as const } : {}) }), { PEOPLE_SEARCH_AI: 'off' })
+    await scan(['spokeo', 'mylife', 'usphonebook', '411', 'clustal'], true)
     const r = await report()
-    expect(r.totals).toMatchObject({ answered: 1, humanCheck: 1, turnedAway: 1, couldNotRead: 1 })
-    expect(r.sites.filter((s) => s.outcome).map((s) => [s.siteId, s.outcome]).sort()).toEqual([['411', 'failed'], ['mylife', 'captcha_failed'], ['spokeo', 'none'], ['usphonebook', 'blocked']])
-    expect((await eventsOf(h, me, 'ps_scan_done')).at(-1)!.summary).toContain('People-search scan of 4 sites (1 answered, 1 asked for a human check, 1 turned us away, 1 could not be read): 0 likely listings')
+    expect(r.totals).toMatchObject({ answered: 1, humanCheck: 1, wantsFirst: 1, turnedAway: 1, couldNotRead: 1 })
+    expect(r.sites.filter((s) => s.outcome).map((s) => [s.siteId, s.outcome]).sort()).toEqual([['411', 'failed'], ['clustal', 'blocked'], ['mylife', 'captcha_failed'], ['spokeo', 'none'], ['usphonebook', 'blocked']])
+    expect((await eventsOf(h, me, 'ps_scan_done')).at(-1)!.summary).toContain('People-search scan of 5 sites (1 answered, 1 asked for a human check, 1 wants something first, 1 refused, 1 could not be read): 0 likely listings')
+    // Each is named as what it did, on its own line and in the report of that search.
+    expect(await row('clustal')).toMatchObject({ wants: 'wants_email', note: 'The site wants an email address before it shows anything. We do not give it yours.' })
+    expect(await row('usphonebook')).toMatchObject({ wants: null, note: expect.stringMatching(/^The site refused/) })
+    const one = (await h.callAs<SearchReport>(token, 'GET', `/api/searches/${r.scan!.id}`)).json
+    expect(one.noAnswerBy.map((g) => [g.why, g.sites.map((s) => s.siteId)])).toEqual([['human_check', ['mylife']], ['wants_first', ['clustal']], ['turned_away', ['usphonebook']], ['unreadable', ['411']]])
+    const res = await get(one.file)
+    const file = await res.text()
+    expect(file).toContain('They want something first: 1')
+    expect(file).toContain('It wants an email address first.')
+    expect(file).not.toMatch(/turned (our browser|us) away/i)
+    // ThatsThem is Spokeo's: the search of Spokeo stands for it, and it is not opened.
+    expect(await row('thatsthem')).toMatchObject({ status: 'skipped', note: 'Not scanned. It belongs to Spokeo, so our search of Spokeo stands for it.' })
     // A site that was never searched has no outcome.
     await h.deps.store.addSiteResult(me, 'later', '411', { outcome: NOT_SEARCHABLE, candidates: 0, notes: '', finalUrl: null, screenshot: null })
     expect((await row('411')).outcome).toBeNull()
@@ -252,26 +264,28 @@ describe.skipIf(!DATABASE_URL)('the record of every search', { timeout: 30_000 }
     expect((await h.deps.store.listScanHistory(me)).attempts[0]).toMatchObject({ pageTitle: null, answer: null, finalUrl: START, screenshotSha256: expect.any(String) })
 
     await scan()
-    const [, file] = await keys()
+    const files = (await keys()).filter((k) => k !== null)
+    expect(files.map(onDisk)).toEqual([true, true]) // the whole country, and the page of their city
     expect(await traces()).toContain('Reno')
     const { listing } = await h.deps.store.upsertListing(me, { siteId: SITE, listingUrl: theirs, verdict: 'possible', details: { name: 'Jordan Sample', age: 71, locations: ['Reno, NV'], relatives: [], phones: [], reasons: [] }, screenshot: null, scanId: 's', now: Date.now() })
     expect((await h.call('POST', `/api/people-search/listings/${listing.id}/confirm`, { isMe: false })).status).toBe(200)
     expect(await traces()).not.toMatch(/Reno|Nevada|Quill|p71/)
-    expect(onDisk(file!)).toBe(false)
+    expect(files.map(onDisk)).toEqual([false, false])
   })
 
   it('a newer scan replaces the pictures of the one before; the record and its hash stay', async () => {
     await start((req) => ({ outcome: 'found', screenshot: picture(), proof: proof(req, { answer: '1 result: Jordan Sample, 71, Reno' }) }), { PEOPLE_SEARCH_AI: 'off' })
     const first = await scan()
-    const [old] = await keys()
-    expect(onDisk(old!)).toBe(true)
+    // Two searches each time: the whole country, and the page of their city.
+    const old = (await keys()) as string[]
+    expect(old.map(onDisk)).toEqual([true, true])
     await scan()
     const all = (await h.deps.store.listScanHistory(me)).attempts
-    expect(all.map((a) => [a.scanId === first, !!a.screenshotKey, a.answer !== null, !!a.screenshotSha256, a.searchedName])).toEqual([[true, false, false, true, 'Jordan Sample'], [false, true, true, true, 'Jordan Sample']])
-    expect(onDisk(old!)).toBe(false)
-    expect(onDisk(all[1]!.screenshotKey!)).toBe(true)
+    expect(all.map((a) => [a.scanId === first, !!a.screenshotKey, a.answer !== null, !!a.screenshotSha256, a.searchedName])).toEqual([true, true, false, false].map((earlier) => [earlier, !earlier, !earlier, true, 'Jordan Sample']))
+    expect(old.map(onDisk)).toEqual([false, false])
+    expect(all.slice(2).map((a) => onDisk(a.screenshotKey!))).toEqual([true, true])
     // The report shows the newest scan's searches.
-    expect((await row()).attempts!.map((a) => a.id)).toEqual([all[1]!.id])
+    expect((await row()).attempts!.map((a) => a.id)).toEqual(all.slice(2).map((a) => a.id))
   })
 
   it('retention: after 30 days the picture and the line about people go; what the page said about nobody stays', async () => {
@@ -280,8 +294,8 @@ describe.skipIf(!DATABASE_URL)('the record of every search', { timeout: 30_000 }
     const files = (await keys()) as string[]
     expect(await runRetention(h.deps, Date.now() + 29 * DAY)).toMatchObject({ resultScreenshots: 0, quotedPeople: 0 })
     // One file each, though the result names it as well.
-    expect(await runRetention(h.deps, Date.now() + 31 * DAY)).toMatchObject({ resultScreenshots: 2, quotedPeople: 1, files: 2 })
-    expect(files.map(onDisk)).toEqual([false, false])
+    expect(await runRetention(h.deps, Date.now() + 31 * DAY)).toMatchObject({ resultScreenshots: 3, quotedPeople: 2, files: 3 })
+    expect(files.map(onDisk)).toEqual([false, false, false])
     expect(await runRetention(h.deps, Date.now() + 31 * DAY)).toMatchObject({ resultScreenshots: 0, quotedPeople: 0, files: 0 })
     const [found, none] = [(await row('spokeo')), (await row('mylife'))]
     expect(found).toMatchObject({ resultsScreenshotUrl: null, outcome: 'found' })

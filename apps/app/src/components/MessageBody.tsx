@@ -1,46 +1,30 @@
 import { View } from 'react-native'
 import { REPLY_WORDS } from '@sepia/core'
 import type { MessageDetail } from '../api'
-import { shortDate, time } from '../lib/format'
-import { useTheme } from '../theme/ThemeProvider'
-import { space } from '../theme/tokens'
+import { LetterSheet } from '../frame/sheets'
 import { Linked } from './Linked'
-import { Sheet } from './Sheet'
 import { Text } from './Text'
-import { Chip, Dot, Facts } from './ui'
 
-/** One stored message in full: who, when, whether it passed the sender check, and the text with tappable links. */
-export function MessageBody({ m, subject }: { m: MessageDetail; /** Name the subject too, where it is not already the page's title. */ subject?: boolean }) {
-  const { c } = useTheme()
-  const out = m.direction === 'out'
+/** The web addresses in a mail, each to press: the mail itself is shown exactly as it came. */
+const LINK = /https:\/\/[^\s<>"'`)\]]*[^\s<>"'`)\].,;:!?]/g
+
+/** One mail in full, on the ink: as it was sent or came, whether it passed the sender check, and the links in it. */
+export function MessageBody({ m, brief }: { m: MessageDetail; /** Beside a question about it: what it is taken for stands there. */ brief?: boolean }) {
   const unverified = m.direction === 'in' && m.verified === false
+  const links = [...new Set(m.text?.match(LINK) ?? [])].slice(0, 6)
   return (
-    <View style={{ gap: space.lg }}>
-      <Facts
-        items={[
-          ...(subject ? [{ k: 'Subject', v: m.subject || '(no subject)' }] : []),
-          { k: 'From', v: m.from },
-          { k: 'To', v: m.to },
-          { k: out ? 'Sent by your agent' : 'Received', v: `${shortDate(m.at)} ${time(m.at)}` },
-          ...(m.broker ? [{ k: 'Broker', v: m.broker }] : []),
-          ...(m.direction === 'in' ? [{ k: 'Sender', v: <Chip label={unverified ? 'Not verified' : 'Verified'} tone={unverified ? 'warn' : 'good'} /> }] : []),
-          ...(m.classifiedAs ? [{ k: 'Read as', v: REPLY_WORDS[m.classifiedAs] }] : []),
-        ]}
-      />
+    <View style={{ gap: 14 }}>
       {unverified ? (
-        // Sepia's own words: between two rules, not on a fill, so they are never taken for part of the message below.
-        <View role="note" style={{ flexDirection: 'row', gap: 10, paddingVertical: space.md, borderTopWidth: 1, borderBottomWidth: 1, borderColor: c.line }}>
-          <View style={{ height: 22, justifyContent: 'center' }}>
-            <Dot />
-          </View>
-          <Text variant="callout" style={{ flex: 1 }}>
-            This message did not pass the sender check, so your agent did not act on it. It may not be from a broker at all. Be careful with its links, and never send anyone an ID or a password.
-          </Text>
-        </View>
+        // Our own words stand over the sheet, so they are never taken for part of the mail.
+        <Text role="note">This mail did not pass the check that it came from who it says, so nothing was done with it. It may not be from a company at all. Be careful with its links, and never send anyone an ID or a password.</Text>
       ) : null}
-      <Sheet padded>
-        <Linked text={m.text || '(empty message)'} caution={unverified} />
-      </Sheet>
+      <LetterSheet from={m.from} to={m.to} at={m.at} received={m.direction === 'in'} subject={m.subject || '(no subject)'} text={m.text || '(empty message)'} whole brief={brief} />
+      {m.direction === 'in' && !unverified && !brief ? (
+        <Text variant="small" tone="muted">
+          {`It passed the check that it came from this sender.${m.classifiedAs ? ` We read it as: ${REPLY_WORDS[m.classifiedAs]}.` : ''}`}
+        </Text>
+      ) : null}
+      {links.length ? <Linked text={`${links.length === 1 ? 'The link' : 'The links'} in it: ${links.join('  ')}`} tone="muted" caution={unverified} /> : null}
     </View>
   )
 }

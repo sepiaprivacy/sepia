@@ -11,6 +11,7 @@ import base64
 import hashlib
 import json
 import logging
+import re
 import shutil
 import tempfile
 import time
@@ -39,7 +40,15 @@ _LOOKS = 7
 _LOOK_EVERY_SECONDS = 1.0
 # Results that fit get their own picture and their real address. A page has about ten results.
 _FITTING_MAX = 10
-_RESOLVE_SECONDS = 8
+# After a few links Google puts a page of its own in between, which goes on by itself after about five seconds.
+_RESOLVE_SECONDS = 20
+# Startpage looks at the browser for some seconds before it shows results. That page goes by itself; nothing on it is touched.
+_VERIFYING = re.compile(r'\b(?:verifying|checking|processing) your (?:request|search)\b', re.I)
+_VERIFYING_SECONDS = 30
+# A page that never opened was asked nothing. It gets one more try, after a pause.
+_AGAIN_SECONDS = 3
+# Kept free at the end, for the answer itself. Pictures and addresses of single results stop there.
+_SPARE_SECONDS = 15
 
 
 def serp_script(engine: str) -> str:
@@ -61,18 +70,30 @@ async def _serp(session: BrowserSession, engine: str) -> dict[str, Any]:
 	return out if isinstance(out, dict) else {}
 
 
+def verifying(view: PageView, serp: dict[str, Any]) -> str:
+	"""The engine's own words while it looks at the browser, or nothing. Never on a page with results or something to fill in."""
+	if serp.get('results') or not view.short or view.widget:
+		return ''
+	return next((text.strip() for text in [view.title, *view.said] if _VERIFYING.search(text)), '')
+
+
 async def _settled(session: BrowserSession, engine: str) -> tuple[PageView, dict[str, Any]]:
 	"""The results page once two looks in a row show the same. A check that goes away by itself is waited for, untouched."""
 	if await check_page(session):
 		await challenge_cleared(session, present=check_page)
 	before: list[str] | None = None
 	view, serp = PageView(), {}
-	for _ in range(_LOOKS):
+	until = time.monotonic() + _VERIFYING_SECONDS
+	looks = 0
+	while looks < _LOOKS:
 		view, serp = await look(session), await _serp(session, engine)
 		now = [r['url'] for r in serp.get('results') or []]
 		if not view.loading and now == before and (now or serp.get('none') or serp.get('challenge')):
 			break
 		before = now
+		# The looks are counted once that page is gone.
+		if not (verifying(view, serp) and time.monotonic() < until):
+			looks += 1
 		await asyncio.sleep(_LOOK_EVERY_SECONDS)
 	return view, serp
 
@@ -83,22 +104,26 @@ def judge(view: PageView, serp: dict[str, Any], engine: Engine) -> tuple[WebSear
 		return 'failed', 'not_opened', ''
 	if serp.get('results') and on_domains(view.url, list(engine.domains)):
 		return 'read', None, ''
+	# Google's page for too many queries. With a box to tick it is a human check, whatever its words are.
+	if urlparse(view.url).path.startswith('/sorry'):
+		return ('captcha_failed', 'check_form', '') if view.widget or view.check_form or view.status != 429 else ('blocked', 'http_status', '')
 	stopped = in_the_way(view)
 	if stopped is not None and stopped.kind in ('captcha_failed', 'blocked'):
 		return stopped.kind, stopped.why if stopped.why in ('check_form', 'page_title', 'http_status') else None, stopped.text  # type: ignore[return-value]
-	if serp.get('challenge') or urlparse(view.url).path.startswith('/sorry'):
+	if serp.get('challenge'):
 		return 'captcha_failed', 'check_form', ''
-	if view.status in (401, 403, 429, 451):
+	# DuckDuckGo's answer to a browser it takes for a program: its own page, without results, and 202.
+	if view.status in (401, 403, 429, 451) or (engine.id == 'duckduckgo' and view.status == 202 and not serp.get('none')):
 		return 'blocked', 'http_status', ''
 	# A cookie wall or a sign-in page of the engine. Nobody agrees to anything here in the person's name.
 	if not on_domains(view.url, list(engine.domains)) or (urlparse(view.url).hostname or '').startswith('consent.'):
 		return 'failed', 'consent_page', ''
 	if serp.get('none'):
 		return 'none', None, str(serp['none'])
-	return 'failed', 'no_answer', ''
+	return 'failed', 'no_answer', verifying(view, serp)
 
 
-async def destination(session: BrowserSession, link: str, engine: Engine) -> str | None:
+async def destination(session: BrowserSession, link: str, engine: Engine, seconds: float = _RESOLVE_SECONDS) -> str | None:
 	"""Where the engine's own redirect link leads. The first request that leaves the engine is stopped before it is sent,
 	so the site itself is never visited."""
 	if not on_domains(link, list(engine.domains)):
@@ -135,7 +160,7 @@ async def destination(session: BrowserSession, link: str, engine: Engine) -> str
 		# Answered only when the navigation is over, and an aborted one may never say so: the paused request decides.
 		going = asyncio.ensure_future(cdp.send.Page.navigate(params={'url': link}, session_id=sid))
 		going.add_done_callback(lambda t: t.cancelled() or t.exception())
-		done, _ = await asyncio.wait({found}, timeout=_RESOLVE_SECONDS)
+		done, _ = await asyncio.wait({found}, timeout=seconds)
 		return found.result() if done else None
 	except Exception:
 		log.warning('could not follow an engine link')  # no traceback: the address holds a name
@@ -178,6 +203,9 @@ async def web_search(req: WebSearchRequest, settings: Settings) -> WebSearchResu
 	started, started_at = time.monotonic(), int(time.time() * 1000)
 	view = PageView()
 
+	def left() -> float:
+		return started + req.timeoutSeconds - time.monotonic()
+
 	def result(outcome: WebSearchOutcome, why: WebSearchWhy | None = None, *, results: list[WebResult] | None = None, said: str = '', shot: str | None = None, reason: str = '') -> WebSearchResult:
 		rows = results or []
 		return WebSearchResult(
@@ -196,12 +224,16 @@ async def web_search(req: WebSearchRequest, settings: Settings) -> WebSearchResu
 			await asyncio.wait_for(session.start(), timeout=60)
 			await _block_file_chooser(session)
 			opened = True
-			try:
-				await asyncio.wait_for(session.navigate_to(url), timeout=_OPEN_SECONDS)
-			except Exception:
-				log.info('a results page did not finish loading; reading what is there')
-			view, serp = await _settled(session, req.engine)
-			outcome, why, said = judge(view, serp, engine)
+			for again in (False, True):
+				try:
+					await asyncio.wait_for(session.navigate_to(url), timeout=_OPEN_SECONDS)
+				except Exception:
+					log.info('a results page did not finish loading; reading what is there')
+				view, serp = await _settled(session, req.engine)
+				outcome, why, said = judge(view, serp, engine)
+				if again or why != 'not_opened' or left() < _OPEN_SECONDS:
+					break
+				await asyncio.sleep(_AGAIN_SECONDS)
 			shot = await _picture(session)
 			rows: list[WebResult] = []
 			fitting = 0
@@ -211,11 +243,12 @@ async def web_search(req: WebSearchRequest, settings: Settings) -> WebSearchResu
 				address: str | None = _safe(r.get('url'), 2000) if quality in ('exact', 'display') else None
 				fits = fits_name(f'{title} {snippet}', req.names) and fitting < _FITTING_MAX
 				picture = None
-				if fits:
+				# A slow page must not cost the results that were read: what is left of the time decides.
+				if fits and left() > _SPARE_SECONDS:
 					fitting += 1
 					picture = await _clip(session, r.get('box'))
 					if quality != 'exact' and r.get('link'):
-						real = await destination(session, str(r['link']), engine)
+						real = await destination(session, str(r['link']), engine, min(_RESOLVE_SECONDS, max(1, left() - _SPARE_SECONDS)))
 						if real:
 							address, quality = _safe(real, 2000), 'resolved'
 				host = urlparse(_safe(r.get('url'), 2000)).hostname if quality != 'opaque' else None
@@ -231,4 +264,4 @@ async def web_search(req: WebSearchRequest, settings: Settings) -> WebSearchResu
 		shutil.rmtree(workdir, ignore_errors=True)
 
 
-__all__ = ['destination', 'fits_name', 'judge', 'result_text', 'serp_script', 'web_search']
+__all__ = ['destination', 'fits_name', 'judge', 'result_text', 'serp_script', 'verifying', 'web_search']

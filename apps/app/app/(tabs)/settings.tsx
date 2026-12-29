@@ -3,11 +3,11 @@ import { Linking, Platform, View } from 'react-native'
 import { router } from 'expo-router'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { MARKETING_CONSENT_WORDING } from '@sepia/contracts'
-import { LAWS, MAX_PEOPLE } from '@sepia/core'
-import { useExportData } from '../../src/account/useExportData'
-import { api, queryKeys, useDashboard, useMarketingConsent, useMe } from '../../src/api'
+import { MAX_PEOPLE } from '@sepia/core'
+import { api, queryKeys, useDashboard, useMarketingConsent, useMe, usePeopleSearch, useRefresh } from '../../src/api'
 import { mockAuth } from '../../src/api/mock'
 import { setActiveProfile } from '../../src/api/profile'
+import { Radio } from '../../src/asks/Radio'
 import { useSession } from '../../src/auth/session'
 import { ANYBODY } from '@sepia/brand'
 import { boughtLine, nameOf, paymentFailed, renewalUnpaid } from '../../src/billing/offer'
@@ -17,164 +17,124 @@ import { useStanding } from '../../src/billing/useStanding'
 import { Disclosure } from '../../src/components/Disclosure'
 import { Screen } from '../../src/components/Screen'
 import { Text } from '../../src/components/Text'
-import { Button, Loading, Notice, Row, Rows, Section, Segmented, Toggle } from '../../src/components/ui'
+import { Actions, Button, Link, Notice, Row, Rows, Section, Segmented, Toggle } from '../../src/components/ui'
+import { Wrong } from '../../src/frame/Answered'
 import { config, familiesEnabled } from '../../src/lib/config'
-import { longDate, noLettersEmailWarning, signedDate } from '../../src/lib/format'
+import { longDate } from '../../src/lib/format'
 import { haptics } from '../../src/lib/haptics'
 import { NATIVE } from '../../src/lib/platform'
 import { disablePush, enablePush, pushAvailable, pushStatus } from '../../src/lib/push'
+import { listed, num, onDay } from '../../src/lib/say'
 import { kv } from '../../src/lib/storage'
 import { agentStanding, AUDIT_ONLY_NOTE, auditEmails, householdLine } from '../../src/lib/words'
-import { placeFor } from '../../src/onboarding/places'
 import { clearAllOnboarding } from '../../src/onboarding/state'
-import { DetailsForm } from '../../src/profile/DetailsForm'
-import { EmailList } from '../../src/profile/EmailList'
+import { People } from '../../src/profile/People'
 import { memberFirstName, useProfile } from '../../src/profile/ProfileProvider'
-import { ViewingBanner } from '../../src/profile/ProfileSwitcher'
-import { useTheme, type SchemePref } from '../../src/theme/ThemeProvider'
+import { useLayout, useTheme, type SchemePref } from '../../src/theme/ThemeProvider'
 import { space } from '../../src/theme/tokens'
 import { DiscreetChoice, MailTrouble, NeedsOnly, PaceChoices, useChoices, useUpdatesOn } from '../../src/updates/Choices'
+import { paceLabel, paceSaid } from '../../src/updates/words'
 
+/** How do you work and write to me, and who and what do I pay for? */
 export default function Settings() {
-  const { c, pref, setPref } = useTheme()
+  const { pref, setPref } = useTheme()
+  const { wide } = useLayout()
   const qc = useQueryClient()
   const session = useSession()
   const { household, viewing, activeId, switchTo } = useProfile()
   const viewingName = activeId && viewing ? memberFirstName(viewing) : null
-  const exporter = useExportData()
   const me = useMe()
   const dash = useDashboard()
   const billing = useBilling()
   const alerts = pushAvailable()
-  const [editDetails, setEditDetails] = useState(false)
   const customer = me.data?.customer
-  const noLettersEmail = noLettersEmailWarning(customer, viewingName ?? undefined)
   const paused = customer?.status === 'paused' || dash.data?.agent.status === 'paused'
   const revoked = customer?.authorizationRevokedAt != null
   const stopped = customer?.stoppedByPersonAt != null
   // Before setup is done there is nothing at work: say so, and offer nothing to pause.
   const notSetUp = customer?.onboardingStep !== 'done' && !stopped && !revoked
   const standing = useStanding()
+  const search = usePeopleSearch().data
   const updatesOn = useUpdatesOn()
+  const { now: choices } = useChoices()
+  const [pace, setPace] = useState(false)
   const sent = (dash.data?.totals.contacted ?? 0) > 0
   const agent = agentStanding({ ...standing, setUp: !notSetUp, stopped, revoked, paused, sent }, viewingName)
   const hosted = config.mode !== 'self'
   const auditOnly = me.data?.auditOnly === true
-
-  const toggle = useMutation({
-    mutationFn: (pause: boolean) => (pause ? api.pauseAgent() : api.resumeAgent()),
-    onSuccess: () => {
-      haptics.success()
-      void qc.invalidateQueries()
-    },
-  })
-  const runNow = useMutation({ mutationFn: () => api.runAgent(), onSuccess: () => void qc.invalidateQueries({ queryKey: queryKeys.dashboard }) })
-
-  if (me.isPending) return <Loading />
-  const law = customer?.jurisdiction ? LAWS[customer.jurisdiction] : null
+  if (me.isPending) return <Screen top={<People />} title="One moment." />
   const plan = billing.status
+  const own = !viewingName
+  const signIn = me.data?.user?.email ?? session.email
+  // The page says which way we work, as it is in force.
+  const asks = search?.mode === 'approve'
+  const title = auditOnly ? 'Sepia only searches here.' : stopped || revoked || standing.noPlan || notSetUp ? `${agent.label}.` : paused ? 'Everything is paused.' : asks ? `Sepia asks you before each removal${viewingName ? ` for ${viewingName}` : ''}.` : `Sepia works${viewingName ? ` for ${viewingName}` : ''} without asking first.`
+  const lead = auditOnly ? AUDIT_ONLY_NOTE : stopped || revoked || standing.noPlan || notSetUp ? agent.detail : undefined
 
-  const whose = viewingName ? `${viewingName}'s` : 'your'
-  const place = [customer?.city, law ? `${placeFor(customer?.jurisdiction, customer?.region)?.label ?? law.place} · ${law.binding ? law.short : 'no privacy law on file'}` : null].filter(Boolean).join(' · ')
   return (
-    <Screen title="Settings" width="column" top={<ViewingBanner />} onRefresh={NATIVE ? () => Promise.all([me.refetch(), dash.refetch(), qc.invalidateQueries({ queryKey: queryKeys.sessions }), qc.invalidateQueries({ queryKey: ['push-status'] })]) : undefined}>
-      <Section title={viewingName ? `${viewingName}'s profile` : 'You'}>
-        <Rows>
-          <Row label={customer?.legalName ?? 'No name yet'} detail={place || undefined} value={customer?.legalName ? 'Edit' : undefined} accessibilityLabel="Edit name or place" onPress={customer?.legalName ? () => router.push('/edit-profile') : undefined} />
-          {viewingName ? (
-            <Row label="Managed by you" detail={`You act for ${viewingName} and sign for them.`} last />
-          ) : session.email ? (
-            <Row label={session.email} detail="Your sign-in email. It is in your letters only if you list it below." last />
-          ) : (
-            <Row label="This computer" detail="You run Sepia yourself. There is no account and no sign-in." last />
-          )}
-        </Rows>
-        <Disclosure field={['legalName', 'place', 'jurisdiction']} />
-      </Section>
+    <Screen
+      top={<People />}
+      title={title}
+      lead={lead}
+      onRefresh={NATIVE ? () => Promise.all([me.refetch(), dash.refetch(), qc.invalidateQueries({ queryKey: queryKeys.sessions }), qc.invalidateQueries({ queryKey: ['push-status'] })]) : undefined}
+    >
+      {auditOnly || stopped || revoked || notSetUp ? (
+        revoked && !stopped ? <Link label="Read it and sign again" onPress={() => router.push('/authorization')} /> : notSetUp && !standing.noPlan && !auditOnly ? <Button label="Finish setup" onPress={() => router.push('/onboarding')} style={{ alignSelf: 'flex-start' }} /> : null
+      ) : (
+        <Level paused={paused} asks={asks} what={agent.detail} />
+      )}
+      {/* The text they signed says that it can be taken back in Settings. */}
+      {hosted && !auditOnly && !stopped && !revoked && customer?.authorizedAt ? <Link quiet label={`Take back ${viewingName ? `the permission for ${viewingName}` : 'your permission'}`} says="Read what was signed, and take the permission back" onPress={() => router.push('/authorization')} style={{ marginTop: wide ? -30 : -22 }} /> : null}
 
-      {auditOnly ? (
-        <Section title="Removal">
+      {hosted && own ? (
+        <Section title="How we write to you">
+          <MailTrouble />
           <Rows>
-            <Row label="Off: this is an audit" detail={AUDIT_ONLY_NOTE} last />
+            {updatesOn ? (
+              <Row role="button" label="Email" detail={choices?.email === false ? 'No updates. Everything stands under What’s new.' : `${paceLabel(choices?.pace)}. ${standing.noPlan && !sent ? auditEmails : paceSaid(choices, false)}`} value={pace ? 'Close' : 'Change'} accessibilityLabel="How often we email you. Change it" onPress={() => setPace(!pace)}>
+                {pace ? <PaceChoices /> : null}
+              </Row>
+            ) : (
+              <NeedsOnly />
+            )}
+            {alerts ? <PhoneAlerts /> : null}
+            <DiscreetChoice />
           </Rows>
+          <Link label="Every message we wrote you" onPress={() => router.push('/messages')} style={{ marginTop: -4 }} />
         </Section>
       ) : (
-      <>
-      <Section title={viewingName ? `${viewingName}'s agent` : 'Your agent'}>
-        <Rows>
-          <Row
-            label={agent.label}
-            detail={agent.detail}
-            trailing={notSetUp ? undefined : <Toggle value={!paused} disabled={toggle.isPending || revoked} onChange={(on) => toggle.mutate(!on)} label={paused ? 'Resume agent' : 'Pause agent'} />}
-          >
-            {toggle.error ? <Failed error={toggle.error} /> : null}
-            {!notSetUp && (config.mode !== 'cloud' || config.mock) ? <Button label="Check for work now" variant="secondary" size="sm" loading={runNow.isPending} disabled={revoked} onPress={() => runNow.mutate()} style={{ alignSelf: 'flex-start' }} /> : null}
-          </Row>
-          {hosted ? (
-            <Row
-              label={customer?.authorizedAt ? `Authorization signed ${signedDate(customer.authorizedAt)}` : revoked ? `Authorization withdrawn ${longDate(customer!.authorizationRevokedAt!)}` : 'Authorization not signed yet'}
-              detail={
-                customer?.authorizedAt
-                  ? `What lets Sepia act in ${whose} name. Read the exact text you signed, or withdraw it: that stops all new work.`
-                  : stopped
-                    ? 'Nothing is sent, submitted or searched. You can sign again after they allow it.'
-                    : revoked
-                      ? 'Nothing is sent, submitted or searched. Sign a new one to start again.'
-                      : 'Nothing is sent in your name until it is signed.'
-              }
-              value={customer?.authorizedAt ? 'Read' : stopped ? 'History' : 'Sign'}
-              onPress={() => router.push('/authorization')}
-            />
+        <Section title={hosted ? 'How we write to you' : 'Email and alerts'}>
+          <Text tone="muted">{hosted ? `What happens for ${viewingName} is part of your own updates. Change how often on your own page.` : 'You run Sepia yourself, so it emails you nothing. What needs you stands on Home, and everything else under What’s new.'}</Text>
+          {alerts ? (
+            <Rows>
+              <PhoneAlerts />
+            </Rows>
           ) : null}
-          <Row
-            label={customer?.mailbox ?? 'No mailbox yet'}
-            detail={
-              customer?.mailbox
-                ? `${viewingName ? 'The' : 'Your'} privacy mailbox. Letters go out from here and replies come back here, so brokers have no reason to write to your own inbox. The letters list only the email addresses below.`
-                : 'The privacy mailbox is created when you set up removal.'
-            }
-            value={customer?.mailbox ? 'Open' : undefined}
-            accessibilityLabel="Open the mailbox"
-            onPress={customer?.mailbox ? () => router.push('/mailbox') : undefined}
-            last
-          />
-        </Rows>
-      </Section>
-
-      <Section title={viewingName ? `Emails in ${viewingName}'s letters` : 'Emails in your letters'} note="A letter lists these so a broker can find the record filed under them. Listing an address also tells the broker that address. Remove one and letters sent from then on leave it out.">
-        {noLettersEmail ? <Notice tone="warn">{noLettersEmail}</Notice> : null}
-        <EmailList signInOffer={!viewingName} />
-      </Section>
-      </>
+        </Section>
       )}
-
-      <Section title="Details for people-search sites">
-        {editDetails ? (
-          <DetailsForm onDone={() => setEditDetails(false)} />
-        ) : (
-          <Rows>
-            <Row role="button" label="Birth year, places, relatives" detail="Optional details that tell you apart from people with the same name, and the birth details a few sites won’t remove you without. Each one says who gets it." value="Edit" accessibilityLabel="Edit details" onPress={() => setEditDetails(true)} last />
-          </Rows>
-        )}
-      </Section>
 
       {familiesEnabled ? (
         <Section title="People">
           <Rows>
             {household ? (
-              <Row label={household.name} detail={`${householdLine(household.members)}${household.removed?.length ? ` · ${household.removed.length} removed, data still held` : ''}`} value="Manage" onPress={() => router.push('/people')} last />
+              <>
+                {household.members.filter((m) => m.status === 'active' && m.canManage && m.name).map((m) => (
+                  <Row key={m.profileId} label={m.isMe ? 'You' : m.name!} detail={m.covered === false ? 'No place on the plan. Nothing new is sent.' : m.onboardingStep && m.onboardingStep !== 'done' ? 'Not set up yet' : m.isMe ? m.name! : 'You look after this person and sign for them.'} />
+                ))}
+                <Row label={household.name} detail={`${householdLine(household.members)}${household.removed?.length ? ` ${household.removed.length} removed, and their data is still held.` : ''}`} value="Manage" accessibilityLabel="Manage the people on your plan" onPress={() => router.push('/people')} />
+              </>
             ) : (
-              <Row label="Add people to your plan" detail={`One plan covers up to ${MAX_PEOPLE} people: invite other adults, and add your children or people you care for. ${ANYBODY}`} onPress={() => router.push('/people')} last />
+              <Row label="Only you" detail={`One plan covers up to ${MAX_PEOPLE} people. ${ANYBODY}`} value="Add someone" onPress={() => router.push('/people')} />
             )}
           </Rows>
         </Section>
       ) : null}
 
-      {hosted && !viewingName ? (
-        <Section title="Plan">
+      {hosted && own ? (
+        <Section title="Your plan">
           <Rows>
             <Row
-              label={!plan ? 'Loading…' : plan.mode === 'beta' ? 'Free during the beta' : plan.plan === 'free' ? (plan.coveredBy === 'household' ? 'Covered by your household' : renewalUnpaid(plan) ? 'Your plan has stopped' : 'Free audit: no plan') : nameOf(plan.people)}
+              label={!plan ? 'Loading…' : plan.mode === 'beta' ? 'Free during the beta' : plan.plan === 'free' ? (plan.coveredBy === 'household' ? 'Covered by a plan you share' : renewalUnpaid(plan) ? 'Your plan has stopped' : 'Free audit: no plan') : nameOf(plan.people)}
               detail={
                 !plan
                   ? undefined
@@ -201,118 +161,107 @@ export default function Settings() {
               value="Manage"
               accessibilityLabel="Manage plan"
               onPress={() => router.push('/plan')}
-              last
             />
           </Rows>
         </Section>
       ) : null}
 
-      {hosted && !viewingName ? (
-        <Section title="Updates" note={!updatesOn ? undefined : standing.noPlan && !sent ? auditEmails : 'How often Sepia writes to you about the work. Every message is kept on the Progress page, whatever you choose.'}>
-          <MailTrouble />
-          {updatesOn ? <PaceChoices /> : <NeedsOnly />}
-          <View style={{ borderTopWidth: 1, borderTopColor: c.line }}>
-            <DiscreetChoice last />
+      <Section title={own && hosted ? 'This account' : 'This app'}>
+        <View style={{ gap: 18 }}>
+          {hosted && own && signIn ? (
+            <View style={{ gap: 3 }}>
+              <Text variant="item" selectable>
+                {signIn}
+              </Text>
+              <Text variant="small" tone="muted">
+                You sign in with this one.
+              </Text>
+            </View>
+          ) : null}
+          {hosted && own && session.status === 'signedIn' ? <Devices /> : null}
+          <View style={{ gap: 2 }}>
+            <Text variant="item">Light or dark</Text>
+            <Segmented
+              label="Light or dark"
+              value={pref}
+              onChange={(p: SchemePref) => setPref(p)}
+              options={[
+                { id: 'system', label: `As the ${NATIVE ? 'phone' : 'computer'}` },
+                { id: 'light', label: 'Light' },
+                { id: 'dark', label: 'Dark' },
+              ]}
+            />
           </View>
-        </Section>
-      ) : null}
-
-      <Section title={hosted && !viewingName ? 'Alerts and news' : 'Email and alerts'}>
-        <Rows>
-          {hosted && !viewingName ? <ProductUpdates /> : null}
-          {hosted && viewingName ? <Row label="Email" detail={`What happens for ${viewingName} is part of your own updates. Change how often on your own profile.`} last={!alerts} /> : null}
-          {!hosted ? <Row label="No email from Sepia" detail="You run Sepia yourself, so it sends you nothing. What needs you appears on the dashboard, and every message is on the Progress page." last={!alerts} /> : null}
-          {alerts ? <PhoneAlerts /> : null}
-        </Rows>
-      </Section>
-
-      {hosted && !viewingName && session.status === 'signedIn' ? <Devices /> : null}
-
-      <Section title="Appearance">
-        <Segmented
-          label="Appearance"
-          value={pref}
-          onChange={(p: SchemePref) => setPref(p)}
-          options={[
-            { id: 'system', label: 'System' },
-            { id: 'light', label: 'Light' },
-            { id: 'dark', label: 'Dark' },
-          ]}
-        />
-      </Section>
-
-      <Section title={viewingName ? `${viewingName}'s data` : 'Your data'}>
-        <Rows>
-          <Row label="What we do with your information" detail="Every piece of information Sepia may ask for, what it is used for and who receives it." value="Read" onPress={() => router.push('/your-information')} />
-          <Row
-            label={viewingName ? `Everything Sepia holds for ${viewingName}` : 'Everything Sepia holds for you'}
-            detail={`One archive with a README: ${viewingName ? 'the' : 'your sign-in and devices, the'} profile, emails, the authorization as signed, every request with its history, every letter and reply, every screenshot, the people-search results, tasks, activity and every update we wrote. Up to 3 times an hour.${hosted && !viewingName ? ' We email you each time it is downloaded.' : ''}`}
-          >
-            <Button label={viewingName ? `Download ${viewingName}'s data` : 'Download my data'} variant="secondary" size="sm" loading={exporter.pending} onPress={exporter.run} style={{ alignSelf: 'flex-start' }} />
-            {exporter.note ? <Notice tone={exporter.note.tone}>{exporter.note.text}</Notice> : null}
-          </Row>
-          <Row
-            label={viewingName ? `Delete ${viewingName}'s data permanently` : 'Delete my account'}
-            detail={
-              viewingName
-                ? `Stops ${viewingName}'s agent, closes their mailbox and erases their letters, replies and screenshots. This can't be undone.`
-                : "Stops your agent, closes your mailbox and erases your letters, replies, screenshots and sign-in. This can't be undone."
-            }
-            value="Delete"
-            onPress={() => router.push(activeId && viewingName ? { pathname: '/delete-account', params: { profile: activeId } } : '/delete-account')}
-            last
-          />
-        </Rows>
-      </Section>
-
-      <Section title="Help">
-        <Rows>
-          <Row label="Help and contact" detail={hosted ? 'Common questions, a person to write to, and the terms and privacy policy.' : 'Common questions, and where the guide and the code are.'} onPress={() => router.push('/help')} last />
-        </Rows>
-      </Section>
-
-      <View style={{ borderTopWidth: 1, borderTopColor: c.line, paddingTop: space.lg, flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: space.sm }}>
-        {viewingName ? <Button label="Back to my own profile" size="sm" variant="secondary" onPress={() => void switchTo(null)} /> : null}
-        {session.status === 'signedIn' ? (
-          <Button
-            label="Sign out"
-            size="sm"
-            variant="secondary"
-            onPress={async () => {
-              await session.signOut()
-              router.replace('/')
-            }}
-          />
+          {hosted && own ? <ProductUpdates /> : null}
+        </View>
+        <Actions>
+          <Link label="Help and contact" onPress={() => router.push('/help')} />
+          {viewingName ? <Link role="button" label="Back to my own page" onPress={() => void switchTo(null)} /> : null}
+          {session.status === 'signedIn' ? (
+            <Link
+              role="button"
+              label="Sign out"
+              onPress={async () => {
+                await session.signOut()
+                router.replace('/')
+              }}
+            />
+          ) : null}
+          {/* The store listing and our own page about deleting send people to Settings for it. */}
+          <Link quiet label={viewingName ? `Delete ${viewingName}’s data` : 'Delete my account'} onPress={() => router.push(activeId ? { pathname: '/delete-account', params: { profile: activeId } } : '/delete-account')} />
+          {config.mock ? (
+            <Link
+              role="button"
+              quiet
+              label="Reset demo data"
+              onPress={async () => {
+                await mockAuth.reset()
+                await clearAllOnboarding()
+                await setActiveProfile(null)
+                await kv.remove('sepia.hasAccount')
+                qc.clear()
+                router.replace('/')
+              }}
+            />
+          ) : null}
+        </Actions>
+        {/* A customer has no use for a server address. Someone running their own does. */}
+        {config.mock || !hosted ? (
+          <Text variant="small" tone="muted">
+            {config.mock ? 'Made-up data.' : config.apiUrl}
+          </Text>
         ) : null}
-        {config.mock ? (
-          <Button
-            label="Reset demo data"
-            size="sm"
-            variant="ghost"
-            onPress={async () => {
-              await mockAuth.reset()
-              await clearAllOnboarding()
-              await setActiveProfile(null)
-              await kv.remove('sepia.hasAccount')
-              qc.clear()
-              router.replace('/')
-            }}
-          />
-        ) : null}
-        <Text variant="micro" tone="muted" style={{ marginLeft: 'auto' }}>
-          {/* A customer has no use for a server address. Someone running their own does. */}
-          Sepia Privacy{config.mock ? ' · demo data' : hosted ? '' : ` · ${config.apiUrl}`}
-        </Text>
-      </View>
+      </Section>
     </Screen>
   )
 }
 
-function Failed({ error }: { error: unknown }) {
+/** At work, or paused. The kept words say what each does. */
+function Level({ paused, asks, what }: { paused: boolean; asks: boolean; what: string }) {
+  const refresh = useRefresh()
+  const change = useMutation({
+    mutationFn: (pause: boolean) => (pause ? api.pauseAgent() : api.resumeAgent()),
+    onSuccess: () => {
+      haptics.success()
+      void refresh()
+    },
+  })
+  const run = useMutation({ mutationFn: () => api.runAgent(), onSuccess: () => void refresh() })
+  const value = change.isPending ? (change.variables ? 'pause' : 'work') : paused ? 'pause' : 'work'
   return (
-    <Text variant="caption" tone="danger" role="alert">
-      {error instanceof Error ? error.message : 'That did not work. Try again.'}
-    </Text>
+    <View style={{ gap: 12 }}>
+      <Radio
+        label="How Sepia works"
+        value={value}
+        onChange={(v) => change.mutate(v === 'pause')}
+        options={[
+          { id: 'work', label: asks ? 'Ask me before each removal' : 'At work', detail: asks ? `Letters go out by themselves. Each page waits for your yes.${paused ? '' : ` ${what === 'Sends letters, reads replies and follows up.' ? '' : what}`}`.trim() : paused ? 'Letters, replies, forms and searches.' : what },
+          { id: 'pause', label: 'Pause', detail: 'Nothing is sent or searched until you start it again. Companies may still answer what was sent.' },
+        ]}
+      />
+      <Wrong error={change.error} />
+      {!paused && config.mode === 'self' ? <Link role="button" quiet label="Check for new mail and letters now" busy={run.isPending} onPress={() => run.mutate()} /> : null}
+    </View>
   )
 }
 
@@ -342,9 +291,8 @@ function PhoneAlerts() {
   return (
     <Row
       label="Alerts on this phone"
-      detail={blocked ? 'Blocked in your phone’s settings. Email still reaches you.' : 'Between 9:00 and 20:00, at most one a day of each kind. An alert never shows names, brokers or listings.'}
+      detail={blocked ? 'Blocked in your phone’s settings. Email still reaches you.' : 'Between 9:00 and 20:00, at most one a day of each kind. It never shows names, companies or pages.'}
       trailing={blocked ? undefined : <Toggle value={on} disabled={status.isPending || change.isPending} onChange={(v) => change.mutate(v)} label={on ? 'Turn off alerts on this phone' : 'Turn on alerts on this phone'} />}
-      last
     >
       {blocked ? <Button label="Open phone settings" size="sm" variant="secondary" onPress={() => void Linking.openSettings()} style={{ alignSelf: 'flex-start' }} /> : null}
       {on && kinds ? (
@@ -352,7 +300,7 @@ function PhoneAlerts() {
           <Kind label="When something needs you" text="Something in your account needs you." on={kinds.needsYou} onChange={(needsYou) => set.mutate({ push: { needsYou } })} />
           {updatesOn ? <Kind label="When there is a result" text="There is a result to see." on={kinds.results} onChange={(results) => set.mutate({ push: { results } })} /> : null}
           {now?.discreet ? (
-            <Text variant="caption" tone="muted">
+            <Text variant="small" tone="muted">
               Discreet emails are on, so an alert says only: “You have an update.”
             </Text>
           ) : null}
@@ -368,8 +316,8 @@ function Kind({ label, text, on, onChange }: { label: string; text: string; on: 
   return (
     <View style={{ flexDirection: 'row', gap: space.lg, alignItems: 'flex-start' }}>
       <View style={{ flex: 1, gap: 2 }}>
-        <Text variant="callout">{label}</Text>
-        <Text variant="caption" tone="muted">
+        <Text variant="small">{label}</Text>
+        <Text variant="small" tone="muted">
           “{text}”
         </Text>
       </View>
@@ -390,20 +338,27 @@ function Devices() {
     },
   })
   const others = q.data?.filter((x) => !x.current).length ?? 0
+  const [open, setOpen] = useState(false)
+  const here = q.data?.find((x) => x.current)
   return (
-    <Section title="Signed-in devices" note="Every sign-in is emailed to you, unless it comes from the same browser and network as a device already signed in. If you do not recognize one, sign the others out.">
-      <Rows>
-        {q.data?.map((x, i) => (
-          <Row key={x.id} label={x.device} detail={`Signed in ${longDate(x.createdAt)}${x.ipHint ? ` · from ${x.ipHint}` : ''}`} value={x.current ? 'This one' : undefined} last={i === q.data.length - 1} />
-        ))}
-      </Rows>
-      {q.error ? (
-        <Text variant="caption" tone="muted">
-          The list could not be loaded.
-        </Text>
+    <View style={{ gap: 6 }}>
+      <Row role="button" label="Devices" detail={q.error ? 'The list could not be loaded.' : !q.data ? 'One moment.' : `${here?.device ?? 'This one'}${others ? `, and ${num(others)} more` : ' only'}.`} value={open ? 'Close' : 'See them'} accessibilityLabel="Where you are signed in. See the devices" onPress={() => setOpen(!open)} />
+      {open ? (
+        <View style={{ gap: 6 }}>
+          {q.data?.map((x) => (
+            <Text key={x.id} variant="small">
+              {x.device}
+              <Text variant="small" tone="muted">{`. Signed in ${onDay(x.createdAt)}${x.ipHint ? `, from ${x.ipHint}` : ''}.${x.current ? ' This one.' : ''}`}</Text>
+            </Text>
+          ))}
+          <Text variant="small" tone="muted">
+            Every sign-in is emailed to you, unless it comes from the same browser and network as a device already signed in.
+          </Text>
+          {others || end.isSuccess ? <Link role="button" label={end.isSuccess && !others ? 'Signed out everywhere else' : 'Sign out everywhere else'} disabled={!others} busy={end.isPending} onPress={() => end.mutate()} /> : null}
+          <Wrong error={end.error} />
+        </View>
       ) : null}
-      <Button label={end.isSuccess && !others ? 'Signed out everywhere else' : 'Sign out everywhere else'} size="sm" variant="secondary" disabled={!others} loading={end.isPending} onPress={() => end.mutate()} style={{ alignSelf: 'flex-start' }} />
-    </Section>
+    </View>
   )
 }
 
@@ -424,12 +379,12 @@ function ProductUpdates() {
   if (consent.data && !consent.data.available) return null
   const on = set.isPending ? !!set.variables : !!consent.data?.optedIn
   return (
-    <Row label="Product updates" detail={MARKETING_CONSENT_WORDING.text} trailing={<Toggle value={on} disabled={consent.isPending || set.isPending} onChange={(v) => set.mutate(v)} label={on ? 'Turn off product updates' : 'Turn on product updates'} />} last={!pushAvailable()}>
+    <Row label="Product updates" detail={MARKETING_CONSENT_WORDING.text} trailing={<Toggle value={on} disabled={consent.isPending || set.isPending} onChange={(v) => set.mutate(v)} label={on ? 'Turn off product updates' : 'Turn on product updates'} />}>
       <Disclosure field="productUpdates" />
       {consent.data?.suppressed && on ? (
         <Notice tone="warn">Mail to your sign-in address bounced or was marked as spam, so product updates are paused. Email about your account still tries to reach you.</Notice>
       ) : null}
-      {set.error ? <Failed error={set.error} /> : null}
+      <Wrong error={set.error} />
     </Row>
   )
 }

@@ -8,7 +8,7 @@
 // address; it never proves "this is you" and never "gone".
 
 import type { Direction, FactStanding } from './frontier.ts'
-import { doubleSurname, isRelativeName, nameParts, normalizeText, toStateCode, type MatchCandidate, type NameParts } from './match.ts'
+import { doubleSurname, isRelativeName, nameParts, namesState, nameStrength, normalizeText, toStateCode, type MatchCandidate, type NameParts } from './match.ts'
 
 export const WEB_SPELLINGS = ['as_given', 'first_last', 'middle_initial', 'last_first', 'double_surname'] as const
 export type WebSpelling = (typeof WEB_SPELLINGS)[number]
@@ -185,29 +185,49 @@ export function webAddsNothing(q: WebQuery, earlier: readonly { query: WebQuery;
 /** The site id under which the jobs of all engines run, so that only one web search is out at a time. */
 export const WEB = 'web'
 
-export function webDirection(q: WebQuery, rank = 3500): Direction {
+/** Among the searches the web comes first: it runs beside them, on hosts of its own, and holds none of them up. */
+export function webDirection(q: WebQuery, rank = 4999): Direction {
   return { key: webQueryKey(q), kind: 'web_search', reason: 'web_lead', siteId: WEB, nameId: q.name, cityId: null, listingId: null, visitsSite: true, needsModel: false, rank }
 }
 
 const query = (q: Partial<WebQuery> & { name: string }): WebQuery => ({ spelling: 'first_last', all: [], any: [], sites: [], notSites: [], words: [], ...q })
 
+/** Earlier cities, relatives and other names that get plain queries of their own, at most. */
+const PLAIN = { past: 3, relatives: 2, names: 3 } as const
+
 /**
- * The queries for when no lead can compose them: the name where they live on the sites that turn us away, the same on the
- * open web, their earlier cities, then their other names. `closed`: the ids of sites our browser is not let into.
+ * The queries in the order they are worth asking, few words before many and one city at a time:
+ *
+ * 1. The name, the city where they live and the age on the open web. Pages that list people print an age, news about a namesake seldom does.
+ * 2. The name and that city on the sites that are closed to us, six at a time.
+ * 3. The same as the first for each earlier city, and on the first six closed sites.
+ * 4. Clues: a relative they named, their other names.
+ * 5. The name and the city alone. With a frequent name it brings mostly news and profiles, so it comes last.
+ *
+ * `closed`: the ids of sites that show us nothing, those that matter most first. `asked`: the queries of this round. A site they
+ * named for the same name and city is left out, so that one more closed site does not bring a whole group up again.
  */
-export function plainWebQueries(facts: readonly QueryFact[], closed: readonly string[]): WebQuery[] {
+export function plainWebQueries(facts: readonly QueryFact[], closed: readonly string[], asked: readonly WebQuery[] = []): WebQuery[] {
   const good = facts.filter((f) => f.standing === 'given' || f.standing === 'proven')
   const legal = good.find((f) => f.kind === 'name' && f.role === 'legal')
   if (!legal) return []
   const cities = good.filter((f) => f.kind === 'city')
   const home = cities.find((c) => c.role === 'current') ?? cities[0]
-  const past = cities.filter((c) => c !== home).slice(0, WEB_QUERY_LIMITS.any)
-  const place = home ? [home.id] : good.filter((f) => f.kind === 'birth_year').map((f) => f.id)
-  const out: WebQuery[] = []
-  for (let i = 0; i < closed.length; i += WEB_QUERY_LIMITS.sites) out.push(query({ name: legal.id, all: place, sites: closed.slice(i, i + WEB_QUERY_LIMITS.sites) }))
-  out.push(query({ name: legal.id, all: place }))
-  if (past.length) out.push(query({ name: legal.id, any: past.map((c) => c.id) }))
-  for (const n of good.filter((f) => f.kind === 'name' && f !== legal)) if (cities.length) out.push(query({ name: n.id, any: [home, ...past].filter((c) => !!c).slice(0, WEB_QUERY_LIMITS.any).map((c) => c.id) }))
+  const past = cities.filter((c) => c !== home).slice(0, PLAIN.past)
+  const age = good.filter((f) => f.kind === 'birth_year').slice(0, 1).map((f) => f.id)
+  const place = home ? [home.id] : age
+  const same = (a: readonly string[], b: readonly string[]) => a.length === b.length && a.every((x) => b.includes(x))
+  const groups = (all: string[]): WebQuery[] => {
+    const done = new Set(asked.filter((q) => q.name === legal.id && !q.any.length && same(q.all, all)).flatMap((q) => q.sites))
+    const left = [...new Set(closed)].filter((id) => !done.has(id))
+    return Array.from({ length: Math.ceil(left.length / WEB_QUERY_LIMITS.sites) }, (_, i) => query({ name: legal.id, all, sites: left.slice(i * WEB_QUERY_LIMITS.sites, (i + 1) * WEB_QUERY_LIMITS.sites) }))
+  }
+  const out = [query({ name: legal.id, all: home ? [home.id, ...age] : age }), ...groups(place)]
+  for (const c of past) out.push(query({ name: legal.id, all: [c.id, ...age] }), ...groups([c.id]).slice(0, 1))
+  // Only relatives the person named: no other is told to an engine.
+  for (const r of good.filter((f) => f.kind === 'relative' && f.standing === 'given').slice(0, PLAIN.relatives)) out.push(query({ name: legal.id, all: [r.id] }))
+  if (home) for (const n of good.filter((f) => f.kind === 'name' && f !== legal).slice(0, PLAIN.names)) out.push(query({ name: n.id, all: [home.id] }))
+  if (home && age.length) out.push(query({ name: legal.id, all: [home.id] }))
   return out
 }
 
@@ -230,13 +250,27 @@ export interface ReadResult {
   peopleSearch: boolean
 }
 
-const AGE = /\bage[ds]?:?\s*(\d{2,3})\b|\b(\d{2,3})[\s-]*(?:years?|yrs?)[\s-]*old\b/gi
-const PLACE = /\b([A-Z][A-Za-z.'’-]*(?: [A-Z][A-Za-z.'’-]*){0,3}),\s*([A-Z]{2}|[A-Z][a-z]+(?: [A-Z][a-z]+)?)\b/g
+/** "Over 65 years old" is no age. */
+const AGE = /(?<!\b(?:over|under|than) )(?:\bage[ds]?:?\s*(\d{2,3})\b|\b(\d{2,3})[\s-]*(?:years?|yrs?)[\s-]*old\b)/gi
+const BORN = /\bborn\b[^.\d]{0,20}(?:\d{1,2},? )?((?:19|20)\d{2})\b/i
+// The state is only looked at, not taken: in "Cedar St, Reno, NV" the city is the second try.
+const PLACE = /\b([A-Z][A-Za-z.'’-]*(?: [A-Z][A-Za-z.'’-]*){0,3}),\s*(?=([A-Z]{2}|[A-Z][a-z]+(?: [A-Z][a-z]+)?)\b)/g
+/** Without a comma only in ordinary writing: in capitals "IN" and "OR" are words. */
+const PLACE_BARE = /\b([A-Z][a-z.'’-]+(?: [A-Z][a-z.'’-]+){0,3}) (?=([A-Z]{2})\b)/g
 const MANY = /\b\d[\d,.]*\+? (?:\w+ ){0,2}(?:people|persons|records|results|profiles|matches|listings|individuals|others)\b|\bpeople (?:named|with the name)\b|\b(?:phone|people|name) directory\b|\bfind (?:people|anyone)\b.*\bnamed\b|\bfound \d+\b/i
 const SIGNS = [/\bage[ds]? \d{2}\b|\b\d{2} years old\b/i, /\bphone(?: numbers?)?\b/i, /\baddress(?:es)?\b/i, /\brelatives?\b|\brelated to\b|\bfamily members\b|\bassociates\b/i, /\bbackground (?:check|report)s?\b/i, /\bpublic records?\b/i, /\b(?:lives|lived|resides|living) in\b/i]
 /** Words that stand between a first and a last name without being a middle name. */
 const NOT_A_MIDDLE_NAME = new Set(['and', 'or', 'the', 'of', 'in', 'to', 'with', 'for', 'vs', 'age', 'mr', 'mrs', 'ms', 'dr', 'see', 'is', 'by', 'from', 'at'])
 const SUFFIX = new Set(['jr', 'sr', 'ii', 'iii', 'iv'])
+/** Words of titles and addresses that are no part of anybody's name. */
+const PLAIN_WORDS = new Set(('a about address addresses age all and arrest associates background best check city contact county court criminal current details directory email emails family fast find for free ' +
+  'full get history home house in info information is its lived lives living location locations lookup map more name names number numbers of official online page pages people person phone phones photos ' +
+  'premium profile profiles property public real record records related relatives report reports resident residents results reverse search see site social state street the to true us usa view white who yellow zip').split(' '))
+/** What follows, up to the end of the sentence, is about other people. */
+const KIN = /\b(?:is |may be |possibly |also )*(?:related to|relatives?|family members?|family|associates?|associated with|married to|spouse|may know|knows|neighbou?rs?|roommates?)\b(?: (?:and associates|and relatives|include|includes|including|are|is|of|with))*:?/i
+/** The end of a sentence or of a part of a snippet. A dot after an initial, "St." or "Jr." is none. */
+const PARTS = /(?<!(?:^|[\s.])(?:[A-Za-z]|St|Ft|Mt|Jr|Sr|Dr|Mr|Mrs|Ms))\.(?=\s|$)|\s*[·•|…]\s*|\.{3}/
+const CUT = /(?:…|\.{3})\s*$/
 
 /** The name as the text shows it, with a middle name and a Jr or Sr when it has them. Null: it is not there. */
 function shownName(text: string, name: string): string | null {
@@ -271,24 +305,208 @@ function shownName(text: string, name: string): string | null {
   return plain
 }
 
-/** Reads one result, by plain code: only what literally stands in the title and the snippet. */
-export function readResult(r: ShownResult, person: { names: readonly string[]; relatives: readonly string[] }): ReadResult {
+const firstOf = (text: string, names: readonly string[]) => names.map((n) => shownName(text, n)).find((n) => n) ?? null
+const nameLike = (w: string) => /^\p{Lu}[\p{L}.'’-]*$/u.test(w) && !PLAIN_WORDS.has(normalizeText(w))
+
+/** The words like a name that a title begins with: whom the page is about. Null: it begins with something else. */
+function leadName(title: string): string | null {
+  const words = title.replace(/^\W+/, '').split(/\s+/)
+  while (words.length && PLAIN_WORDS.has(normalizeText(words[0]!))) words.shift()
+  const run: string[] = []
+  for (const raw of words) {
+    const w = raw.replace(/['’]s$/i, '').replace(/[,:;?!)]+$/, '')
+    if (!nameLike(w) || run.length === 4) break
+    run.push(w)
+    if (w !== raw) break
+  }
+  const name = run.join(' ')
+  return run.length >= 2 && !namesState(name) && !toStateCode(run.at(-1)) ? name : null
+}
+
+/** What a result says of the person, and what it says of the people around them. */
+function partsOf(text: string): { own: string; kin: string[] } {
+  const own: string[] = []
+  const kin: string[] = []
+  const cut = CUT.test(text)
+  const parts = text.split(PARTS)
+  parts.forEach((part, i) => {
+    const m = KIN.exec(part)
+    own.push(m ? part.slice(0, m.index) : part)
+    if (!m) return
+    const names = part.slice(m.index + m[0].length).split(/,|;|&|\band\b/)
+    // The last one may have lost its end.
+    if (cut && !parts.slice(i + 1).some((x) => x.trim())) names.pop()
+    kin.push(...names)
+  })
+  return { own: own.join(' · '), kin }
+}
+
+/** "Lives with Dana Reed, 71", "Also found: ...", "may be his son": whoever is spoken of after these, it is not the person alone. */
+const WITH_OTHERS = /\b(?:(?:live|life|lived|living|lives|resid(?:e|es|ed|ing)|shares? (?:a |an )?(?:home|address|house)) with|also found|see also|others? (?:named|found)|(?:is|are|was|may be|might be|could be) (?:his|her|their)|(?:his|her|their) (?:son|daughter|wife|husband|spouse|partner|mother|father|parents?|brother|sister|child(?:ren)?|cousin|uncle|aunt))\b/i
+const NO_SURNAME = new Set(('january february march april may june july august september october november december monday tuesday wednesday thursday friday saturday sunday apt suite unit route highway floor box ' +
+  'street st avenue ave road rd drive dr lane ln boulevard blvd court ct place pl circle cir parkway pkwy inc llc university college school hospital company church').split(' '))
+
+/** Where in the text somebody is named, and whether it is the person. */
+function namedIn(text: string, names: readonly string[]): { at: number; end: number; mine: boolean }[] {
+  const plain = (w: string) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\s+/g, '[\\s-]+')
+  const parts = names.flatMap((n) => nameParts(n) ?? [])
+  const mine = parts.flatMap(({ typed: { first, last } }) => [...text.matchAll(new RegExp(`(?<![\\p{L}'’-])(?:${plain(first)}(?:\\s+(?!(?:and|or|of|the|is|with|vs)\\b)[\\p{L}.'’-]+){0,2}?\\s+${plain(last)}|${plain(last)},?\\s+${plain(first)})(?![\\p{L}'’-])`, 'giu'))]).map((m) => ({ at: m.index, end: m.index + m[0].length, mine: true }))
+  const inside = (i: number) => mine.some((m) => i >= m.at && i < m.end)
+  const words = [...text.matchAll(/\S+/g)].map((m) => ({ at: m.index, end: m.index + m[0].length, raw: m[0], word: m[0].replace(/^[^\p{L}\d]+|[^\p{L}\d.]+$/gu, '').replace(/['’]s$/, '') }))
+  const own = new Set(parts.flatMap((p) => normalizeText(`${p.typed.first} ${p.typed.last} ${p.middle.join(' ')}`).split(' ')))
+  const lasts = new Set(parts.flatMap((p) => p.last))
+  const state = (w: { word: string } | undefined) => !!w && !!toStateCode(w.word.replace(/\.$/, ''))
+  const name = (w: (typeof words)[number] | undefined) => !!w && nameLike(w.word) && !inside(w.at) && !NO_SURNAME.has(normalizeText(w.word))
+  const others: { at: number; end: number; mine: boolean }[] = []
+  for (let i = 0; i < words.length; i++) {
+    if (!name(words[i])) continue
+    let j = i
+    while (!/[,;:)]$/.test(words[j]!.raw) && name(words[j + 1]) && j - i < 3) j++
+    const [run, next] = [words.slice(i, j + 1), words[j + 1]]
+    const said = run.map((w) => w.word).join(' ')
+    const place = (state(next) && !/^[a-z]/.test(next!.word)) || (run.length > 1 && state(run.at(-1))) || namesState(said) || !!toStateCode(said) || /^\d+$/.test(words[i - 1]?.word ?? '') || NO_SURNAME.has(normalizeText(next?.word ?? ''))
+    // One word is a name when an age or "lives" follows it.
+    const alone = run.length === 1 && said.replace(/\W/g, '').length > 1 && !own.has(normalizeText(said)) && (/^\(?\d{2}\)?[,.;:]?$/.test(next?.raw ?? '') || /^(?:is|was|lives|lived|resides|aged?)$/i.test(next?.word ?? ''))
+    if (!place && (run.length > 1 || alone)) others.push({ at: words[i]!.at, end: words[j]!.end, mine: false })
+    i = j
+  }
+  // The person's surname behind another first name, whatever the capitals.
+  words.forEach((w, i) => {
+    const before = words[i - 1]
+    if (before && !inside(w.at) && lasts.has(normalizeText(w.word)) && /^[\p{L}'’.-]+$/u.test(before.raw) && !own.has(normalizeText(before.word)) && !PLAIN_WORDS.has(normalizeText(before.word)) && !NOT_A_MIDDLE_NAME.has(normalizeText(before.word))) others.push({ at: before.at, end: w.end, mine: false })
+  })
+  return [...mine, ...others].sort((a, b) => a.at - b.at || Number(b.mine) - Number(a.mine))
+}
+
+/**
+ * The stretches of a text that speak of the person: from their name on up to the next name, and what follows without any name as long as nobody
+ * else came up in between. `mine`: the page is known to be theirs before the first word. In doubt a stretch is left out: an age that is missing
+ * costs a look at the page, and a stranger's age is a wrong answer.
+ */
+function aboutThem(text: string, names: readonly string[], mine: boolean): { text: string; mine: boolean } {
+  const out: string[] = []
+  for (const part of text.split(PARTS).flatMap((x) => x.split(/\s*;\s*/))) {
+    const cuts = [KIN.exec(part), WITH_OTHERS.exec(part)].flatMap((m) => (m ? [m.index] : []))
+    const cut = cuts.length ? Math.min(...cuts) : part.length
+    const own = part.slice(0, cut)
+    const named = namedIn(own, names)
+    // What stands before the first name goes with that name ("At 71, Dana Reed ..."), and is the person's only when they were spoken of already.
+    if (mine && named[0]?.mine !== false) out.push(own.slice(0, named[0]?.at ?? own.length))
+    named.forEach((n, i) => {
+      mine = n.mine
+      if (mine) out.push(own.slice(n.at, named[i + 1]?.at ?? own.length))
+    })
+    if (cut < part.length && (WITH_OTHERS.test(part) || namedIn(part.slice(cut), names).length)) mine = false
+  }
+  return { text: out.join(' · '), mine }
+}
+
+function placesIn(text: string, names: readonly string[]): string[] {
+  const mine = new Set(names.flatMap((n) => normalizeText(n).split(' ')))
+  return [...text.matchAll(PLACE), ...text.matchAll(PLACE_BARE)].sort((a, b) => a.index - b.index).flatMap((m) => {
+    const state = toStateCode(m[2])
+    let words = m[1]!.split(' ')
+    if (!state || (words.length > 1 && words.every((w) => mine.has(normalizeText(w))))) return []
+    // "Jordan Brockway Reno, NV" and "Lives In Reno, NV": the city is what is left.
+    while (words.length > 1 && (mine.has(normalizeText(words[0]!)) || PLAIN_WORDS.has(normalizeText(words[0]!)))) words = words.slice(1)
+    return [`${words.join(' ')}, ${state}`]
+  })
+}
+
+/** The ages printed for the person: "Age 46", "46 years old", and "Jordan Brockway, 46" right behind the name. */
+function agesIn(text: string, name: string): number[] {
+  const p = nameParts(name)!
+  const plain = (w: string) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  const beside = new RegExp(`\\b${plain(p.typed.first)}(?: [A-Z][\\w.]*){0,2} ${plain(p.typed.last)}(?:,? (?:Jr|Sr|II|III|IV)\\.?)?(?:, | \\()(\\d{2})(?=\\)|,|\\s*[-–—|·]|\\s+(?:of|from|in)\\b|\\s*$)`, 'gi')
+  return [...new Set([...[...text.matchAll(AGE)].map((m) => Number(m[1] ?? m[2])), ...[...text.matchAll(beside)].map((m) => Number(m[1]))].filter((a) => a >= 1 && a <= 115))]
+}
+
+/** What the address says: whom the page is about, where, and whether it is a page of everybody of that name. */
+function readAddress(url: string | null, names: readonly string[]): { name: string | null; somebodyElse: boolean; list: boolean; place: string | null } {
+  const nothing = { name: null, somebodyElse: false, list: false, place: null }
+  let path: string[]
+  try {
+    path = new URL(url ?? '').pathname.split('/').filter(Boolean).map((s) => normalizeText(decodeURIComponent(s).replace(/_/g, ' ')))
+  } catch {
+    return nothing
+  }
+  const at = path.findIndex((s) => firstOf(s, names))
+  if (at < 0) {
+    const lasts = names.flatMap((n) => nameParts(n)?.last.at(-1) ?? [])
+    const firsts = new Set(names.flatMap((n) => nameParts(n)?.first ?? []))
+    const all = path.flatMap((s) => s.split(' '))
+    const other = path.some((s) => {
+      const w = s.split(' ')
+      const i = w.findIndex((x) => lasts.includes(x))
+      return i > 0 && w.slice(0, i).every((x) => /^[a-z]+$/.test(x) && !PLAIN_WORDS.has(x))
+    })
+    return { ...nothing, somebodyElse: other && !all.some((w) => firsts.has(w)) }
+  }
+  const surname = nameParts(names.find((n) => shownName(path[at]!, n))!)!.last.at(-1)!
+  const rest = path[at]!.split(' ').slice(path[at]!.split(' ').lastIndexOf(surname) + 1)
+  const place = (city: string[], state: string | undefined) => {
+    const code = toStateCode(state)
+    const fine = city.length > 0 && city.length <= 3 && city.every((w) => /^[a-z]{2,}$/.test(w) && !PLAIN_WORDS.has(w))
+    return code && fine ? `${city.map((w) => w[0]!.toUpperCase() + w.slice(1)).join(' ')}, ${code}` : null
+  }
+  const [next, after] = [path[at + 1]?.split(' ') ?? [], path[at + 2]?.split(' ') ?? []]
+  return {
+    name: firstOf(path[at]!, names), somebodyElse: false,
+    list: ['name', 'names', 'directory', 'search', 'results'].includes(path[at - 1] ?? '') && !path.slice(at).some((s) => /\d/.test(s)),
+    // jordan-brockway-reno-nv, jordan-brockway/reno-nv, jordan-brockway/nv/reno
+    place: place(rest.slice(0, -1), rest.at(-1)) ?? place(next.slice(0, -1), next.at(-1)) ?? place(after, next.join(' ')),
+  }
+}
+
+/**
+ * Reads one result, by plain code: only what literally stands in the title, the snippet and the address. The title says whom the page is
+ * about. When it names somebody else, the page is theirs, also when the snippet has the person among their relatives.
+ */
+export function readResult(r: ShownResult, person: { names: readonly string[]; relatives: readonly string[] }, now = Date.now()): ReadResult {
   const text = `${r.title} · ${r.snippet}`
   const peopleSearch = SIGNS.filter((s) => s.test(text)).length >= 2
-  // The title says whom the page is about. The snippet may mention them among others.
-  const name = person.names.map((n) => shownName(r.title, n)).find((n) => n) ?? person.names.map((n) => shownName(r.snippet, n)).find((n) => n) ?? null
-  if (!name) return { about: 'other', candidate: null, peopleSearch }
-  const ages = [...new Set([...text.matchAll(AGE)].map((m) => Number(m[1] ?? m[2])).filter((a) => a >= 1 && a <= 115))]
-  // Two ages a year apart are one person read twice; more is a page of several people.
-  const several = ages.length > 2 || (ages.length === 2 && Math.abs(ages[0]! - ages[1]!) > 1)
-  if (several || MANY.test(text)) return { about: 'list', candidate: null, peopleSearch }
-  const words = ` ${normalizeText(text)} `
-  const locations = [...new Set([...text.matchAll(PLACE)].filter((m) => toStateCode(m[2])).map((m) => `${m[1]}, ${toStateCode(m[2])}`))]
-  const relatives = person.relatives.filter((rel) => {
+  const nobody = (about: 'other' | 'list'): ReadResult => ({ about, candidate: null, peopleSearch })
+  const { names } = person
+  const lead = leadName(r.title)
+  const theirs = !lead || names.some((n) => nameStrength(n, lead) > 0)
+  const address = readAddress(r.url, names)
+  let name = firstOf(partsOf(r.title).own, names)
+  // "Dana Brockway, Jordan Brockway": a relative's page. "Reno Gazette: Jordan Brockway" is not.
+  if (name && !theirs && (isRelativeName(lead!, person.relatives) || names.some((n) => nameParts(n)?.last.join(' ') === nameParts(lead!)?.last.join(' ')))) return nobody('other')
+  if (!name) {
+    if (!theirs || address.somebodyElse) return nobody('other')
+    name = firstOf(partsOf(r.snippet).own, names) ?? address.name
+    if (!name) return nobody('other')
+    // A page about a house names everybody who lived there.
+    if (/^\W*\d+ \p{L}/u.test(r.title)) return nobody('list')
+  }
+  const inTitle = agesIn(partsOf(r.title).own, name)
+  const spread = (xs: readonly number[]) => (xs.length ? Math.max(...xs) - Math.min(...xs) : 0)
+  // Two ages a year apart are one person read twice; more is a page of several people. A title with the name and one age is one
+  // person's page, and other ages below it stand in a list of others: then the title alone counts.
+  const single = !!firstOf(r.title, names) && inTitle.length > 0 && spread(inTitle) <= 1 && !MANY.test(r.title)
+  const mixed = spread([...inTitle, ...agesIn(partsOf(r.snippet).own, name)]) > 1
+  if (address.list || (!single && (mixed || MANY.test(text)))) return nobody('list')
+  const { kin } = partsOf(mixed ? r.title : text)
+  const title = aboutThem(r.title, names, !!address.name)
+  const own = mixed ? title.text : `${title.text} · ${aboutThem(r.snippet, names, title.mine).text}`
+  const ages = agesIn(own, name)
+  const born = Number(BORN.exec(own)?.[1] ?? 0)
+  const bornAge = new Date(now).getUTCFullYear() - born
+  const shown = [...new Set(placesIn(own, names))]
+  const words = ` ${normalizeText(mixed ? r.title : text)} `
+  const known = person.relatives.filter((rel) => {
     const p = nameParts(rel)
     return !!p && words.includes(` ${normalizeText(`${p.typed.first} ${p.typed.last}`)} `)
   })
-  return { about: 'person', candidate: { name, age: ages[0] ?? null, locations, relatives, phones: [] }, peopleSearch }
+  const others = kin.map((k) => k.replace(/\(.*?\)|\d+/g, ' ').replace(/\s+/g, ' ').trim()).filter((k) => {
+    const w = k.split(' ')
+    return w.length >= 2 && w.length <= 4 && w.every(nameLike) && !!nameParts(k) && !names.some((n) => nameStrength(n, k) === 2) && !known.some((n) => nameStrength(n, k) > 0)
+  })
+  return {
+    about: 'person', peopleSearch,
+    candidate: { name, age: ages[0] ?? (born && bornAge > 0 && bornAge <= 115 ? bornAge : null), locations: shown.length || !address.place ? shown : [address.place], relatives: [...known, ...new Set(others)].slice(0, 12), phones: [] },
+  }
 }
 
 const SECOND_LEVEL = new Set(['co', 'com', 'org', 'net', 'gov', 'ac', 'edu'])
@@ -315,5 +533,51 @@ export function pageFits(read: readonly { about: ReadResult['about']; siteId: st
   return read.some((r) => r.about !== 'other' && (!sites.length || (r.siteId !== null && sites.includes(r.siteId))))
 }
 
-/** How long an engine rests after it turned the browser away, at least. In the round it happened in, it always rests. */
+// ───────────── whose turn it is ─────────────
+
+/** How long an engine rests after it asked for a human check, at least. In the round it happened in, it always rests. */
 export const ENGINE_REST_MS = DAY / 4
+/** After its first "too many requests" (429) without a check. After a second one within `ENGINE_REST_MS` it rests that long. */
+export const ENGINE_PAUSE_MS = DAY / 48
+/** After two answers in a row that could not be read. */
+export const ENGINE_UNREAD_MS = DAY / 96
+
+/** One query that was sent, by anybody: `outcome` as the browser service said it. */
+export interface EngineAsked {
+  engine: string
+  outcome: string
+  at: number
+  /** Without it a refusal counts as a flat one. */
+  httpStatus?: number | null
+}
+export interface EngineTurn {
+  engine: string
+  /** Not to be asked before this. In the past: it may be asked now. */
+  readyAt: number
+  /** It turned us away or could not be read. False: only the pause between two queries. */
+  rests: boolean
+}
+
+/**
+ * Which engine to ask next, the best first. `asked`: every query of the last `ENGINE_REST_MS`, over all customers. The order of the setting
+ * holds among those that may be asked now. One that was just asked gives way to the next, so the queries spread by themselves. Every refusal of the
+ * last hours doubles the pause to that engine, up to eight times: it said that we ask too often.
+ */
+export function engineTurns(engines: readonly string[], asked: readonly EngineAsked[], o: { now: number; gapMs: number }): EngineTurn[] {
+  const turns = engines.map((engine): EngineTurn => {
+    const mine = asked.filter((a) => a.engine === engine && a.at > o.now - ENGINE_REST_MS && a.at <= o.now).sort((a, b) => a.at - b.at)
+    const last = mine.at(-1)
+    if (!last) return { engine, readyAt: 0, rests: false }
+    const away = mine.filter((a) => a.outcome === 'blocked' || a.outcome === 'captcha_failed')
+    const flat = away.filter((a) => a.outcome === 'captcha_failed' || a.httpStatus !== 429).at(-1)
+    const rest = Math.max(
+      flat ? flat.at + ENGINE_REST_MS : 0,
+      away.length ? away.at(-1)!.at + (away.length > 1 ? ENGINE_REST_MS : ENGINE_PAUSE_MS) : 0,
+      mine.length > 1 && mine.slice(-2).every((a) => a.outcome === 'failed') ? last.at + ENGINE_UNREAD_MS : 0,
+    )
+    const pause = last.at + o.gapMs * Math.min(8, 2 ** away.length)
+    return { engine, readyAt: Math.max(rest, pause), rests: rest > o.now }
+  })
+  // Sorting is stable: those that may be asked now keep the order of the setting.
+  return turns.sort((a, b) => Math.max(a.readyAt, o.now) - Math.max(b.readyAt, o.now))
+}

@@ -16,31 +16,30 @@ final class Capture: XCTestCase {
     app.launch()
     try signIn(email: try XCTUnwrap(env["REVIEW_EMAIL"]), key: try XCTUnwrap(env["REVIEW_KEY"]))
 
-    see("Hi, Jordan")
+    see("What’s new")
     shoot("home")
 
+    // An old address on purpose: emails still lead here, and it opens the newest search.
     go("people-search")
-    see("Asked to remove you")
+    see("Save the file")
     let sites = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'Findalong' OR label CONTAINS 'Neighborly Index'")).firstMatch
     XCTAssertTrue(sites.waitForExistence(timeout: 45), app.debugDescription)
     shoot("people-search")
 
-    go("home")
-    see("Hi, Jordan")
-    // Home names each question in one line; its page has the choices and what follows from them.
-    tapStarting("Is this you on")
-    see("Not me")
+    // Each question with its answers and what follows from them.
+    go("help-us")
+    see("Not me", or: "Not now")
     shoot("question")
 
-    go("requests")
+    go("reports?show=companies")
     see("Northwind Data")
     shoot("requests")
     tapStarting("Northwind Data")
-    see("Letters and replies")
+    see("What happened")
     shoot("letter")
 
-    go("progress")
-    see("say they deleted")
+    go("whats-new")
+    see("Coming up")
     shoot("progress")
 
     go("people")
@@ -54,7 +53,7 @@ final class Capture: XCTestCase {
     let (email, key) = (try XCTUnwrap(env["REVIEW_EMAIL"]), try XCTUnwrap(env["REVIEW_KEY"]))
     app.launch()
     try signIn(email: email, key: key)
-    see("Hi, Jordan")
+    see("What’s new")
     go("delete-account")
     see("Delete your account")
     shoot("x-delete-top")
@@ -71,14 +70,14 @@ final class Capture: XCTestCase {
     app.terminate()
     app.launch()
     try signIn(email: email, key: key)
-    see("Hi, Jordan")
+    see("What’s new")
     shoot("x-new-account")
   }
 
   // MARK: steps
 
   private func signIn(email: String, key: String) throws {
-    if text("Hi, Jordan").waitForExistence(timeout: 6) { return }
+    if text("What’s new").waitForExistence(timeout: 6) { return }
     // A new phone starts on sign-up, one that had an account on sign-in.
     if !app.buttons["Email me a sign-in link"].exists { tap("Sign in") }
     type(email, into: "Email")

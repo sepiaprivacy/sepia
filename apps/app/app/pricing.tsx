@@ -8,15 +8,13 @@ import type { BillingStatus } from '@sepia/contracts'
 import { CodeField } from '../src/billing/CodeField'
 import { buys, changeNote, coveredByOthers, leftoverNote, manages, nameOf, paidPeople, planStep, renewalUnpaid, settleNote, stepLabel, toSettle, WEB_CLOSED, type PlanStep } from '../src/billing/offer'
 import { PeoplePicker } from '../src/billing/PeoplePicker'
-import { rules } from '../src/billing/rules'
 import { SaleTerms } from '../src/billing/SaleTerms'
 import { sourceHere, sourceAt, SOURCE_NAME, useBilling } from '../src/billing/useBilling'
 import { LogoLockup } from '../src/components/Logo'
 import { BackBar } from '../src/components/Nav'
-import { usePageEdge } from '../src/components/Screen'
 import { COVERAGE_LABEL } from '../src/data/brokerFacts'
 import { AUDIT_SITES } from '../src/data/fieldSites'
-import { Actions, ArrowLink, Badge, Button, Dash, Notice, Section } from '../src/components/ui'
+import { Actions, Link, Button, Dash, Notice, Section } from '../src/components/ui'
 import { Text } from '../src/components/Text'
 import { codeCta, codePlanLine, forWhom, NOT_FOR_SALE, NOT_IN_THIS_APP } from '../src/lib/words'
 import { REPO_URL } from '../src/lib/links'
@@ -54,7 +52,6 @@ function HostedPricing() {
   const { c } = useTheme()
   const { wide } = useLayout()
   const insets = useSafeAreaInsets()
-  const edge = usePageEdge()
   // What is said about the phone apps is for people who do not have one yet.
   const features = FEATURES.filter(inThisApp)
   const groups = [...new Set(features.map((f) => f.group))]
@@ -128,14 +125,14 @@ function HostedPricing() {
     <>
       <Stack.Screen options={{ headerShown: b.signedIn, header: () => <BackBar /> }} />
       <ScrollView ref={scroll} {...keyboardScroll} style={{ backgroundColor: c.bg, marginTop: b.signedIn ? 0 : insets.top }} contentContainerStyle={{ paddingTop: b.signedIn ? space.lg : space.xl, paddingBottom: insets.bottom + space.xxxl, paddingHorizontal: wide ? space.xxxl : space.lg }}>
-        <View style={{ width: '100%', maxWidth: maxContentWidth, gap: wide ? space.xxxl : space.xxl, ...edge }}>
+        <View style={{ width: '100%', maxWidth: maxContentWidth, gap: wide ? space.xxxl : space.xxl, alignSelf: 'center' }}>
           <View style={{ gap: space.lg }}>
             {b.signedIn ? null : <LogoLockup height={28} />}
-            <Text variant="display" style={{ maxWidth: 620, marginTop: b.signedIn ? 0 : space.xl }}>
+            <Text variant="title" style={{ maxWidth: 620, marginTop: b.signedIn ? 0 : space.xl }}>
               Search {AUDIT_SITES.length} people-search sites, free. Then Sepia writes to the brokers.
             </Text>
             <Text tone="muted" style={{ maxWidth: 620 }}>
-              The free audit searches {AUDIT_SITES.length} people-search sites and shows what it finds, with screenshots. A site that turns the search away, asks for a human check or cannot be read is shown as such. Sepia Privacy then writes to every broker on its list that takes email, reads the replies and follows up on each request.
+              The free audit searches {AUDIT_SITES.length} people-search sites and shows what it finds, with screenshots. A site that asks for a human check, wants something first, refuses or cannot be read is shown as such. Sepia Privacy then writes to every broker on its list that takes email, reads the replies and follows up on each request.
             </Text>
           </View>
 
@@ -156,13 +153,13 @@ function HostedPricing() {
                         {p.id === 'sepia' ? (
                           <>
                             {b.prices.length > 1 ? <PeoplePicker rows={b.prices} people={people} onChange={pick} disabled={!!busy} now={mine} /> : null}
-                            {open ? <Text variant="caption">{settleNote(open, sourceHere())}</Text> : null}
+                            {open ? <Text variant="small">{settleNote(open, sourceHere())}</Text> : null}
                             {step && b.status && changeNote(step, people, b.status, Platform.OS, setUp) ? (
-                              <Text variant="caption" tone="muted">
+                              <Text variant="small" tone="muted">
                                 {changeNote(step, people, b.status, Platform.OS, setUp)}
                               </Text>
                             ) : null}
-                            <Text variant="caption" tone="muted">
+                            <Text variant="small" tone="muted">
                               {noExtras(web ? TESTING : SOME_SITES)} {AI_LIMIT_LINE}
                             </Text>
                           </>
@@ -179,21 +176,21 @@ function HostedPricing() {
                 >
                   <View style={{ flex: 1, flexDirection: wide ? 'row' : 'column', alignItems: wide ? 'center' : 'flex-start', columnGap: space.xl, rowGap: space.xs }}>
                     <Text variant="bodyStrong">{self.name}</Text>
-                    <Text variant="micro" tone="muted">
+                    <Text variant="small" tone="muted">
                       {self.price}, {self.priceNote}
                     </Text>
-                    <Text variant="callout" tone="muted" style={{ flexShrink: 1 }}>
+                    <Text variant="small" tone="muted" style={{ flexShrink: 1 }}>
                       {self.tagline}
                     </Text>
                   </View>
-                  <Text variant="micro">{self.cta} →</Text>
+                  <Text variant="small">{self.cta} →</Text>
                 </Pressable> : null}
               </View>
             </PaletteOverride>
             {byCode ? <Text style={{ maxWidth: 680 }}>{NOT_FOR_SALE}</Text> : null}
             {b.closed ? <Text style={{ maxWidth: 680 }}>{WEB_CLOSED}</Text> : null}
             {!web && b.shut ? <Text style={{ maxWidth: 680 }}>{NOT_IN_THIS_APP}</Text> : null}
-            {!web && b.signedIn && !b.shut && b.status?.mode === 'live' ? <ArrowLink label={byCode ? 'Use a code' : 'Choose a plan'} onPress={() => router.push('/plan')} /> : null}
+            {!web && b.signedIn && !b.shut && b.status?.mode === 'live' ? <Link label={byCode ? 'Use a code' : 'Choose a plan'} onPress={() => router.push('/plan')} /> : null}
             {web && b.live && b.signedIn ? (
               <View style={{ maxWidth: 680 }}>
                 <SaleTerms />
@@ -212,7 +209,7 @@ function HostedPricing() {
           <View style={{ gap: space.lg }}>
             <View style={{ gap: space.xs }}>
               <Text variant="title">What the plan includes</Text>
-              <Text variant="caption" tone="muted">
+              <Text variant="small" tone="muted">
                 {web ? `“${TESTING.replace(/^./, (x) => x.toUpperCase())}” means built, but not yet proven on real sites. “Soon” means not built yet.` : `“${SOME_SITES.replace(/^./, (x) => x.toUpperCase())}”: ${SOME_SITES_NOTE.replace(/^./, (x) => x.toLowerCase())}`}
               </Text>
             </View>
@@ -222,7 +219,7 @@ function HostedPricing() {
             {groups.map((g, i) => (
               <View key={g} style={{ marginTop: wide && i === 0 ? -space.lg : space.sm }}>
                 <View style={{ paddingTop: wide ? space.xl : 0, paddingBottom: space.sm }}>
-                  <Text variant="headline">{g}</Text>
+                  <Text variant="heading">{g}</Text>
                 </View>
                 {wide ? null : <PlanNames />}
                 {features.filter((f) => f.group === g).map((f) => (
@@ -249,7 +246,7 @@ function HostedPricing() {
                   ))}
                 </View>
               </ScrollView>
-              <Text variant="caption" tone="muted">
+              <Text variant="small" tone="muted">
                 Read on each provider's own page: {rivals.filter((x) => x.source).map((x) => `${x.name} on ${x.checkedAt}`).join(', ')}. Plans change, so check their site.
               </Text>
             </View>
@@ -266,8 +263,8 @@ function Tier({ p, price, who, yearly, cta, mine, first, wide, busy, onPress, ch
   return (
     <View style={{ flex: wide ? (p.highlight ? 1.5 : 1) : undefined, minWidth: 0, backgroundColor: c.bg, padding: space.xl, gap: space.md, borderLeftWidth: wide && !first && !p.highlight ? 1 : 0, borderTopWidth: !wide && !first && !p.highlight ? 1 : 0, borderColor: c.line }}>
       <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', minHeight: 24 }}>
-        <Text variant="headline">{p.name}</Text>
-        {mine ? <Badge label="Your plan" /> : null}
+        <Text variant="heading">{p.name}</Text>
+        {mine ? <Text variant="small" tone="muted">Your plan</Text> : null}
       </View>
       <View style={{ gap: space.sm, paddingTop: space.md }}>
         {price ? <View style={{ flexDirection: 'row', flexWrap: web ? undefined : 'wrap', alignItems: 'baseline', columnGap: 10 }} accessible accessibilityLabel={yearly ? `${price} per year` : price}>
@@ -275,12 +272,12 @@ function Tier({ p, price, who, yearly, cta, mine, first, wide, busy, onPress, ch
             {price}
           </Text>
           {yearly ? (
-            <Text variant="micro" tone="muted">
+            <Text variant="small" tone="muted">
               per year
             </Text>
           ) : null}
         </View> : null}
-        <Text variant="micro" tone="muted">
+        <Text variant="small" tone="muted">
           {who}
         </Text>
       </View>
@@ -320,16 +317,16 @@ function YourPlan({ status: s, store, busy, onManage, onRestore }: { status: Bil
     <Section title="Your plan">
       <View style={{ gap: space.xs }}>
         <Text variant="bodyStrong">{nameOf(s.people)}</Text>
-        <Text variant="callout" tone={s.status === 'billing_issue' ? 'danger' : 'muted'}>
+        <Text variant="small" tone={s.status === 'billing_issue' ? 'danger' : 'muted'}>
           {detail}
         </Text>
         {pending ? (
-          <Text variant="caption" tone="muted">
+          <Text variant="small" tone="muted">
             {pending}
           </Text>
         ) : null}
         {s.sandbox && paid ? (
-          <Text variant="caption" tone="muted">
+          <Text variant="small" tone="muted">
             Test purchase (sandbox): nobody was charged.
           </Text>
         ) : null}
@@ -350,7 +347,7 @@ function CompareRow({ cells, header, strong }: { cells: string[]; header?: boole
     <View style={[styles.row, { borderColor: c.line }]}>
       {cells.map((cell, i) => (
         <View key={i} style={[styles.cell, i === 0 && styles.first]}>
-          <Text variant={header ? 'micro' : i === 0 ? 'bodyStrong' : 'callout'} tone={header || !(strong || i === 0) ? 'muted' : 'ink'}>
+          <Text variant={header ? 'small' : i === 0 ? 'bodyStrong' : 'small'} tone={header || !(strong || i === 0) ? 'muted' : 'ink'}>
             {cell}
           </Text>
         </View>
@@ -368,7 +365,7 @@ function PlanNames() {
       <View style={{ flexDirection: 'row', width: wide ? '62.5%' : '100%', marginLeft: wide ? '37.5%' : 0 }}>
       {COLUMNS.map((p) => (
         <View key={p.id} style={[wide ? styles.quarter : styles.cell, !wide && styles.narrow]}>
-          <Text variant="micro" tone="muted" style={wide ? undefined : { fontSize: 11, lineHeight: 14 }} maxFontSizeMultiplier={1.3}>
+          <Text variant="small" tone="muted" style={wide ? undefined : { fontSize: 11, lineHeight: 14 }} maxFontSizeMultiplier={1.3}>
             {/* On a phone a two-word name always breaks in two, so neighbours never read as one phrase. */}
             {wide ? p.name : p.name.replace(' ', '\n')}
           </Text>
@@ -384,14 +381,14 @@ function FeatureRow({ f, wide }: { f: Feature; wide: boolean }) {
   return (
     <View style={[styles.row, { borderColor: c.line, flexDirection: wide ? 'row' : 'column' }]}>
       <View style={[wide ? [styles.cell, { flex: undefined, width: '37.5%' }] : { paddingTop: space.md }, { flexDirection: 'row', justifyContent: 'flex-start', gap: space.sm, alignItems: 'center', flexWrap: 'wrap' }]}>
-        <Text variant="callout">{f.label}</Text>
+        <Text variant="small">{f.label}</Text>
       </View>
       <View style={{ flexDirection: 'row', width: wide ? '62.5%' : undefined }}>
         {COLUMNS.map((p) => {
           const word = cellWord(f, f.plans[p.id])
           return (
             <View key={p.id} accessible accessibilityLabel={`${p.name}: ${word}`} style={[wide ? styles.quarter : styles.cell, !wide && styles.narrow]}>
-              <Text variant="micro" tone={word === 'Yes' ? 'ink' : 'muted'} style={wide ? undefined : { fontSize: 11, lineHeight: 15 }}>
+              <Text variant="small" tone={word === 'Yes' ? 'ink' : 'muted'} style={wide ? undefined : { fontSize: 11, lineHeight: 15 }}>
                 {word}
               </Text>
             </View>

@@ -70,8 +70,9 @@
   function fromCite(item) {
     var cite = item && item.querySelector("cite");
     var t = text(cite).replace(/\s*\u203a\s*/g, "/");
-    var truncated = /(\.\.\.|\u2026)$/.test(t);
-    t = t.replace(/\/?(\.\.\.|\u2026)$/, "");
+    // Google also cuts in the middle: "https://site/.../NV". What stands before the cut is all that is known.
+    var truncated = /\.\.\.|\u2026/.test(t);
+    t = t.replace(/\/?[^\/]*(\.\.\.|\u2026)[\s\S]*$/, "");
     if (!/^https?:\/\/[^\s/]+\.[^\s/]+/.test(t) || /\s/.test(t)) return null;
     try { return { url: new URL(t).href, quality: truncated ? "truncated" : "display" }; } catch (e) { return null; }
   }
@@ -79,6 +80,8 @@
   var results = [];
   var seen = {};
   function push(href, title, snippet, item) {
+    // Google's own link at the end of a snippet, glued to its last word.
+    snippet = (snippet || "").replace(/\s*Read more$/, "");
     var url = unwrap(href), quality = "exact", link = "";
     if (url && isEngineHost(url) && /^\/(goto|url)$/.test(new URL(url).pathname)) {
       // Opaque engine redirect: keep it as the clickable link.
@@ -130,7 +133,13 @@
   var head = (document.body ? document.body.innerText || "" : "").slice(0, 3000);
   var challenge = !results.length && /unusual traffic|not a (ro)?bot|verify (that )?you('| a)re (a )?human|captcha|are you a robot|press and hold|security check|why am i seeing this\?[\s\S]{0,200}\bverify\b/i.test(head + " " + document.title);
 
-  var none = !results.length && !challenge ? (/[^.\n]*(did not match any documents|no results (were )?found|no results for|couldn.t find any results|there are no results)[^.\n]*/i.exec(head) || [""])[0].trim().slice(0, 200) : "";
+  var none = !results.length && !challenge ? (/[^.\n]*(did not match any documents|no results (were )?found|no results for|couldn.t find any results|there are no results|no pages found)[^.\n]*/i.exec(head) || [""])[0].trim().slice(0, 200) : "";
+
+  // "There aren't many great matches" says few, not none. Only a page without a single link that leads away from the engine means nothing by it.
+  if (!results.length && !challenge && !none && !safeQueryAll(document, "a[href]").some(function (a) {
+    var u = unwrap(a.getAttribute("href"));
+    return !!u && (!isEngineHost(u) || /^\/(goto|url|ck\/a|l\/?)$/.test(new URL(u).pathname));
+  })) none = (/[^.\n]*(aren.t many great matches|not many great matches)[^.\n]*/i.exec(head) || [""])[0].trim().slice(0, 200);
 
   return JSON.stringify({
     engine: layout ? layout.engine : "",

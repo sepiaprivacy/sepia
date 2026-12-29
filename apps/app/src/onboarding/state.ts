@@ -11,7 +11,7 @@ import { kv } from '../lib/storage'
  * runs for an already signed-in person, on the active profile (theirs, or a dependent's).
  *
  * Two questions (name, place) lead straight to the free audit with real results. Everything after it sets up removal
- * and is only walked by someone who wants removal: plan, emails, details, authorization, mailbox, first letters.
+ * and is only walked by someone who wants removal: plan, emails, details, authorization, first letters.
  */
 export const ALL_STEPS = [
   'welcome', // Hook
@@ -23,11 +23,8 @@ export const ALL_STEPS = [
   'emails', // Set up
   'details', // all optional: what tells you apart from people with your name
   'authorize', // cloud only
-  'mailbox',
-  'letter', // First letters
-  'approve',
-  'notifications', // Finish (not for dependents: the device belongs to the guardian)
-  'launch',
+  'letter', // the first letter as it goes out, and the yes to all of them
+  'notifications', // how often we write; not for dependents, whose guardian has the device. Then Home, with the work under way
 ] as const
 export type StepId = (typeof ALL_STEPS)[number]
 
@@ -54,16 +51,16 @@ export const PHASES: { label: string; steps: StepId[] }[] = [
   { label: 'Welcome', steps: ['welcome', 'name', 'jurisdiction'] },
   { label: 'Your audit', steps: ['audit'] },
   { label: 'Removal', steps: ['agent', 'plan'] },
-  { label: 'Set up', steps: ['emails', 'details', 'authorize', 'mailbox'] },
-  { label: 'First letters', steps: ['letter', 'approve'] },
-  { label: 'Finish', steps: ['notifications', 'launch'] },
+  { label: 'Set up', steps: ['emails', 'details', 'authorize'] },
+  { label: 'First letters', steps: ['letter'] },
+  { label: 'Finish', steps: ['notifications'] },
 ]
 export const phaseOf = (s: StepId) => PHASES.find((p) => p.steps.includes(s))?.label ?? ''
 /** The phases somebody goes through, in their order, for the bar. */
 export const phasesOf = (steps: readonly StepId[]) => [...new Set(steps.map(phaseOf))]
 
 /** Steps that would undo server work if you went back past them. */
-export const NO_BACK: ReadonlySet<StepId> = new Set(['welcome', 'mailbox', 'notifications', 'launch'])
+export const NO_BACK: ReadonlySet<StepId> = new Set(['welcome', 'letter', 'notifications'])
 
 export interface OnboardingData {
   step: StepId
@@ -103,7 +100,9 @@ export async function loadOnboarding(userId: string, profileId: string | null): 
   if (!saved) return null
   // Saved when there was a Family plan: the same wish now is one plan and somebody added to it.
   const old = (saved.plan as string) === 'family' ? { plan: 'sepia' as const, people: 2 } : null
-  return { ...EMPTY, ...saved, ...old, step: (ALL_STEPS as readonly string[]).includes(saved.step) ? saved.step : 'welcome' }
+  // Steps that were pages of their own.
+  const now = ({ mailbox: 'letter', approve: 'letter', launch: 'notifications' } as Record<string, StepId>)[saved.step] ?? saved.step
+  return { ...EMPTY, ...saved, ...old, step: (ALL_STEPS as readonly string[]).includes(now) ? now : 'welcome' }
 }
 
 export async function clearOnboarding(userId: string, profileId: string | null = null) {
@@ -130,11 +129,11 @@ export async function clearAllOnboarding() {
   }
 }
 
-/** True once the flow is past the server's last step (approve) but the person hasn't tapped through the finish. */
+/** True once the letters are approved, which is the server's last step, and the question after it is still open here. */
 export function isFinishing(local: OnboardingData | null, kind: SubjectKind, auditOnly = false): boolean {
   if (!local || local.completed || auditOnly) return false
   const steps = stepsFor(kind)
-  return steps.indexOf(local.step) > steps.indexOf('approve')
+  return steps.indexOf(local.step) > steps.indexOf('letter')
 }
 
 /** Where to resume when this device has no saved progress but the server does. */
@@ -144,15 +143,15 @@ export function stepForServer(step: OnboardingStep, kind: SubjectKind): StepId {
     // Name and place are saved: the audit and the choice to set up removal come next.
     emails: 'audit',
     authorize: 'audit',
-    mailbox: 'mailbox',
+    mailbox: 'letter',
     approve: 'letter',
-    done: kind === 'dependent' ? 'launch' : 'notifications',
+    done: kind === 'dependent' ? 'letter' : 'notifications',
   }
   return map[step]
 }
 
 /** The furthest screen the server's state allows. Saved progress beyond it belongs to another state of the account. */
-const FURTHEST: Record<OnboardingStep, StepId> = { profile: 'jurisdiction', emails: 'authorize', authorize: 'authorize', mailbox: 'mailbox', approve: 'approve', done: 'launch' }
+const FURTHEST: Record<OnboardingStep, StepId> = { profile: 'jurisdiction', emails: 'authorize', authorize: 'authorize', mailbox: 'letter', approve: 'letter', done: 'notifications' }
 
 /**
  * Saved progress is trusted only as far as the server agrees. A saved step beyond what the server has (a profile that
@@ -166,7 +165,7 @@ export function reconcile(local: OnboardingData | null, server: OnboardingStep |
     return AUDIT_STEPS.includes(local.step) ? local : { ...local, step: 'audit' }
   }
   const steps = stepsFor(kind)
-  const limit = FURTHEST[server] === 'authorize' && !needsAuthorization ? 'mailbox' : FURTHEST[server]
+  const limit = FURTHEST[server] === 'authorize' && !needsAuthorization ? 'letter' : FURTHEST[server]
   if (steps.indexOf(local.step) <= steps.indexOf(limit)) return local
   // Nothing was saved under this account yet: the answers on the device are not its answers.
   if (server === 'profile') return null

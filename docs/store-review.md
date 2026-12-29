@@ -50,7 +50,7 @@ before each submission. What to do in which order is in [mobile-release.md](mobi
 | 5.1.1(i) privacy policy | In the listing, on sign-up, and in Help. It names what is collected, who gets it, how long it is kept and how to withdraw consent |
 | 5.1.1(ii), (iv) consent | Every form says under the field what a detail is for and who gets it (`packages/core/src/fields.ts`). The authorization can be withdrawn in Settings. No permission of the phone is needed, and refusing alerts changes nothing |
 | 5.1.1(iii) minimum | Only a name and a place are required. The rest is optional and says what happens without it |
-| 5.1.1(v) account deletion | Settings, Your data, Delete my account: deletes at once (`apps/app/app/delete-account.tsx`, `apps/api/src/account.ts`). Without the app: https://sepiaprivacy.com/delete-account |
+| 5.1.1(v) account deletion | Settings, Delete my account: deletes at once (`apps/app/app/delete-account.tsx`, `apps/api/src/account.ts`). Without the app: https://sepiaprivacy.com/delete-account |
 | 5.1.1(v) use without a login | Everything the app does is about one person's own data, kept on their account. There is nothing to show without one |
 | 5.1.1(viii) data not from the user | The app looks up only the person themselves, or somebody they confirm they may act for, with their explicit consent, to have it deleted. See [other people](#content-about-other-people) |
 | 5.1.1(ix) by a legal entity | The developer account must be the company's, not a person's |

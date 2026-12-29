@@ -347,7 +347,7 @@ describe('what it may change', () => {
     'POST /api/household', 'POST /api/household/invites', 'DELETE /api/household/invites/:profileId', 'POST /api/household/invites/accept', 'POST /api/household/dependents',
     'DELETE /api/household/members/:profileId', 'POST /api/household/members/:profileId/restore', 'POST /api/household/members/:profileId/share', 'POST /api/household/leave',
     'POST /api/mailbox/:id/genuine', 'POST /api/marketing/consent', 'POST /api/onboarding/approve', 'POST /api/onboarding/emails', 'POST /api/onboarding/profile',
-    'POST /api/people-search/hints', 'POST /api/people-search/scan', 'POST /api/tasks/:id/listing', 'POST /api/profile', 'POST /api/profile/name',
+    'POST /api/information/remove', 'POST /api/people-search/hints', 'POST /api/people-search/scan', 'POST /api/tasks/:id/listing', 'POST /api/profile', 'POST /api/profile/name',
     // The admin panel has a check of its own, before this one: the demo account gets a 404 there (admin.test.ts).
     'POST /api/admin/sites/:key/check', 'POST /api/admin/customers/:number/email', 'POST /api/admin/letters',
     'POST /api/admin/playbook/:key/facts', 'POST /api/admin/playbook/:key/decisions',

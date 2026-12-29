@@ -2,6 +2,7 @@
 // The free audit and the one plan, on ink: the plan is printed on paper, with what each added person costs.
 // Self-hosting is one slim row underneath, since it's a different kind of choice. Everything comes from @sepia/brand.
 import { ADDED_PRICE, FEATURES, NO_EXTRAS, PLANS, type PlanId, type PlanInfo } from '@sepia/brand'
+import { audit } from '../lib/audit'
 import { BY_CODE, cta, FOR_SALE, LETTERS_HELD, LETTERS_HELD_LINE, links, planCta } from '../lib/site'
 import GitHubMark from './GitHubMark.astro'
 
@@ -11,7 +12,12 @@ const by = (id: PlanId) => {
     sepia: ['Remove it', 'Follow through'],
     self: ['Remove it'],
   }
-  return FEATURES.filter((f) => groups[id].includes(f.group) && !f.soon && f.plans[id] !== false).slice(0, 4)
+  return FEATURES.filter((f) => groups[id].includes(f.group) && !f.soon && f.plans[id] !== false && !(id === 'free' && f.label.startsWith('Audit of the people-search sites'))).slice(0, 4)
+}
+/** The difference people ask about first: how many sites are searched. Both numbers are counted from the catalog. */
+const searched: Partial<Record<PlanId, string>> = {
+  free: `A search of ${audit.count} people-search sites`,
+  sepia: `We try ${audit.searchable} people-search sites, not only the ${audit.count} in the free audit. Most of them do not let an automated search look today: they ask for a human check, want something first or refuse. Your report says which did what`,
 }
 const split = (price: string) => {
   const m = price.match(/^(\$[\d.]+)(.*)$/)
@@ -37,6 +43,7 @@ const self = PLANS.find((p) => p.id === 'self')!
           <p class="plan__tag">{p.tagline}</p>
           <div class="plan__body">
             <ul class="plan__list">
+              {searched[p.id] && <li><strong>{searched[p.id]}</strong></li>}
               {rows.map((f) => <li>{typeof f.plans[p.id] === 'string' ? `${f.label} (${f.plans[p.id]})` : f.label}</li>)}
             </ul>
             {p.id === 'sepia' && (

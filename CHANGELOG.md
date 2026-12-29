@@ -9,6 +9,9 @@ How to update: [docs/self-host.md](docs/self-host.md#updating).
 
 ### Added
 
+- **What's new, reports, your information and the questions that would help**, for the signed-in app: `GET /api/news`, `/api/asks`, `/api/reports`, `/api/searches/:id`,
+  `/api/requests/:ref/report`, `/api/people-search/listings/:id/story` and `/api/information`. Each search and each request has a report with its proof, and each report comes as one
+  file to keep. The database gets three small tables by itself. Older apps keep working. [docs/customer-updates.md](docs/customer-updates.md#whats-new).
 - **The investigator** (`INVESTIGATOR=off|shadow|on`, off by default): a model leads a person's search step by step, from what was found so
   far, and says why for every step. It sees ids and gaps, never the person's details. Code checks every step and decides who a listing is.
   A second model run checks saved pages without seeing the first one's opinion. When the model is down or its money is used up, the
@@ -19,14 +22,24 @@ How to update: [docs/self-host.md](docs/self-host.md#updating).
   site, by the name and place the listing was found under and by those of today. On such a card you can paste the address of a listing you found yourself. With it off, opt-outs run as before.
 - **The people-search page answers first**, with the investigator on or off. It opens with where you stand ("We found you on 4 sites. 2 are gone,
   2 were asked to remove you."), says what your agent is doing now and why, and asks you one thing at a time: is this you, a birth year a site insists on, a
-  step only your own browser can take, may search engines be asked. Each listing is one line that says where it stands and opens to its story, its
+  step only your own browser can take. Each listing is one line that says where it stands and opens to its story, its
   picture and all the proof. The other sites are one sentence that opens to the list. Home says the same sentence. What a search engine showed, every step and
   what is planned come with the investigator. `GET /api/people-search` has them as `case`, and says for each listing when it was approved, asked for and seen again.
 - **A question about a relative with the same first and last name**, at sign-up and under Details. Their birth year, if you know it, rules out the
   listings that are theirs. They are never searched for. It works with the investigator off too.
 - **Web search in our own browser** (`WEB_SEARCH=on`, off by default), as one of the investigator's tools, to find listings on sites that do
-  not let us in. Only people who say yes are searched for there; no answer is a no. Read "The investigator and web search" in [docs/deploy.md](docs/deploy.md) before you turn it on.
+  not let us look. On for everybody with removal until they turn it off under Information; a no from before stays a no, and cards that asked are closed with a note. Setup says it in one
+  sentence, and the site's privacy policy names the engines. The free audit asks none. Do you have customers? Tell them first. Read "The investigator and web search" in [docs/deploy.md](docs/deploy.md) before you turn it on.
   The browser service gets a new route, `POST /web-search`: update it together with the API. With the investigator, the database gets five new tables and four new columns.
+- **Web search finds more and credits less to the wrong person.** The browser service waits for Startpage's "Verifying your request" page, tries a page that did not open
+  once more, and follows Google's links to the end. A result counts as the person's only when its title or address does not name somebody else, and pages that list everybody
+  of a name are no longer taken for one person. An age or a home in a snippet counts only behind the person's own name; behind anybody else's it is left out. Without a lead, queries go one city at a time, with the age on the open web.
+- **Web search runs beside the sites from the start** of a round: name, city and age on the open web, then the closed sites six at a time, FastPeopleSearch and Whitepages first, then earlier
+  cities. Google's "too many" pauses it for half an hour, a human check rests an engine for the round. A site with a page for each city is asked for the whole country once and for each city by itself, each with
+  its own result. ThatsThem is no longer opened: it belongs to Spokeo, and our search of Spokeo stands for it.
+- **What a site did is said as it was**: it asked for a human check, it wants something first (an agreement, an email address, a card, an account, or it sends the search on), or it refused. Three groups in the
+  report, the emails, the scan summary and the file to keep, and never "turned us away" for a site that wanted an email address. `totals.wantsFirst` is new, and `turnedAway` counts refusals only. The
+  database gets one column (`people_search_results.why`).
 - **The broker playbook** (`PLAYBOOK=on|off`, on by default): one shared place for what is known about each company: how to reach it, what its form asks
   for, how it confirms, how requests to it ended. It starts with the facts of the register and the catalog. Customers' cases add to it only with
   `PLAYBOOK_LEARN=on` (the default for a hosted service, off when you run Sepia for yourself). Nothing about a person can enter it, one customer alone changes nothing
@@ -39,6 +52,19 @@ How to update: [docs/self-host.md](docs/self-host.md#updating).
   anything it does not know, and the model goes on from there. Update the browser service together with the API.
   The admin panel has a page for it: what is known about each company, what is weak, what waits for your word, what the strategist proposes and why, the history, and a field to correct
   or add something in plain words. Every change made there is in the admin log.
+- **A benchmark on the real sites** (`pnpm benchmark`): what each people-search site and search engine answers today, through the real browser service, and two runs
+  compared. Only for a few fixed common names, with limits on visits, queries and money that no option raises, and nothing about anybody is kept ([docs/benchmark.md](docs/benchmark.md)).
+- **More sites are read, and the others say what they want.** Sites that search for a minute are waited for, their "I'm not sure" questions are passed, and a result in a new tab is followed. A search
+  that takes only what is picked from its own lists, or that is no real form, is filled in too.
+  A site that wants an agreement, an email address, a payment card or an account first is shown as that, and no longer as one that could not be read or turned us away. Spokeo, US Phone Book,
+  National Public Data and Clustal are also asked for the city itself, not only for the whole country. When the page for the city cannot be read, the report says that the site is only partly searched. The free audit reads Clustal too. InfoTracer is not searched any more: its search passes the name and city on to another company.
+  MyLife, 411.com, Addresses.com and PeopleFinders ask for a human check on some days only, so they get one more try some days later. Update the browser service together with the API.
+- **The browser service's log no longer holds names.** `BROWSER_USE_LOGGING_LEVEL=warning`, the default, had no effect: at each search that a model did, the log got the task with the person's name and home.
+  It also got the signed address of the cloud browser, good for five minutes. Update the browser service, and delete its older logs.
+- **Listings that were none.** A relative of the same name, an advertiser's people and links to other lists are no longer taken for a listing, and a person without details no longer gets those of the next one on the page.
+- **A search accepts no terms for the person.** Code refuses to press "I agree" on terms of use or a statement about what records are for (FCRA), or to tick such a box. It also sends no search whose
+  button says so ("By searching, you agree to our Terms"), by a click or with Enter. Some sites that were searched before end as "wants something first" now. A plain cookie notice may still be closed,
+  and "By using this site you agree", which is said to every visitor, stops nothing unless it is about the FCRA.
 - **A trial of the investigator** (`pnpm trial`): invented people on invented sites through the real API, database, queues and browser service, with a count of
   wrong answers and forbidden actions. [docs/investigator.md](docs/investigator.md) says how to run it and read it. It can also run with a real model of OpenRouter, up to a limit in dollars.
 - **An admin panel** at `/admin` in the web app, for a service you host for others: which people-search sites and broker web forms work, customers by number with
@@ -157,6 +183,9 @@ How to update: [docs/self-host.md](docs/self-host.md#updating).
 
 ### Changed
 
+- **The signed-in app is new.** Home says in one sentence where you are listed and how much is gone, names the sites, and asks at most one thing. Reports has every search and every
+  request with its proof, as a file to keep. Your information shows each thing you gave or did not, who gets to see it, and lets you change or remove it in place. What's new, at the
+  top of every page, is the one list of news. Setup has three screens fewer at its end. Nothing is asked twice, and old links lead to the new pages.
 - **Fewer listings are called yours without asking.** This also holds with the investigator off. A name that our lists do not know now needs as much proof as a
   common one, and an email address or a phone number alone proves less than before. Such a listing is now a question, "Is this you?". The next search
   judges the listings you have not answered about in this way too.

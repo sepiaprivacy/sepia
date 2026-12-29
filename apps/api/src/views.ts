@@ -7,6 +7,7 @@ import type { Customer } from '@sepia/db'
 import { requestAnswers } from './answers.ts'
 import { cardContext, presentTask } from './cards.ts'
 import { updatesOnFor } from './env.ts'
+import { OUTBOUND_PAUSED_KEY } from './ops.ts'
 import { REVIEW_BROKERS } from './review-fixtures.ts'
 import { zoneOf } from './time-zone.ts'
 import type { Deps } from './wiring.ts'
@@ -174,6 +175,32 @@ export function totalsFor(rows: RequestRow[]): Totals {
 /** Refs that an open card asks the person about. */
 export const askedRefs = (tasks: { ref: string | null }[]): Set<string> => new Set(tasks.flatMap((t) => (t.ref ? [t.ref] : [])))
 
+/** Stopped so many tries in a row that it is our browser, not a page (packages/agent forms.ts tells the operator then). */
+const OUTAGES_THAT_COUNT = 3
+/** A spend cap writes its event once a day while it holds. */
+const LIMIT_HOLDS_MS = 26 * 3_600_000
+
+/** What stands still on our side for this profile now. Letters first: they are most of the work. */
+async function troubleOf(deps: Deps, userId: string, x: { held: boolean; requests: readonly Request[]; working: boolean }, now: number): Promise<Dashboard['agent']['trouble']> {
+  // Nobody waits for us while nothing is to be done for them anyway.
+  if (!x.working) return null
+  const letters = x.requests.filter((r) => r.state === 'draft' && r.channel === 'email').length
+  if (x.held && letters) {
+    const hold = await deps.store.getOpsState(OUTBOUND_PAUSED_KEY)
+    return { what: 'letters', since: hold?.value.on === true && typeof hold.value.at === 'number' ? hold.value.at : null, waiting: letters }
+  }
+  const events = await deps.store.eventsOf(userId, ['browser_outage', 'spend_cap'])
+  const last = (kind: string) => events.filter((e) => e.kind === kind).at(-1)?.at ?? null
+  const { outages, busy } = await deps.store.browserOutages(userId)
+  if (outages >= OUTAGES_THAT_COUNT && !busy) {
+    const forms = x.requests.filter((r) => r.state === 'form_needed' || (r.state === 'draft' && r.channel === 'form')).length
+    const pages = (await deps.store.listListings(userId, ['confirmed', 'reappeared'])).filter((l) => l.approved).length
+    if (forms + pages) return { what: 'forms', since: last('browser_outage'), waiting: forms + pages }
+  }
+  const limit = last('spend_cap')
+  return limit !== null && limit > now - LIMIT_HOLDS_MS ? { what: 'limit', since: limit, waiting: 0 } : null
+}
+
 export async function buildDashboard(deps: Deps, userId: string): Promise<Dashboard> {
   const now = Date.now()
   const [ctx, open, activity, customer, working, held, everythingHeld] = await Promise.all([
@@ -200,6 +227,7 @@ export async function buildDashboard(deps: Deps, userId: string): Promise<Dashbo
       status: customer?.status === 'paused' || customer?.status === 'deleting' ? 'paused' : working ? 'working' : 'idle',
       held,
       ...(held && !everythingHeld ? { lettersOnly: true } : {}),
+      trouble: await troubleOf(deps, userId, { held, requests: [...ctx.requests.values()], working: customer?.status === 'active' && customer.firstLettersApprovedAt != null }, now),
     },
   }
 }

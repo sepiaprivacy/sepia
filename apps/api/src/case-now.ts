@@ -5,7 +5,7 @@
 // reason: it never saw a value, its ids are written out (`plainWhy`), and one that still holds machine words is replaced by
 // the fixed reason of that step.
 
-import { HANDOVER_ANSWERS, LOOK_ANSWERS, type CaseCard, type CaseNow, type CaseStep } from '@sepia/contracts'
+import { HANDOVER_ANSWERS, LOOK_ANSWERS, WANTS_SAID, type CaseCard, type CaseNow, type CaseStep } from '@sepia/contracts'
 import { listNames, WEB, type DirectionKind, type DirectionReason } from '@sepia/core'
 import type { FactRecord, IntentDetailRecord } from '@sepia/db'
 import { dependentName } from './about.ts'
@@ -90,7 +90,7 @@ const reasons = (w: Who): Record<DirectionReason, string | null> => ({
   found_fact: `One of ${w.your} listings shows this, so we search for it too.`,
   retry_search: 'The last try could not be read.',
   search_again: 'It is time to search this site again.',
-  site_turned_us_away: 'The site does not let our browser in.',
+  site_turned_us_away: 'The site does not let our browser look.',
   person_has_to_finish: 'This step needs a person.',
   removal_keeps_failing: "The site's form keeps failing.",
   looks_unreadable: 'We looked several times and could not read the page. That does not say whether the request worked.',
@@ -106,14 +106,15 @@ function resultOf(j: Pick<IntentDetailRecord, 'kind' | 'outcome' | 'status' | 'd
   const said = (j.detail as { said?: string } | null)?.said ?? ''
   const away: Record<string, string> = {
     human_check: 'It asked for a human check, and we stop there.',
-    refused: 'The site did not let us in.',
+    refused: 'The site refused to let us look.',
+    ...WANTS_SAID,
     unreadable: 'The page could not be read.',
     our_side: 'Our own browser was down.',
     our_error: 'Something broke on our side.',
   }
   const words: Record<string, string> = {
     none: j.kind === 'web_search' ? `Nothing that fits ${w.you}.` : 'It showed no match.',
-    engines_rest: 'The search engines turned us away. They rest for now.',
+    engines_rest: 'The search engines did not let us look. They rest for now.',
     settled_yes: `The page fits ${w.you}.`,
     settled_no: 'It is somebody else.',
     still_unclear: `Still not clear whether it is ${w.you}.`,
@@ -271,7 +272,8 @@ export async function caseNow(deps: Deps, userId: string, now = Date.now()): Pro
   const next = queued.filter((s) => s.state === 'next')
 
   const cards = tasks.flatMap((t): CaseCard[] => {
-    if (isWebQuestion(t)) return [{ taskId: t.id, kind: 'web', title: t.title, siteId: null, listingId: null }]
+    // An old card that asked about search engines: closed when the service starts, and not shown until then.
+    if (isWebQuestion(t)) return []
     if (t.kind === 'question' && t.options.includes(HANDOVER_ANSWERS.nothing)) return [{ taskId: t.id, kind: 'search', title: t.title, siteId: jobs.find((j) => j.kind === 'hand_over_search' && j.evidence?.id === t.id)?.siteId ?? null, listingId: null }]
     if (t.options.includes(LOOK_ANSWERS.up)) return listings.filter((x) => x.taskId === t.id && x.approved).map((l) => ({ taskId: t.id, kind: 'look', title: t.title, siteId: l.siteId, listingId: l.id }))
     // Also the link a site mailed that only their own browser gets through.

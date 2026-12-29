@@ -323,3 +323,17 @@ def test_private_addresses_are_refused_by_default_wherever_real_requests_run(mon
 	for name, value in (('MODE', mode), ('BROWSER_BLOCK_PRIVATE', explicit)):
 		monkeypatch.delenv(name, raising=False) if value is None else monkeypatch.setenv(name, value)
 	assert Settings.from_env().block_private is expected
+
+
+@pytest.mark.parametrize(('setting', 'writes'), [(None, False), ('warning', False), ('info', True)])
+def test_the_log_holds_what_was_typed_only_when_asked_to(setting: str | None, writes: bool):
+	"""In a process of its own, as the service starts: the level holds after browser_use was loaded, which happens with the first job."""
+	import os
+	import subprocess
+	import sys
+
+	env = {k: v for k, v in os.environ.items() if k != 'BROWSER_USE_LOGGING_LEVEL'} | ({'BROWSER_USE_LOGGING_LEVEL': setting} if setting else {})
+	code = "import app.main, app.agent, logging; logging.getLogger('browser_use.agent.service').info('typed Jordan Testperson')"
+	done = subprocess.run([sys.executable, '-c', code], capture_output=True, text=True, env=env, timeout=60)
+	assert done.returncode == 0, done.stderr
+	assert ('Jordan Testperson' in done.stdout + done.stderr) is writes

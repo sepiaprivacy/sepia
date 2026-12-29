@@ -157,7 +157,7 @@ describe('agreeing before details go to others (5.1.2(i))', () => {
     expect(sheet).toMatch(/\{AI_SHARING\}/)
     expect(sheet).toMatch(/\{children\} \{AGREE_TO_SHARE\}/)
     // The one way to sign: no page draws its own box.
-    for (const page of ['app/authorization.tsx', 'app/edit-profile.tsx', 'src/onboarding/screens/Setup.tsx']) expect(readFileSync(join(APP, page), 'utf8'), page).toContain('<SignSheet')
+    for (const page of ['app/authorization.tsx', 'src/profile/NameAndPlace.tsx', 'src/onboarding/screens/Setup.tsx']) expect(readFileSync(join(APP, page), 'utf8'), page).toContain('<SignSheet')
   })
   it('names what the security page says the AI companies get', () => {
     const { gets } = recipients.find((r) => r.who.startsWith('OpenRouter'))!
@@ -235,8 +235,8 @@ describe('the listing', () => {
     // "Not me", in the app's own words.
     expect(readFileSync(join(REPO, 'apps/api/src/cards.ts'), 'utf8')).toContain('Sepia deletes this listing and its screenshot, and does not ask about it again.')
     // The row a reviewer is sent to has that name.
-    expect(notes).toContain('Home, People-search sites')
-    expect(readFileSync(join(APP, 'app/(tabs)/home.tsx'), 'utf8')).toContain('<Row label="People-search sites"')
+    expect(notes).toContain('Reports, Searches')
+    expect(readFileSync(join(APP, 'app/(tabs)/reports.tsx'), 'utf8')).toContain('<Group title="Searches"')
   })
 
   it('points to pages the site has', () => {

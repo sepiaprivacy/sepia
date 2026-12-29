@@ -321,8 +321,10 @@ Both are off until you turn them on (docs/ARCHITECTURE.md "The investigator").
    round done" in the API log.
 3. `INVESTIGATOR_ALLOW=<your own address>` runs it for one account while everybody else keeps today's scans. Then `INVESTIGATOR=on`.
 4. For web search: set the workflow variable `PUBLIC_WEB_SEARCH_ENGINES=Google,Startpage` and deploy the site, so that the privacy
-   policy names them. Read the engines' terms first: Google's do not allow automated searches. Then `WEB_SEARCH=on`. Each
-   person gets a card, and nobody is searched for there without a yes.
+   policy names them. Read the engines' terms first: Google's do not allow automated searches. Do you have customers already? The policy
+   promises to tell them before a significant change takes effect: write to them, and give them time to turn it off. Then `WEB_SEARCH=on`.
+   It is on for everybody with removal until they turn it off under Information. A no from before stays a no, and cards that still ask are closed
+   with a note when the service starts. Setup says it in one sentence. The free audit asks no engine.
 
 Turning a switch off again needs a restart, which ends the rounds that were open. The daily run then searches in the ordinary way. `INVESTIGATOR=off` leaves
 it on for the accounts in `INVESTIGATOR_ALLOW`. To stop it for everybody at once, without a restart:

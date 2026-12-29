@@ -52,7 +52,7 @@ export const faq = [
   },
   {
     q: 'What does the free audit check?',
-    a: `It starts as soon as you give your name and where you live, before you sign anything. It searches ${audit.count} people-search sites with plain code: ${audit.list}. A site that turns the search away, asks for a human check or cannot be read is shown as such. You get a screenshot of up to ${LISTING_SHOTS} listings per site that may be you.${AUDIT_MAY_USE_AI ? ' If a listing is unclear, an AI model may open it to tell people with your name apart.' : ' No AI model is used for the free audit.'} Your report also names the other ${audit.notScanned} sites in Sepia’s catalog and says they were not scanned. A clean result does not prove you are not listed anywhere.`,
+    a: `It starts as soon as you give your name and where you live, before you sign anything. It searches ${audit.count} people-search sites with plain code: ${audit.list}. A site that asks for a human check, wants something first, refuses or cannot be read is shown as such. You get a screenshot of up to ${LISTING_SHOTS} listings per site that may be you.${AUDIT_MAY_USE_AI ? ' If a listing is unclear, an AI model may open it to tell people with your name apart.' : ' No AI model is used for the free audit.'} Your report also names the other ${audit.notScanned} sites in Sepia’s catalog and says they were not scanned. A clean result does not prove you are not listed anywhere.`,
   },
   ...(BY_CODE
     ? [

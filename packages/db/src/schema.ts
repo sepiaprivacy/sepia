@@ -415,6 +415,8 @@ export const peopleSearchResults = pgTable('people_search_results', {
   screenshotKey: text('screenshot_key'),
   /** Set when our side failed, not the site: the result is kept off the site's failure tally. */
   reason: text('reason'),
+  /** Why there was no answer (contracts `SearchWhy`), of the search that decided: tells a site that wants something first from one that refused. */
+  why: text('why'),
   /** Model steps and spend (US dollars, as OpenRouter reported it) for this search, over every try. Null when unknown. */
   steps: integer('steps'),
   costUsd: doublePrecision('cost_usd'),
@@ -525,6 +527,40 @@ export const peopleSearchOptOuts = pgTable('people_search_opt_outs', {
   proof: text('proof'), // PII
   at: ms('at').notNull(),
 }, (t) => [index('people_search_opt_outs_listing').on(t.userId, t.listingId, t.at)])
+
+/**
+ * Which listings a scan showed, so that the report of a search from last spring still says what it found that day: a listing's own
+ * row only knows the first and the last time. Ids and the verdict of that day; what the page said stays with the listing.
+ */
+export const peopleSearchSightings = pgTable('people_search_sightings', {
+  scanId: text('scan_id').notNull(),
+  listingId: text('listing_id').notNull(),
+  userId: text('user_id').notNull(),
+  siteId: text('site_id').notNull(),
+  verdict: text('verdict').$type<'match' | 'possible'>().notNull(),
+  at: ms('at').notNull(),
+}, (t) => [primaryKey({ columns: [t.scanId, t.listingId] }), index('people_search_sightings_user').on(t.userId, t.scanId)])
+
+// ───────────── What the signed-in app keeps about its own reader (packages/db/src/signed-in.ts) ─────────────
+
+/**
+ * How far a login has read the news of a profile. Per login and profile: two parents who manage one child each have their own
+ * marker. `user_id` is the login.
+ */
+export const newsReads = pgTable('news_reads', {
+  userId: text('user_id').notNull(),
+  profileId: text('profile_id').notNull(),
+  readTo: ms('read_to').notNull(),
+}, (t) => [primaryKey({ columns: [t.userId, t.profileId] }), index('news_reads_profile').on(t.profileId)])
+
+/** A suggestion the person put away. Its key names a kind of question and ids or keyed hashes, never a name or a place. */
+export const askDismissals = pgTable('ask_dismissals', {
+  userId: text('user_id').notNull(),
+  key: text('key').notNull(),
+  /** Null: never asked again. */
+  until: ms('until'),
+  at: ms('at').notNull(),
+}, (t) => [primaryKey({ columns: [t.userId, t.key] })])
 
 // ───────────── The case: two linked graphs (packages/db/src/cases.ts) ─────────────
 // What is known about the person and where it came from (`case_facts`, `case_fact_links`), and what was tried, why and

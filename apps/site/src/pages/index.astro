@@ -46,7 +46,7 @@ const jsonLd = [
 const steps = [
   {
     t: 'Audit',
-    b: `As soon as you give your name and where you live, Sepia runs a free check. It searches ${audit.count} people-search sites and shows you screenshots of up to ${LISTING_SHOTS} listings per site that may be you. A site that turns the search away, asks for a human check or cannot be read is shown as such.`,
+    b: `As soon as you give your name and where you live, Sepia runs a free check. It searches ${audit.count} people-search sites and shows you screenshots of up to ${LISTING_SHOTS} listings per site that may be you. A site that asks for a human check, wants something first, refuses or cannot be read is shown as such.`,
   },
   {
     t: 'Set up',
@@ -196,6 +196,7 @@ const steps = [
           <p class="deal__p"><span>{plan.price.split('/')[0]}</span> a year, for one person</p>
           <p class="deal__b">Start with the free check and decide after you have seen what is out there.</p>
           <ul class="deal__l">
+            <li>We try {audit.searchable} people-search sites, where the free check covers {audit.count}, and tell you which ones did not let us look, and why</li>
             <li>Nothing to install, nothing to keep running</li>
             <li>A private mailbox, so the replies stay out of yours</li>
             <li>Add a parent, a partner, a child or a friend</li>

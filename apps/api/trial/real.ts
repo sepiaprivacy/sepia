@@ -174,7 +174,7 @@ export function compare(prompt: string, steps: readonly Step[]): Pick<Waking, 'o
     chose.push(line?.id ?? 'own')
     const facts = [a.name, a.city, ...(a.all ?? []), ...(a.any ?? [])].filter(Boolean)
     const found = facts.some((f: string) => c.facts.find((x) => x.id === f && x.standing !== 'given'))
-    const around = s.tool === 'web_search' && (a.sites ?? []).some((x: string) => c.sites.get(x)?.state === 'turned away')
+    const around = s.tool === 'web_search' && (a.sites ?? []).some((x: string) => c.sites.get(x)?.state === 'closed')
     if (found || around || s.tool === 'challenge' || s.tool.startsWith('hand_over')) followed++
   }
   // What code takes from the same list: from the top, one job per site.

@@ -28,7 +28,7 @@ export function Pair({ children }: { children: ReactNode }) {
 /** What stands above a button and must be read with it: small, centred, a line of its own. */
 export function Beside({ children, danger }: { children: ReactNode; danger?: boolean }) {
   return (
-    <Text variant={danger ? 'callout' : 'caption'} tone={danger ? 'danger' : 'muted'} center role={danger ? 'alert' : undefined} style={{ width: '100%' }}>
+    <Text variant={danger ? 'small' : 'small'} tone={danger ? 'danger' : 'muted'} center role={danger ? 'alert' : undefined} style={{ width: '100%' }}>
       {children}
     </Text>
   )
@@ -37,7 +37,7 @@ export function Beside({ children, danger }: { children: ReactNode; danger?: boo
 /** A quiet sentence under the lead, centred like it. */
 export function Aside({ children }: { children: ReactNode }) {
   return (
-    <Text variant="callout" tone="muted" center>
+    <Text variant="small" tone="muted" center>
       {children}
     </Text>
   )
@@ -83,7 +83,7 @@ export function Option({ label, detail, icon, selected, onPress, multi, last }: 
       <View style={large ? { flex: 1 } : { display: 'contents' }}>
         <Text style={{ flex: large ? undefined : 1, fontWeight: '500' }}>{label}</Text>
         {detail ? (
-          <Text variant="micro" tone="faint" style={{ flexShrink: 1, textAlign: large ? 'left' : 'right' }}>
+          <Text variant="small" tone="faint" style={{ flexShrink: 1, textAlign: large ? 'left' : 'right' }}>
             {detail}
           </Text>
         ) : null}
@@ -105,11 +105,11 @@ export function Fact({ k, children }: { k: string; children: ReactNode }) {
   const { width, large } = useLayout()
   return (
     <View style={{ flexDirection: large ? 'column' : 'row', gap: large ? space.xs : space.md, paddingVertical: space.md + 2, borderTopWidth: 1, borderTopColor: c.line }}>
-      <Text variant="micro" tone="faint" style={large ? undefined : { width: width < 480 ? 92 : 120, lineHeight: 22 }}>
+      <Text variant="small" tone="faint" style={large ? undefined : { width: width < 480 ? 92 : 120, lineHeight: 22 }}>
         {k}
       </Text>
       <View style={{ flex: large ? undefined : 1, gap: space.xs }}>{typeof children === 'string' ? (
-          <Text variant="callout" style={fullLines}>
+          <Text variant="small" style={fullLines}>
             {children}
           </Text>
         ) : (

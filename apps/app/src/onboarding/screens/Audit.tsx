@@ -1,13 +1,12 @@
 import { useEffect } from 'react'
-import { ActivityIndicator, View } from 'react-native'
+import { View } from 'react-native'
 import { usePeopleSearch } from '../../api'
 import { useBilling } from '../../billing/useBilling'
 import { SiteProof } from '../../components/SiteProof'
-import { PlainWords, Text } from '../../components/Text'
-import { Notice, PulseDot } from '../../components/ui'
+import { Text } from '../../components/Text'
+import { Busy, Notice } from '../../components/ui'
 import { answersSaid } from '../../lib/case'
 import { haptics } from '../../lib/haptics'
-import { NATIVE } from '../../lib/platform'
 import { siteResult, sinceThen } from '../../lib/search-proof'
 import { useLayout, useTheme } from '../../theme/ThemeProvider'
 import { space } from '../../theme/tokens'
@@ -69,7 +68,7 @@ export function AuditScreen({ ctl, onAuditOnly, scanError }: { ctl: OnboardingCo
         ctl.auditOnly ? (
           <Cta label="Open the full report" onPress={onAuditOnly} />
         ) : noOffer ? (
-          <Cta label="Open my dashboard" onPress={onAuditOnly} />
+          <Cta label="Go to Home" onPress={onAuditOnly} />
         ) : (
           <Pair>
             <Cta label={hits ? 'Have Sepia remove them' : 'Set up removal'} onPress={ctl.next} />
@@ -86,7 +85,7 @@ export function AuditScreen({ ctl, onAuditOnly, scanError }: { ctl: OnboardingCo
       </Opening>
 
       {scanError ? <Notice tone="warn">{scanError}</Notice> : null}
-      {q.error && !d ? <Notice tone="warn">The results could not be loaded. You can carry on and look at them on your dashboard.</Notice> : null}
+      {q.error && !d ? <Notice tone="warn">The results could not be loaded. You can carry on and look at them on Home.</Notice> : null}
 
       {done && answersSaid(d.totals) ? <Text>{answersSaid(d.totals)}</Text> : null}
 
@@ -94,20 +93,16 @@ export function AuditScreen({ ctl, onAuditOnly, scanError }: { ctl: OnboardingCo
         <View style={{ gap: 2 }}>
           <Text variant="bodyStrong">{now.what}</Text>
           {now.why ? (
-            <Text variant="callout" tone="muted">
+            <Text variant="small" tone="muted">
               {now.why}
             </Text>
           ) : null}
         </View>
       ) : null}
 
-      <PlainWords.Provider value>
       <View accessibilityLiveRegion="polite" aria-live="polite" style={searched.length ? { borderBottomWidth: 1, borderBottomColor: c.line } : undefined}>
         {!d?.scan ? (
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: space.md, paddingVertical: space.md }} role="progressbar" accessibilityLabel="Starting the search">
-            {NATIVE ? <PulseDot /> : <ActivityIndicator color={c.brand} />}
-            <Text tone="muted">Starting the search…</Text>
-          </View>
+          <Busy label="Starting the search" />
         ) : null}
         {searched.map((s) => {
           const st = busy && running && s.status === 'pending' && !busy.has(s.siteId) ? { label: 'Waits its turn', tone: 'neutral' as const } : siteResult(s, who.dep ? who.first : null, running)
@@ -123,12 +118,12 @@ export function AuditScreen({ ctl, onAuditOnly, scanError }: { ctl: OnboardingCo
                     <Text tone={st.tone === 'neutral' ? 'muted' : 'ink'}>{st.label}</Text>
                   </View>
                   {people.map((p, i) => (
-                    <Text key={i} variant="callout" tone="muted" style={{ marginTop: 2 }}>
+                    <Text key={i} variant="small" tone="muted" style={{ marginTop: 2 }}>
                       {p}
                     </Text>
                   ))}
                   {since ? (
-                    <Text variant="caption" tone="muted" style={{ marginTop: 2 }}>
+                    <Text variant="small" tone="muted" style={{ marginTop: 2 }}>
                       {since}
                     </Text>
                   ) : null}
@@ -138,16 +133,15 @@ export function AuditScreen({ ctl, onAuditOnly, scanError }: { ctl: OnboardingCo
           )
         })}
       </View>
-      </PlainWords.Provider>
 
-      <Text variant="callout" tone="muted">
+      <Text variant="small" tone="muted">
         {ctl.auditOnly
           ? 'You do not have to wait: results keep arriving in the report. Nothing is sent to these sites but the search itself.'
           : done
             ? noOffer
-              ? 'Your dashboard has a screenshot of up to 3 listings per site.'
-              : 'Your dashboard has a screenshot of up to 3 listings per site. Removal also writes to the data brokers on the official registries, which do not show up in a search like this.'
-            : 'You do not have to wait: results keep arriving on your dashboard.'}
+              ? 'The report has a picture of up to 3 listings per site.'
+              : 'The report has a picture of up to 3 listings per site. Removal also writes to the data brokers on the official registries, which do not show up in a search like this.'
+            : 'You do not have to wait: results keep arriving on Home.'}
       </Text>
     </Step>
   )

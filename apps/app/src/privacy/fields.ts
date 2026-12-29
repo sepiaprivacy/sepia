@@ -21,7 +21,7 @@ export const AUDIT_FIELDS: Record<PersonalFieldId, FieldDisclosure> = {
   birthYear: audit('birthYear', { why: 'Listings show an age, so your birth year rules out people with the same name and another age.', usedFor: ['matching'], sentTo: [], sites: [], withoutIt: 'More listings are left for you to look at.', storage: FIELDS.relatives.storage }),
 }
 
-/** One field, or several shown as one group. `engines`: the search engines that may be asked here, once the person says yes. */
+/** One field, or several shown as one group. `engines`: the search engines that are asked about them. */
 export function disclosureFor(ids: PersonalFieldId | readonly PersonalFieldId[], auditOnly = false, engines: readonly string[] = []): FieldDisclosure {
   const of = (id: PersonalFieldId) => withSearchEngines((auditOnly ? AUDIT_FIELDS : FIELDS)[id], engines)
   if (typeof ids === 'string') return of(ids)

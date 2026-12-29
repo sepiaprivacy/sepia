@@ -9,7 +9,8 @@ How it is built is in [ARCHITECTURE.md](ARCHITECTURE.md#6e-people-search-sites-t
 
 1. A scan that is due opens a *round* and wakes the lead. It gets the case as text: facts, listings, sites, results, what is
    running, what code would do next. Facts and listings have short ids (F1, L2). It sees no name, place, age, address or page text.
-2. It hands out up to six jobs, each with a reason, and stops. A job does one thing: search a site, open a listing, ask a
+2. It plans the searches of the round, best first, in groups that each have a reason, hands out what else is worth doing, and stops. Code keeps the plan
+   and works through it, so forty sites take one call and not forty. The lead changes the plan when something is found. Six jobs at most wait or run at once. A job does one thing: search a site, open a listing, ask a
    search engine, ask the person, send a form, open a mailed link, look again, write a letter, hand a step to the person.
 3. Code checks each job before it is stored, and again before it acts. A refused job is written down, and the lead is told why.
 4. What a job finds is judged by code, at once. A second model run, the *checker*, reads a saved page without knowing what the
@@ -18,7 +19,7 @@ How it is built is in [ARCHITECTURE.md](ARCHITECTURE.md#6e-people-search-sites-t
    It is no sign against them either: when a listing they approved is looked at again, a city, age or phone we knew that is still on the page, unclear whose,
    keeps it theirs. It is taken for another person's only when nothing we knew is there any more, or a detail that is clearly the page's person's does not fit.
 5. What is worth a thought wakes the lead again: a listing, a new fact, a refusal, an answer, a day that has come. Sites that have
-   nobody of that name do not, one by one: such answers collect until few jobs are left. Steps that simply went well do not either. It follows
+   nobody of that name do not, one by one: the plan goes on, and the lead is asked when it runs out. Closed sites collect until one web query can name six of them. Steps that simply went well do not wake it either. It follows
    new facts, doubts weak ones and tries another way where one is closed.
 6. Before the person is asked about a listing, its own page is read once, where the site lets us: it often names a city or another name
    that leads to more listings. No more pages are read for this than there are questions to ask. Free audits leave it out.
@@ -36,7 +37,7 @@ Without a model (down, out of budget, or none set) code works through the same o
 | The lead | Code | The person |
 |---|---|---|
 | Which site, name, place or listing comes next | Which sites, names and facts may be used at all | Whether a listing is theirs |
-| The parts of a web query, by id | The text of the query, the engine, the pauses | Whether search engines may be asked |
+| The parts of a web query, by id | The text of the query, the engine, the pauses, the first query | Whether search engines are asked at all |
 | When to doubt, ask, wait, drop or finish | "This is you", "no result shown", "gone" | Everything on a card that is handed to them |
 | Which way to take a listing down | Consent, money, one visit per site, one send per try | Taking any of it back |
 
@@ -47,8 +48,11 @@ Without a model (down, out of budget, or none set) code works through the same o
 - An opt-out never makes an account, signs in or pays. The browser service refuses the addresses, the fields and the buttons for that.
 - A human check or a refusal ends the visit. Nobody clicks it, types into it or tries another browser. The site is left alone for the
   round. What is left is a search engine, a letter, or the person's own browser.
+- A site that wants an agreement, an email address, a payment card or an account first, or that sends the search on to another company, is closed for the
+  round too. Nobody accepts, gives or signs up for anything in the person's name, and no card asks the person to. It is named as what it is, to the lead
+  and to the person: it did not refuse, and it asked for no human check.
 - One visit at a time per site, over all customers. After the wait for a site, and right before a form, a link or a search query goes out,
-  the person's yes to the listing, their yes to search engines, a pause and the hold are read once more.
+  the person's yes to the listing, whether they turned search engines off, a pause and the hold are read once more.
 - A listing's page that turned us away is left alone for 30 days, whatever day its next look was planned for.
 - A relative is never another name of the person, whatever a page or the checker says. Another name counts only from a line that says
   "also known as" or the like.
@@ -90,9 +94,15 @@ All are in `.env.example`, with longer notes in [CONVENTIONS.md](CONVENTIONS.md)
 | `WEB_SEARCH` | `off` (default) or `on`. Read [deploy.md](deploy.md) first: the privacy policy has to name the engines |
 | `WEB_SEARCH_ENGINES`, `WEB_SEARCHES_PER_ROUND`, `WEB_SEARCH_GAP_SECONDS` | Which engines in which order, how many queries, and how far apart |
 
-Search engines are asked about a person only after that person said yes, on a card that names the engines. No answer is a no, however long
-ago the card went up. They can change it at any time under Settings, "Details for people-search sites", and a no stops what waits. When the yes comes after the round, a short one
-follows that asks the engines and repeats no site search. Until then the case goes on without them, as after a no.
+With `WEB_SEARCH=on`, search engines are asked about everybody with removal, until the person turns it off: one sentence in setup, the switch and what the
+engines see under Information, and a note in the record before the first query. No card asks and nothing waits for a yes. A no stops what waits, and one
+from before stays a no. When it is turned on again after the round, a short one follows that asks the engines and repeats no site search. The free audit asks none.
+
+**The order of a round.** The sites that answered most in the last 30 days come first. The first web query starts beside them, since engines are other hosts: the name, the
+city and the age on the open web, then the closed sites six at a time (FastPeopleSearch and Whitepages before the others), then earlier cities. Code starts
+the first query when the lead has not. Google's "too many" pauses it for half an hour; a human check or a flat no rests an engine for the round. A site
+that has a page for each city (`placeUrl`) is asked for the whole country once, and for each city by itself, unless it said that it has nobody of that name at all.
+Each has its own result, and a site that asks for a check or refuses on the page of one city keeps what it showed and is closed for the next. ThatsThem belongs to Spokeo and is not opened: the search of Spokeo stands for it (`coveredBy`).
 
 **Turning it on.** Put your own address in `INVESTIGATOR_ALLOW` with `PEOPLE_SEARCH_MODE=approve`, and read that case for some
 days. Then other accounts, then `INVESTIGATOR=on`. `INVESTIGATOR=off` turns it off again for everybody who is not in `INVESTIGATOR_ALLOW`: that list
@@ -134,7 +144,7 @@ yours with `pnpm trial --modes real:<id>` first, and read its reasons.
   with its result.
 - **As staff:** the admin panel says it in sentences where the question comes up ([admin.md](admin.md)): cases that run or are stuck, steps that wait for customers and what the rules refused
   under Customers, the cost of a case under Money, sites we do not know yet under Sites. Today names it only when cases are stuck. No personal data.
-- **In the log:** `lead woken` (jobs handed out, dropped, refused, cost), `case job done`, `round ended` with why:
+- **In the log:** `lead woken` (jobs handed out, searches still planned, jobs dropped and refused, cost), `case job done`, `round ended` with why:
 
 | `why` | The round ended because |
 |---|---|
@@ -207,6 +217,25 @@ pages that give orders. Then six that need a search engine, and four where somet
 | listings proven | Their listings that were found and settled, of those that are up | 90% or more with the lead |
 | shown to be gone | Of the listings that went away, those whose own page could be read saying so. A closed site keeps this below 100%: then the app says that it could not look | |
 | sure before asking | How often the rules alone were sure | |
+
+**A whole round.** Those cases have six sites. How the lead does with all of the catalog (how often it is woken, how many of its calls are refused, whether
+its money lasts) is measured on its own, with a stand-in for the browser that answers for every site about an invented person:
+
+```sh
+DATABASE_URL=... pnpm trial:round                      # a script that asks for every open site in one answer
+DATABASE_URL=... OPENROUTER_API_KEY=... ROUND_MODEL=openai/gpt-6.1-terra TRIAL_USD=0.5 pnpm trial:round   # a real model, about seven minutes
+```
+
+With `openai/gpt-6.1-terra` in December 2026, 43 sites, two workers and some twelve seconds a site, on the same invented answers:
+
+| | Every search handed out by itself (two rounds) | A plan (one round) |
+|---|---|---|
+| wakings | 34 and 35 | 16 |
+| calls refused | 472 and 488 | 14 |
+| cost of the lead, of the default `INVESTIGATOR_LEAD_USD` | 74% each | 23% |
+| minutes | 8.0 and 7.4 | 7.1 |
+
+Both found the same seven listings and asked every site. (ThatsThem was one of the 43. It is no longer opened, so a round has 41 sites now.) Real sites take longer, so a lead that is woken for each site is woken more often there than here.
 
 **What it does not show.** With the script as the lead it is no measure of how well a real model chooses or writes its reasons, and one run of a
 real model is not one either: run it several times. The sites

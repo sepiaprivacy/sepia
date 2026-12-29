@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import os
 from contextlib import asynccontextmanager
 from urllib.parse import urlparse
 
@@ -17,6 +18,10 @@ from .models import CheckRequest, CheckResult, FillRequest, FillResult, PageRequ
 
 logging.basicConfig(level=logging.INFO, format='%(asctime)s %(levelname)s %(name)s %(message)s')
 log = logging.getLogger('sepia.browser')
+# Browser Use sets its own level only where nobody has set up logging before it, and the line above has. At INFO it writes the whole task and
+# every typed value: the person's name and home. The client below it writes the signed address of the cloud browser. So their level is set here.
+for _name in ('browser_use', 'bubus', 'cdp_use'):
+	logging.getLogger(_name).setLevel({'debug': logging.DEBUG, 'info': logging.INFO}.get(os.environ.get('BROWSER_USE_LOGGING_LEVEL', '').strip().lower(), logging.WARNING))
 
 
 def create_app(settings: Settings | None = None, runner: Runner | None = None, search_runner: SearchRunner | None = None) -> FastAPI:

@@ -1,17 +1,10 @@
-import { createContext, useContext, type ComponentRef, type ReactNode, type Ref } from 'react'
-import { Dimensions, StyleSheet, Text as RNText, type TextProps, type TextStyle } from 'react-native'
+import type { ComponentRef, ReactNode, Ref } from 'react'
+import { StyleSheet, Text as RNText, useWindowDimensions, type TextProps, type TextStyle } from 'react-native'
 import { NATIVE } from '../lib/platform'
-import { spoken } from '../lib/speak'
 import { useTheme } from '../theme/ThemeProvider'
-import { faceOf, familyFor, KEEPS_WORDS, maxTextScale, MONO_VARIANTS, type, uncutLine, wordScale, type TypeVariant } from '../theme/tokens'
+import { breakpoints, faceOf, familyFor, KEEPS_WORDS, maxTextScale, MONO_VARIANTS, NARROW_TYPE, type, uncutLine, WIDE_TYPE, wordScale, type TypeVariant } from '../theme/tokens'
 
 export type Tone = 'ink' | 'muted' | 'faint' | 'accent' | 'brand' | 'danger' | 'warn' | 'inverse'
-
-/**
- * Set around a page that answers in sentences: labels and buttons are then words like the rest, not mono capitals. Every
- * shared part follows it, because they all draw their labels as `micro`.
- */
-export const PlainWords = createContext(false)
 
 export interface AppTextProps extends TextProps {
   ref?: Ref<ComponentRef<typeof RNText>>
@@ -29,25 +22,24 @@ export interface AppTextProps extends TextProps {
  * Text from the type scale. Scales with the OS text size (capped where layouts are tight). Weights map to the bundled
  * font files (one family per weight), so a `fontWeight` in `style` picks the right Geist file instead of a faux bold.
  */
-export function Text({ variant: asked = 'body', tone = 'ink', color, center, mono, style, maxFontSizeMultiplier, ...rest }: AppTextProps) {
+export function Text({ variant = 'body', tone = 'ink', color, center, mono, style, maxFontSizeMultiplier, ...rest }: AppTextProps) {
   const { c } = useTheme()
-  const variant = useContext(PlainWords) && asked === 'micro' ? 'caption' : asked
+  const { width } = useWindowDimensions()
   const toneColor = { ink: c.ink, muted: c.muted, faint: c.faint, accent: c.accent, brand: c.brand, danger: c.danger, warn: c.warn, inverse: c.accentInk }[tone]
-  const isHeading = variant === 'display' || variant === 'title' || variant === 'headline'
+  const isHeading = variant === 'answer' || variant === 'title' || variant === 'heading'
+  const base = { ...type[variant], ...(width >= breakpoints.wide ? WIDE_TYPE[variant] : width <= 360 ? NARROW_TYPE[variant] : null) }
   const flat = (StyleSheet.flatten(style) ?? {}) as TextStyle
-  const weight = flat.fontWeight ?? type[variant].fontWeight
-  const fontFamily = faceOf(familyFor(weight, mono ?? MONO_VARIANTS.has(variant)), !NATIVE)
-  const uncut = !NATIVE ? null : { lineHeight: uncutLine(flat.fontSize ?? type[variant].fontSize, flat.lineHeight ?? type[variant].lineHeight) }
-  // Drawn in capitals, spoken as words (lib/speak.ts).
-  const label = NATIVE && variant === 'micro' && !rest.accessibilityLabel ? plain(rest.children) : null
-  const cap = maxFontSizeMultiplier ?? (variant === 'figure' ? 1.2 : variant === 'display' || variant === 'number' ? 1.6 : NATIVE && variant === 'title' ? 1.8 : maxTextScale)
+  const size = flat.fontSize ?? base.fontSize
+  const isMono = mono ?? MONO_VARIANTS.has(variant)
+  const fontFamily = faceOf(familyFor(flat.fontWeight ?? base.fontWeight, isMono), !NATIVE)
+  const uncut = !NATIVE ? null : { lineHeight: uncutLine(size, flat.lineHeight ?? base.lineHeight) }
+  const cap = maxFontSizeMultiplier ?? (variant === 'answer' || variant === 'number' ? 1.6 : NATIVE && variant === 'title' ? 1.8 : maxTextScale)
   const words = NATIVE && KEEPS_WORDS.has(variant) ? plain(rest.children) : null
   return (
     <RNText
-      accessibilityLabel={label ? spoken(label) : undefined}
       role={isHeading ? 'heading' : undefined}
-      maxFontSizeMultiplier={words && cap ? wordScale(words, flat.fontSize ?? type[variant].fontSize, cap, Dimensions.get('window').width, mono ?? MONO_VARIANTS.has(variant)) : cap}
-      style={[type[variant], { color: color ?? toneColor }, center && { textAlign: 'center' }, style, { fontFamily, fontWeight: 'normal' }, uncut]}
+      maxFontSizeMultiplier={words && cap ? wordScale(words, size, cap, width, isMono) : cap}
+      style={[base, { color: color ?? toneColor }, center && { textAlign: 'center' }, style, { fontFamily, fontWeight: 'normal' }, uncut]}
       {...rest}
     />
   )

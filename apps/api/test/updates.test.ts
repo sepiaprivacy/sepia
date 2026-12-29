@@ -143,7 +143,7 @@ describe.skipIf(!DATABASE_URL)('updates', { timeout: 60_000 }, () => {
     expect(await run(p, t + HOUR + 600_000, t + 2 * HOUR, morning(0))).toEqual(['Your audit is ready'])
     const audit = inbox(p).at(-1)!
     expect(audit.text).toMatch(/1 {2}page looks like you\n +1 {2}page might be you, or somebody with the same name\n +2 {2}sites searched\n\nTell us which are yours\. Nothing has been sent to anybody yet\./)
-    expect(audit.text).toContain('1 site did not let us search.')
+    expect(audit.text).toContain('1 site did not let us look: it refused. The report names it.')
 
     for (const ref of p.refs.slice(0, 20)) await letter(p, ref, DAY_ONE)
     clock = DAY_ONE + 1000
@@ -888,10 +888,12 @@ describe.skipIf(!DATABASE_URL)('updates', { timeout: 60_000 }, () => {
     const sent = h.mail.outbox.filter((m) => m.stream === 'updates')
     expect(sent.length).toBeGreaterThan(40)
     const names = new RegExp(list.map((b) => b.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|'))
+    // Ids and signed links are random: one can hold "1980" by chance. Only those are taken out before looking.
+    const said = (t: string) => t.replace(/msg_[0-9a-f]{32}/g, 'msg_').replace(/token=[\w.-]+/g, 'token=')
     for (const m of sent) {
       expect(m.subject).not.toMatch(PRIVATE)
-      expect(m.text).not.toMatch(PRIVATE)
-      expect(m.html ?? '').not.toMatch(PRIVATE)
+      expect(said(m.text)).not.toMatch(PRIVATE)
+      expect(said(m.html ?? '')).not.toMatch(PRIVATE)
       expect(m.text).not.toMatch(names)
       expect(m.subject.length).toBeLessThan(60)
       expect(m.from).toContain('no-reply@')
@@ -940,7 +942,7 @@ describe.skipIf(!DATABASE_URL)('updates', { timeout: 60_000 }, () => {
     // A first visit does not say "since last week" to somebody who signed up today.
     expect(v.recent.since).toBe((await h.deps.store.getCustomer(p.id))!.createdAt)
     // Seen: what is new is counted from now.
-    expect((await h.callAs(p.token, 'POST', '/api/progress/seen')).json).toEqual({ ok: true })
+    expect((await h.callAs(p.token, 'POST', '/api/progress/seen')).json).toMatchObject({ ok: true })
     expect((await h.callAs<ProgressView>(p.token, 'GET', '/api/progress')).json.recent.lines).toEqual([])
   })
 

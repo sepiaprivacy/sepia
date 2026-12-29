@@ -1,13 +1,12 @@
-import type { Group } from '@sepia/contracts'
 import { color as brand, radius as brandRadius } from '@sepia/brand'
 
 /**
  * Colour tokens, from @sepia/brand: the marketing site's paper and ink, one muted sepia accent. Light (paper) is the
  * default; dark mode is the site's ink panels. Every text/background pair used meets WCAG AA (4.5:1) in both schemes.
  *
- * `accent` is the primary action: an ink button on paper, a paper button on ink, like the site's buttons. Green and red
- * exist only as status colours (`group`, `danger`), never as actions. `brand` (sepia) is for small emphasis: dots,
- * labels, links, selection.
+ * `accent` is the primary action: an ink button on paper, a paper button on ink, like the site's buttons. Red
+ * exists only for a failed action (`danger`). There is no green. `brand` (sepia) is for small emphasis: the caret,
+ * a line under or through a name, the focus ring, selection.
  */
 export interface Palette {
   scheme: 'light' | 'dark'
@@ -36,7 +35,14 @@ export interface Palette {
   /** Something to look at. The accent again: there is one. */
   warn: string
   overlay: string
-  group: Record<Group, string>
+  /** The second material: ink, where the proof lies. */
+  panel: string
+  /** Paper laid on it: a letter, a page. It stays paper in the dark. */
+  sheet: string
+  /** The edge of what lies under the first sheet. */
+  sheetUnder: string
+  /** Behind the words of a proof we rely on. The words on it are always ink. */
+  mark: string
 }
 
 export const light: Palette = {
@@ -59,18 +65,10 @@ export const light: Palette = {
   dangerSoft: '#EEDDD6',
   warn: brand.sepia,
   overlay: 'rgba(31,27,24,0.45)',
-  // Status dots and the progress bar. One accent, so what is under way is a step of ink (as in the site's dashboard
-  // drawing); green, sepia and red are kept for what the person should notice. Every step is 3:1 or more on paper.
-  group: {
-    removed: brand.success,
-    waiting: '#6E665F',
-    queued: '#8F8780',
-    working: '#4F4741',
-    needs_you: brand.sepia,
-    stuck: brand.alert,
-    closed: '#7D756E',
-    off: '#8F8780',
-  },
+  panel: brand.ink,
+  sheet: brand.paper,
+  sheetUnder: brand.paper3,
+  mark: '#DDC9B6',
 }
 
 /**
@@ -97,28 +95,36 @@ export const dark: Palette = {
   dangerSoft: '#3D2620',
   warn: brand.sepiaOnInk,
   overlay: 'rgba(0,0,0,0.6)',
-  group: {
-    removed: '#7DBF9C',
-    waiting: '#A39D95',
-    queued: '#7F7871',
-    working: '#D0CAC0',
-    needs_you: brand.sepiaOnInk,
-    stuck: '#E8907E',
-    closed: '#928B84',
-    off: '#7F7871',
-  },
+  panel: brand.ink2,
+  sheet: brand.paper2,
+  sheetUnder: '#B2AEA7',
+  mark: '#DDC9B6',
 }
 
 /** Onboarding's confrontation screens sit on an ink panel, whatever the system scheme. */
 export const night: Palette = dark
 
+/** What is drawn on the panel of a page in this palette, and on a sheet that lies there. */
+const onPanel = { light: { ...dark, bg: light.panel, panel: light.panel, sheet: light.sheet, sheetUnder: light.sheetUnder }, dark: { ...dark, bg: dark.panel, surface: brand.ink3, line: 'rgba(241,238,231,0.18)' } } satisfies Record<string, Palette>
+export const panelOf = (c: Palette): Palette => onPanel[c.scheme]
+const onSheet = new Map<string, Palette>()
+export function sheetOf(c: Palette): Palette {
+  const known = onSheet.get(c.sheet)
+  if (known) return known
+  const made = { ...light, bg: c.sheet, surface: c.sheet, sunken: c.sheet === light.sheet ? brand.paper2 : brand.paper3 }
+  onSheet.set(c.sheet, made)
+  return made
+}
+
 export const space = { xxs: 2, xs: 4, sm: 8, md: 12, lg: 16, xl: 24, xxl: 32, xxxl: 48 } as const
+/** From the edge of the screen to the words: a phone, a wide screen, and the least on one. */
+export const margin = { phone: 20, wide: 64, least: 32 } as const
 /** Small, square-ish corners, as on the site: 4 for buttons, 6 for inputs, 8 for cards. */
 export const radius = brandRadius
 
 /**
  * Font families, bundled with the app (assets/fonts, loaded by expo-font; no network). Geist for text and headlines,
- * Geist Mono for small uppercase labels, buttons and data. One file per weight, so `fontWeight` is resolved to a family
+ * Geist Mono for letters and web addresses. One file per weight, so `fontWeight` is resolved to a family
  * by <Text>.
  */
 export const fonts = {
@@ -129,26 +135,42 @@ export const fonts = {
   monoMedium: 'GeistMono-Medium',
 } as const
 
-/** Type scale, after the site: headings in Geist 500 with tight tracking, labels in Geist Mono caps. */
+/**
+ * The type scale: Geist in one size for each job, and Geist Mono for letters and web addresses only. Nothing is set in capitals.
+ * `wide` holds what is larger beside a panel (WIDE_TYPE), `small` what is smaller on the narrowest phones (NARROW_TYPE).
+ */
 export const type = {
-  /** The one figure a page is about, set large as on the site. */
-  figure: { fontSize: 104, lineHeight: 104, fontWeight: '500' as const, letterSpacing: -5, fontVariant: ['tabular-nums' as const] },
-  display: { fontSize: 36, lineHeight: 40, fontWeight: '500' as const, letterSpacing: -1 },
-  title: { fontSize: 28, lineHeight: 32, fontWeight: '500' as const, letterSpacing: -0.7 },
-  headline: { fontSize: 19, lineHeight: 24, fontWeight: '500' as const, letterSpacing: -0.2 },
+  /** A figure on the page of prices. */
+  number: { fontSize: 30, lineHeight: 34, fontWeight: '500' as const, letterSpacing: -0.6, fontVariant: ['tabular-nums' as const] },
+  /** The sentence Home opens with. */
+  answer: { fontSize: 35, lineHeight: 38, fontWeight: '500' as const, letterSpacing: -1.05 },
+  /** The sentence of every other page. */
+  title: { fontSize: 33, lineHeight: 36, fontWeight: '500' as const, letterSpacing: -0.92 },
+  lead: { fontSize: 19, lineHeight: 29, fontWeight: '400' as const, letterSpacing: -0.23 },
+  heading: { fontSize: 19, lineHeight: 25, fontWeight: '500' as const, letterSpacing: -0.23 },
+  /** The first line of a row. */
+  item: { fontSize: 17, lineHeight: 23, fontWeight: '400' as const },
   body: { fontSize: 16, lineHeight: 24, fontWeight: '400' as const },
   bodyStrong: { fontSize: 16, lineHeight: 24, fontWeight: '500' as const },
-  callout: { fontSize: 15, lineHeight: 22, fontWeight: '400' as const },
-  caption: { fontSize: 13, lineHeight: 19, fontWeight: '400' as const },
-  micro: { fontSize: 12, lineHeight: 16, fontWeight: '400' as const, letterSpacing: 0.12, textTransform: 'uppercase' as const },
-  number: { fontSize: 30, lineHeight: 34, fontWeight: '500' as const, letterSpacing: -0.6, fontVariant: ['tabular-nums' as const] },
-  mono: { fontSize: 13, lineHeight: 19, fontWeight: '400' as const },
+  small: { fontSize: 15, lineHeight: 22, fontWeight: '400' as const },
+  mono: { fontSize: 13, lineHeight: 20, fontWeight: '400' as const },
 } as const
+
+/** On a wide screen. */
+export const WIDE_TYPE: Partial<Record<keyof typeof type, { fontSize: number; lineHeight: number; letterSpacing?: number }>> = {
+  answer: { fontSize: 64, lineHeight: 65, letterSpacing: -2.4 },
+  title: { fontSize: 46, lineHeight: 48, letterSpacing: -1.45 },
+  lead: { fontSize: 22, lineHeight: 34, letterSpacing: -0.26 },
+  heading: { fontSize: 21, lineHeight: 27, letterSpacing: -0.25 },
+  body: { fontSize: 17, lineHeight: 26 },
+}
+/** On a phone 360 wide or less. */
+export const NARROW_TYPE: typeof WIDE_TYPE = { answer: { fontSize: 32, lineHeight: 35, letterSpacing: -0.96 }, title: { fontSize: 30, lineHeight: 33, letterSpacing: -0.84 } }
 
 export type TypeVariant = keyof typeof type
 
 /** Variants set in Geist Mono. */
-export const MONO_VARIANTS: ReadonlySet<TypeVariant> = new Set(['micro', 'mono'])
+export const MONO_VARIANTS: ReadonlySet<TypeVariant> = new Set(['mono'])
 
 /** Pick the bundled family for a weight: Geist, or Geist Mono. Geist stops at SemiBold; heavier weights use it. */
 export function familyFor(weight: string | number | undefined, mono = false): string {
@@ -167,7 +189,7 @@ export const faceOf = (family: string, web: boolean): string => (web ? `"${famil
 /** How far text follows the system's text size: past this a word no longer fits on a small phone. */
 export const maxTextScale = 2.2
 /** Words set by themselves: a name, a question, a label. A long word in a paragraph may break; in one of these it reads as a fault. */
-export const KEEPS_WORDS: ReadonlySet<TypeVariant> = new Set(['title', 'headline', 'bodyStrong', 'micro'])
+export const KEEPS_WORDS: ReadonlySet<TypeVariant> = new Set(['answer', 'title', 'heading', 'item', 'bodyStrong'])
 /**
  * How far such a text may follow the system's size, so that its longest word still fits on a line of a phone this wide: a
  * site called "menstoppingviolence.org" does not at twice the size. Never below 22 points: somebody who needs large text can
@@ -184,12 +206,10 @@ export const LARGE_TEXT = 1.5
 
 /** Breakpoints for web and tablets. */
 export const breakpoints = { wide: 900, xwide: 1200 } as const
-export const maxContentWidth = 1120
-export const maxColumnWidth = 560
-/** Pages made of sections: a heading column and a text column beside it on wide screens. */
-export const maxSectionWidth = 920
-/** One column of text: a letter, a question. */
+/** One column of text on the pages outside the app: prices, a question. */
 export const maxReadingWidth = 680
+/** The page of prices. */
+export const maxContentWidth = 1120
 
 /**
  * The line height a phone needs so that it cuts nothing off. iOS and Android draw only inside a line, and set Geist's

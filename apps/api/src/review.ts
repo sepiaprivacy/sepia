@@ -179,6 +179,9 @@ export const MAY_CHANGE: readonly RegExp[] = [
   /^DELETE \/api\/account$/,
   /^POST \/api\/account\/sessions\/revoke$/,
   /^POST \/api\/agent\/(pause|resume)$/,
+  // Reading who has had an item is a POST so that its id stands in no log.
+  /^POST \/api\/asks\/(answer|dismiss|recall)$/,
+  /^POST \/api\/information\/trail$/,
   /^POST \/api\/authorization\/(preview|revoke)$/,
   /^POST \/api\/billing\/sync$/,
   /^POST \/api\/complaints\/[^/]+\/filed$/,

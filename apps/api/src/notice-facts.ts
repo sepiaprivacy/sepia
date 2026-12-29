@@ -10,7 +10,7 @@
 // - A page is gone only with proof on file: the event that is written when its page was read and no longer showed the
 //   person. A listing that was settled without that (its site was switched off) is neither up nor gone, and not counted.
 
-import type { PageMarks, ProgressStanding, Task, UpdateLine } from '@sepia/contracts'
+import { stillInTime, wantsFirst, type PageMarks, type ProgressStanding, type Task, type UpdateLine } from '@sepia/contracts'
 import { STUCK_FOR_GOOD, type ReplyKind } from '@sepia/core'
 import { isHidden, type ListingRecord, type ProgressRecord, type ToldOfProfile } from '@sepia/db'
 import { addDays, localTime } from './time-zone.ts'
@@ -265,7 +265,7 @@ export function newsLines(n: News, who: 'you' | 'them', detail = false): UpdateL
 }
 
 /** Open requests whose first date has not come yet. */
-export const inTime = (s: ProgressStanding): number => s.waiting + s.overdue - s.passed
+export const inTime = stillInTime
 
 /** Companies that let the date pass, and what they have from us since. `next`: is a letter to the rest really coming? */
 export function passedLine(s: ProgressStanding, next: boolean): UpdateLine[] {
@@ -308,16 +308,24 @@ export function answerDates(f: Facts, now: number, tz: string): { day: string; c
 export const dueWithin = (dates: readonly { day: string; count: number }[], today: string, days: number): number => dates.filter((d) => d.day <= addDays(today, days)).reduce((n, d) => n + d.count, 0)
 
 const SEARCHED = new Set(['found', 'none'])
-const TURNED_AWAY = new Set(['blocked', 'captcha_failed'])
 /**
- * Sites looked at in a window or in one scan. A site that turned us away (a human check, a block) was not searched, and
- * is said apart; so is one that was opened and could not be read (`unread`).
+ * Sites looked at in a window or in one scan. One that did not let us look was not searched, and is said apart by what it did: it asked for a
+ * human check, wants something first (an agreement, an email address, a card, an account), or refused. So is one that was opened and could
+ * not be read (`unread`). The newest search of a site counts.
  */
-export function sitesSeen(f: Facts, which: (r: ProgressRecord['sites'][number]) => boolean): { searched: number; turnedAway: number; unread: number } {
+export interface SitesSeen {
+  searched: number
+  humanCheck: number
+  wantsFirst: number
+  refused: number
+  unread: number
+}
+export function sitesSeen(f: Facts, which: (r: ProgressRecord['sites'][number]) => boolean): SitesSeen {
   const rows = f.record.sites.filter(which)
   const ok = new Set(rows.filter((r) => SEARCHED.has(r.outcome)).map((r) => r.siteId))
-  const away = new Set(rows.filter((r) => TURNED_AWAY.has(r.outcome) && !ok.has(r.siteId)).map((r) => r.siteId))
-  return { searched: ok.size, turnedAway: away.size, unread: distinct(rows.filter((r) => r.outcome === 'failed' && !ok.has(r.siteId) && !away.has(r.siteId)).map((r) => r.siteId)) }
+  const shut = new Map(rows.filter((r) => (r.outcome === 'captcha_failed' || r.outcome === 'blocked') && !ok.has(r.siteId)).map((r) => [r.siteId, r.outcome === 'captcha_failed' ? 'humanCheck' : wantsFirst(r) ? 'wantsFirst' : 'refused']))
+  const by = (how: string) => [...shut.values()].filter((x) => x === how).length
+  return { searched: ok.size, humanCheck: by('humanCheck'), wantsFirst: by('wantsFirst'), refused: by('refused'), unread: distinct(rows.filter((r) => r.outcome === 'failed' && !ok.has(r.siteId) && !shut.has(r.siteId)).map((r) => r.siteId)) }
 }
 
 /** Cards the person has to answer. Approving the first letters is part of setup and is never written about. */

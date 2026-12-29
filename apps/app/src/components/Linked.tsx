@@ -25,7 +25,7 @@ export function useOpenLink() {
     const ok = await confirm({
       title: opts.caution ? 'This link is not verified' : 'Open this page?',
       message: opts.caution
-        ? `It leads to ${hostOf(url)}. The message it came from did not pass the sender check, so it may not be from a broker at all. Open it only if you are sure.`
+        ? `It leads to ${hostOf(url)}. The message it came from did not pass the sender check, so it may not be from a company at all. Open it only if you are sure.`
         : `It opens ${hostOf(url)} in your browser, outside Sepia.`,
       confirmLabel: 'Open',
       destructive: !!opts.caution,
@@ -40,12 +40,12 @@ export function useOpenLink() {
  * Text from a letter, a reply or a card, with its web addresses made tappable. Selectable, so an address can be
  * copied too. The app never opens a link by itself.
  */
-export function Linked({ text, variant = 'callout', tone, caution, numberOfLines }: { text: string; variant?: TypeVariant; tone?: 'ink' | 'muted' | 'faint'; caution?: boolean; numberOfLines?: number }) {
+export function Linked({ text, variant = 'small', tone, caution, numberOfLines }: { text: string; variant?: TypeVariant; tone?: 'ink' | 'muted' | 'faint'; caution?: boolean; numberOfLines?: number }) {
   const { c } = useTheme()
   const open = useOpenLink()
   const parts = splitLinks(text)
   return (
-    <Text variant={variant} tone={tone} selectable numberOfLines={numberOfLines} style={{ lineHeight: variant === 'callout' ? 22 : undefined }}>
+    <Text variant={variant} tone={tone} selectable numberOfLines={numberOfLines} style={{ lineHeight: variant === 'small' ? 22 : undefined }}>
       {parts.map((part, i) =>
         i % 2 === 1 ? (
           <Text key={i} variant={variant} color={c.brand} role="link" accessibilityLabel={`Link to ${hostOf(part)}`} onPress={() => void open(part, { caution })} style={{ textDecorationLine: 'underline' }}>
@@ -62,5 +62,5 @@ export function Linked({ text, variant = 'callout', tone, caution, numberOfLines
 /** A line that opens a page outside Sepia (a broker's form, a site's opt-out page, a regulator), and says which. */
 export function LinkRow({ label, url, caution, last }: { label: string; url: string; caution?: boolean; last?: boolean }) {
   const open = useOpenLink()
-  return <Row label={label} value={hostOf(url)} accessibilityLabel={`${label}. Opens ${hostOf(url)}`} onPress={() => void open(url, { caution })} last={last} />
+  return <Row label={label} value={hostOf(url)} accessibilityLabel={`${label}. Opens ${hostOf(url)}`} onPress={() => void open(url, { caution })} />
 }

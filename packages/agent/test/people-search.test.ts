@@ -102,9 +102,16 @@ describe('people-search helpers', () => {
     expect(byCity.map((v) => v.label)).toEqual(['Mary Jones in Austin, TX', 'Mary Quillfeather in Austin, TX', 'Molly Jones in Austin, TX', 'Mary Jones in Columbus, OH'])
     expect(byCity[3]!.url).toBe('https://www.searchpeoplefree.com/find/mary-jones/oh/columbus')
     expect(searchVariants(getSite('searchpeoplefree')!, person, hints, 1).map((v) => v.label)).toEqual(['Mary Jones in Austin, TX', 'Mary Quillfeather in Austin, TX'])
-    // Spokeo's search takes a name only: an old city would be the same search again.
-    expect(searchVariants(getSite('spokeo')!, person, hints, 6).map((v) => v.label)).toEqual(['Mary Jones', 'Mary Quillfeather', 'Molly Jones'])
-    expect(searchVariants(getSite('spokeo')!, person, {}, 3)).toHaveLength(1)
+    // Spokeo lists the whole country for a name, once, and has a page for each city. The cities of the other names come last.
+    const spokeo = searchVariants(getSite('spokeo')!, person, hints, 6)
+    expect(spokeo.map((v) => v.label)).toEqual(['Mary Jones', 'Mary Jones in Austin, TX', 'Mary Quillfeather', 'Molly Jones', 'Mary Jones in Columbus, OH', 'Mary Jones in Dayton, OH', 'Mary Quillfeather in Austin, TX', 'Molly Jones in Austin, TX'])
+    expect(spokeo.map((v) => v.narrower ?? null)).toEqual([null, 'Mary Jones', null, null, 'Mary Jones', 'Mary Jones', 'Mary Quillfeather', 'Molly Jones'])
+    // Where the first search asked for the city as well, the two are told apart.
+    expect(searchVariants(getSite('nationalpublicdata')!, person, {}, 3).map((v) => [v.label, v.narrower ?? null])).toEqual([['Mary Jones in Austin, TX', null], ['Mary Jones in Austin, TX (the page for that city)', 'Mary Jones in Austin, TX']])
+    expect(spokeo[1]!.url).toBe('https://www.spokeo.com/Mary-Jones/Texas/Austin')
+    expect(searchVariants(getSite('spokeo')!, { legalName: 'Mary Jones' }, {}, 3).map((v) => v.url)).toEqual(['https://www.spokeo.com/Mary-Jones'])
+    // MyLife takes a name only: an old city would be the same search again.
+    expect(searchVariants(getSite('mylife')!, person, hints, 6).map((v) => v.label)).toEqual(['Mary Jones', 'Mary Quillfeather', 'Molly Jones'])
     expect(searchVariants(getSite('nuwber')!, person, hints)).toEqual([])
     // A surname that can be read two ways is searched both ways, the likelier one first.
     const twoWays = searchVariants(getSite('spokeo')!, { legalName: 'Minh Van Nguyen' }, {}, 3)

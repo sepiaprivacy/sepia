@@ -183,6 +183,20 @@
       "when": 1798481445561,
       "tag": "0025_playbook_waiting",
       "breakpoints": true
+    },
+    {
+      "idx": 26,
+      "version": "7",
+      "when": 1798513239487,
+      "tag": "0026_signed_in",
+      "breakpoints": true
+    },
+    {
+      "idx": 27,
+      "version": "7",
+      "when": 1798541443775,
+      "tag": "0027_result_why",
+      "breakpoints": true
     }
   ]
 }

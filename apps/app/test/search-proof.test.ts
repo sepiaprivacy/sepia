@@ -2,7 +2,7 @@
 
 import { describe, expect, it } from 'vitest'
 import type { PeopleSearchAttempt } from '@sepia/contracts'
-import { byScan, checkFacts, deciding, hasProof, proofFacts, sinceThen, siteResult } from '../src/lib/search-proof'
+import { byScan, deciding, hasProof, proofFacts, sinceThen, siteResult } from '../src/lib/search-proof'
 
 const attempt = (over: Partial<PeopleSearchAttempt> = {}): PeopleSearchAttempt => ({
   id: 'a1',
@@ -30,12 +30,21 @@ describe('the result of a site', () => {
   it('names what happened, one thing at a time', () => {
     const label = (status: 'error' | 'not_found' | 'possible', outcome?: PeopleSearchAttempt['outcome'] | null, name: string | null = null) => siteResult({ status, outcome }, name).label
     expect(label('error', 'captcha_failed')).toBe('Asked for a human check')
-    expect(label('error', 'blocked')).toBe('Turned us away')
+    expect(label('error', 'blocked')).toBe('Refused to let us look')
     expect(label('error', 'failed')).toBe('Could not be read')
     expect(label('not_found', 'none')).toBe('No match shown')
     expect(label('possible', 'found', 'Rosa')).toBe('May be Rosa')
     // It showed people, and none of them is clearly this one: that is not "no match shown".
     expect(label('not_found', 'found')).toBe('None clearly you')
+  })
+  it('a site that wants something first is not said to have refused, in any place', () => {
+    const wants = { status: 'error', outcome: 'blocked', wants: 'wants_email' } as const
+    expect(siteResult(wants, null).label).toBe('Wants an email address')
+    expect(sinceThen({ ...wants, status: 'found', listings: [] })).toMatch(/^Latest search: wants an email address\./)
+    expect(sinceThen({ status: 'not_found', outcome: 'none', searchedAt: 1, latest: { outcome: 'blocked', at: 2, ours: false, wants: 'left_site' } })).toMatch(/: sends you to another company\./)
+    const a = attempt({ outcome: 'blocked', why: 'wants_agreement' })
+    expect([fact(a, 'Result'), fact(a, 'Why')]).toEqual(['Wants an agreement.', 'The site wants a legal agreement accepted before it shows anything. Sepia does not accept one for you.'])
+    expect(fact(attempt({ outcome: 'blocked', why: 'http_status' }), 'Result')).toBe('Refused to let us look.')
   })
   it('does not guess for an older API, which sends no outcome', () => {
     expect(siteResult({ status: 'error' }, null).label).toBe('No answer')
@@ -97,11 +106,6 @@ describe('the proof of a search', () => {
   })
   it('keeps the searches of two scans apart', () => {
     expect(byScan([attempt({ scanId: 's1' }), attempt({ scanId: 's2' }), attempt({ scanId: 's2' })]).map((g) => g.length)).toEqual([1, 2])
-  })
-  it('shows what a look at the listing’s own page rests on', () => {
-    const check = { verdict: 'gone' as const, startedAt: 1, finishedAt: 2, finalUrl: 'https://people.example.com/p/1', answer: 'This record is no longer available.', screenshotUrl: null, screenshotSha256: null }
-    expect(checkFacts(check).map((f) => f.v).join(' ')).toMatch(/^Gone\..*“This record is no longer available\.”$/)
-    expect(checkFacts({ ...check, verdict: 'unreadable', finalUrl: null, answer: null })[0]!.v).toMatch(/^Not proven/)
   })
   it('does not blame the site for our own outage, or take another site’s page for its answer', () => {
     expect(fact(attempt({ outcome: 'failed', ours: true }), 'Result')).toMatch(/says nothing about the site/)

@@ -131,6 +131,10 @@ PEOPLE_CHECK = _people_page('<h1>people.example</h1>'
 	'<p>Verify you are human by completing the action below.</p><p>people.example needs to review the security of your connection before proceeding.</p>')
 PEOPLE_RESULTS_WIDGET = PEOPLE_RESULTS.replace('</body>', '<div class="g-recaptcha" style="width:304px;height:78px"></div></body>')
 PEOPLE_REFUSED = _people_page('<h1>Access denied</h1><p>Contact the site owner.</p>')
+# A box over the search that wants terms accepted first, as a button and as a box to tick.
+PEOPLE_AGREE = _people_page('<div role="dialog"><h2>Private search</h2><p>I use this service for my own purposes and not for a third party.</p><p>I accept the Terms of Use.</p>'
+	'<label><input type="checkbox" id="tick" onclick="location.href=\'/people/results?name=Jane%20Public\'"> I certify that I follow the FCRA</label>'
+	'<button type="button" onclick="location.href=\'/people/results?name=Jane%20Public\'">I Accept</button></div>')
 PEOPLE_EMPTY = _people_page('<h1>Acme People</h1><p>Search millions of records.</p>')
 
 # "No results", and people of that name all the same: in other states, with a bare age, on buttons.
@@ -254,7 +258,7 @@ PAGES = {
 	'/confirm': CONFIRM, '/confirm-button': CONFIRM_BUTTON, '/confirm-expired': CONFIRM_EXPIRED, '/confirm-expired-thanks': CONFIRM_EXPIRED_THANKS,
 	'/frame-inner': FRAME_INNER,
 	'/challenge': CHALLENGE, '/challenge-stuck': CHALLENGE_STUCK, '/badge': RECAPTCHA_BADGE,
-	'/people/none': PEOPLE_NONE, '/people/none-widget': PEOPLE_NONE_WIDGET, '/people/check': PEOPLE_CHECK, '/people/results-widget': PEOPLE_RESULTS_WIDGET, '/people/refused': PEOPLE_REFUSED, '/people/empty': PEOPLE_EMPTY,
+	'/people/none': PEOPLE_NONE, '/people/none-widget': PEOPLE_NONE_WIDGET, '/people/check': PEOPLE_CHECK, '/people/results-widget': PEOPLE_RESULTS_WIDGET, '/people/refused': PEOPLE_REFUSED, '/people/empty': PEOPLE_EMPTY, '/people/agree': PEOPLE_AGREE,
 	'/people/none-states': PEOPLE_NONE_STATES, '/people/none-age': PEOPLE_NONE_AGE, '/people/none-buttons': PEOPLE_NONE_BUTTONS, '/people/other-words': PEOPLE_OTHER_WORDS,
 	'/people': PEOPLE_SEARCH, '/people/results': PEOPLE_RESULTS, '/optout': OPT_OUT, '/optout-choose': OPT_OUT_CHOOSE,
 	'/person/jane-q-public-oakland-ca': _listing('Jane Q Public', 38, 'Oakland, CA'),
@@ -311,7 +315,7 @@ def start_fixture_site(host: str = '127.0.0.1', port: int = 0) -> FixtureSite:
 				self.send_header('location', '/people')
 				self.end_headers()
 				return
-			if self.path == '/person/moved-away':
+			if self.path.split('?')[0] == '/person/moved-away':
 				self.send_response(302)
 				self.send_header('location', f'http://localhost:{self.server.server_address[1]}/person/full')
 				self.end_headers()

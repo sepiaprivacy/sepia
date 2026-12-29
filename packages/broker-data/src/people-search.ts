@@ -24,9 +24,24 @@ export interface PeopleSearchSite {
    * the site's own search form, which the browser fills with `searchInputs`. Null when searching needs an account.
    */
   searchUrl: string | null
+  /**
+   * The results address for a name in one city, where the site has one. It is opened after `searchUrl`, when the city and the state are known:
+   * a page for the whole country shows the first few dozen of thousands who share a common name, and nobody from the city.
+   */
+  placeUrl?: string
+  /**
+   * `sometimes`: the site asks this browser for a human check on some days and answers on others (seen both ways). Then one more try on another
+   * day is worth it. Absent: it answers the same every time, as far as is known.
+   */
+  humanCheck?: 'sometimes'
   /** Plain code reads this site's results (confirmed in a real browser), so the free audit searches it. */
   plainSearch?: boolean
-  /** For an active site that cannot be searched: why, as a sentence the person reads in their report. */
+  /**
+   * The id of the site whose search stands for this one: the same owner, by its own registry filing. It is not searched by itself. A listing
+   * of it that turns up elsewhere is asked about and taken down like any other: this is no word on its opt-out (`optOutGroup`).
+   */
+  coveredBy?: string
+  /** For an active site that is not searched: why, as a sentence the person reads in their report. */
   noSearch?: string
   searchInputs: SearchInputKind[]
   optOutUrl: string | 'unknown'
@@ -63,7 +78,7 @@ export interface PeopleSearchSite {
 
 const SEARCH_INPUTS: readonly SearchInputKind[] = ['name', 'city', 'state', 'age', 'phone', 'email']
 const CONFIRMATIONS: readonly Confirmation[] = ['email_link', 'phone', 'none', 'unknown']
-const PLACEHOLDERS = new Set(['first', 'last', 'name', 'city', 'state', 'zip', 'phone', 'age', 'first_slug', 'last_slug', 'name_slug', 'city_slug', 'state_lc', 'state_name_slug', 'phone_digits'])
+const PLACEHOLDERS = new Set(['first', 'last', 'name', 'city', 'state', 'zip', 'phone', 'age', 'first_slug', 'last_slug', 'name_slug', 'city_slug', 'state_lc', 'state_name_slug', 'phone_digits', 'last_initial', 'state_words', 'city_words'])
 
 /** Throws on a malformed entry, so a bad edit to the JSON fails tests rather than a customer's scan. */
 export function validateSite(s: PeopleSearchSite): PeopleSearchSite {
@@ -71,9 +86,9 @@ export function validateSite(s: PeopleSearchSite): PeopleSearchSite {
   if (!/^[a-z0-9-]+$/.test(s.id)) throw bad('id must be a lowercase slug')
   if (!s.name) throw bad('no name')
   if (!s.domains.length || s.domains.some((d) => !/^[a-z0-9.-]+\.[a-z]{2,}$/.test(d) || d.startsWith('www.'))) throw bad('domains must be registrable domains without www.')
-  for (const field of ['searchUrl', 'optOutUrl'] as const) {
+  for (const field of ['searchUrl', 'placeUrl', 'optOutUrl'] as const) {
     const v = s[field]
-    if (v === null || v === 'unknown') continue
+    if (v === undefined || v === null || v === 'unknown') continue
     let u: URL
     try {
       u = new URL(v.replace(/\{[a-z_]+\}/g, 'x'))
@@ -83,7 +98,10 @@ export function validateSite(s: PeopleSearchSite): PeopleSearchSite {
     if (u.protocol !== 'https:') throw bad(`${field} must be https`)
     if (!onDomains(u.hostname, s.domains)) throw bad(`${field} is not on the site's domains`)
   }
-  for (const m of (s.searchUrl ?? '').matchAll(/\{([a-z_]+)\}/g)) if (!PLACEHOLDERS.has(m[1]!)) throw bad(`unknown placeholder {${m[1]}}`)
+  if (s.placeUrl !== undefined && (!/\{city/.test(s.placeUrl) || !/\{state/.test(s.placeUrl) || !s.searchInputs.includes('city') || !s.searchInputs.includes('state'))) throw bad('placeUrl needs a city and a state, also in searchInputs')
+  if (s.coveredBy !== undefined && (s.coveredBy === s.id || !s.noSearch)) throw bad('coveredBy names another site, and noSearch says so')
+  if (s.humanCheck !== undefined && s.humanCheck !== 'sometimes') throw bad('humanCheck is "sometimes" or absent')
+  for (const m of `${s.searchUrl ?? ''}${s.placeUrl ?? ''}`.matchAll(/\{([a-z_]+)\}/g)) if (!PLACEHOLDERS.has(m[1]!)) throw bad(`unknown placeholder {${m[1]}}`)
   const hasSearch = typeof s.searchUrl === 'string' && s.searchUrl !== 'unknown'
   if (s.active && !hasSearch && !s.noSearch) throw bad('an active site needs a searchUrl, or noSearch saying why it has none')
   if (hasSearch && !s.searchInputs.includes('name')) throw bad('searchInputs must include name')
@@ -156,7 +174,7 @@ export function registryBrokerFor<B extends { domains: readonly string[] }>(site
 
 /** Searchable without an account, by results URL or through the site's own search form. */
 export function searchable(site: PeopleSearchSite): boolean {
-  return site.active && typeof site.searchUrl === 'string' && site.searchUrl !== 'unknown' && site.needsAccount !== true
+  return site.active && !site.coveredBy && typeof site.searchUrl === 'string' && site.searchUrl !== 'unknown' && site.needsAccount !== true
 }
 
 /**
@@ -279,6 +297,9 @@ const slug = (s: string) =>
     .replace(/[^a-z0-9]+/g, '-')
     .replace(/^-+|-+$/g, '')
 
+/** "New York" -> "New-York", for sites whose addresses keep the capitals. */
+const dashed = (s: string) => encodeURIComponent(s.normalize('NFKD').replace(/[\u0300-\u036f.'’]/g, '').trim().replace(/\s+/g, '-'))
+
 /**
  * Fill a searchUrl template. Returns null when the template needs a value we do not have (the caller then skips the
  * site or uses a broader template). Every value is encoded: nothing a customer typed can change the URL's host or path
@@ -301,6 +322,9 @@ export function fillSearchUrl(template: string, v: SearchValues): string | null 
     city_slug: v.city ? slug(v.city) || undefined : undefined,
     state_lc: v.state?.toLowerCase(),
     state_name_slug: v.state && STATE_NAMES[v.state.toUpperCase()] ? slug(STATE_NAMES[v.state.toUpperCase()]!) : undefined,
+    last_initial: slug(v.last ?? '')[0],
+    state_words: v.state && STATE_NAMES[v.state.toUpperCase()] ? dashed(STATE_NAMES[v.state.toUpperCase()]!) : undefined,
+    city_words: v.city ? dashed(v.city) || undefined : undefined,
     phone_digits: v.phone ? v.phone.replace(/\D/g, '').slice(-10) || undefined : undefined,
   }
   let missing = false

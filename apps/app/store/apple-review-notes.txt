@@ -8,12 +8,13 @@ The app has no passwords: people get a link by email. You cannot open our email,
 The demo account is reached with this address and key only. Its people, companies, letters and replies are made up, and it can send nothing to anyone. Changes that would do that are refused with a message that says so. You can also create an ordinary account with any email address you can open: the audit is free.
 
 WHAT TO TRY
-- Home: the totals, and two questions that need an answer. Open one to see the choices and what each does.
-- Requests: open a company to read the letter, the reply and the dates.
-- Home, People-search sites: listings found, with screenshots, and one that asks "Is this you?".
-- Settings: pause the agent, the signed authorization, Your data (export, delete the account), People (a child managed by the account holder), alerts.
+- Home: how many pages that showed the person are gone, the sites by name, and one question at most. Press it to see the pages it is about, the answers, and what each one does.
+- Reports, Searches: each search, with what every site answered and a picture. Reports, Companies: open one to read the letter, the reply and the dates.
+- What's new, at the top right: what changed since the last visit, each with its proof.
+- Information: everything the person gave, who receives it, with change and remove. Under it the signed authorization, the download and deleting the account.
+- Settings: pause everything, how often we email, alerts, People (a child managed by the account holder), the plan.
 - Your plan: one plan, sold as ten yearly subscriptions, one for each number of people from 1 to 10. "Add a person" and "One less" choose between them. Restore and the link to manage them are there too. The demo account has the plan for 3 people free until a date, so everything is on. You can still buy any of the five in the sandbox: Your plan then shows the free plan and, below its date, the one you bought.
-- Delete the account: Settings, Your data, Delete my account. It is really deleted. Signing in again makes a new demo account.
+- Delete the account: Settings, Delete my account. It is really deleted. Signing in again makes a new demo account.
 
 CONSENT AND OTHER PEOPLE'S DATA (5.1.1, 5.1.2)
 - A person may search only for themselves and for people they are allowed to act for: their child, or an adult who asked them to. They confirm this in writing. The number of names per account is limited, and it is not a tool for looking people up.

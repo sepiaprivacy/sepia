@@ -10,7 +10,7 @@ import { call, calls, say, scriptedModel } from '../src/testing/index.ts'
 const view: CaseView = {
   name: 'common',
   facts: [{ id: 'F1', kind: 'name', role: 'legal', standing: 'given', seenOn: [] }, { id: 'F2', kind: 'city', role: 'past', standing: 'lead', seenOn: ['radaris'] }],
-  sites: [{ id: 'radaris', state: 'searched', takes: 'name_and_city', answers: 'often', searches: ['F1 found somebody'] }, { id: 'spokeo', state: 'turned_away', takes: 'name', answers: 'rarely', searches: [] }],
+  sites: [{ id: 'radaris', state: 'searched', takes: 'name_and_city', answers: 'often', searches: ['F1 found somebody'] }, { id: 'spokeo', state: 'closed', shut: 'wants an email address first', takes: 'name', answers: 'rarely', searches: [] }],
   listings: [{ id: 'L1', siteId: 'radaris', state: 'possible', agrees: ['name', 'current_city'], conflicts: [], missing: ['age'], seen: 'on_the_site', opened: 0, removal: null }],
   open: [{ id: 'D1', kind: 'open_listing', reason: 'page_may_settle_it', siteId: 'radaris', nameId: null, cityId: null, listingId: 'L1' }],
   running: [],
@@ -41,6 +41,9 @@ describe('the lead', () => {
     ])
     expect(m.requests[0]!.prompt).toContain('L1 on radaris: possible. Agrees: name, current_city. Conflicts: none. Missing: age')
     expect(m.requests[0]!.prompt).toContain('Google: resting, Startpage: ready')
+    // A closed site is named as what it is. One that wants an email address did not turn anybody away.
+    expect(m.requests[0]!.prompt).toContain('spokeo: closed (wants an email address first), takes a name')
+    expect(m.requests[0]!.prompt).not.toMatch(/turned (us )?away/)
   })
 
   it('hands out six jobs at most, however many it asks for', async () => {
@@ -56,7 +59,38 @@ describe('the lead', () => {
     const d = desk(() => ({ ok: false, said: 'That site turned us away. Try something else.' }))
     m.always(() => call('search_site', { site: 'spokeo', name: 'F1', why: 'I want to try again anyway' }))
     const r = await run(m, d)
-    expect([r.sent, r.refused, r.stop, d.acts.length]).toEqual([0, 5, 'refusals', 5])
+    expect([r.sent, r.refused, r.stop, d.acts.length]).toEqual([0, 3, 'refusals', 3])
+  })
+
+  it('what one answer asked for is judged as a whole: many refusals in it are one mistake, and the good jobs beside them count', async () => {
+    const m = scriptedModel()
+    const d = desk((a) => ('site' in a && a.site.startsWith('bad') ? { ok: false, said: 'Not that site.' } : { ok: true, said: 'Handed out.' }))
+    m.queue(calls(...Array.from({ length: 40 }, (_, i): [string, Record<string, unknown>] => ['search_site', { site: i < 38 ? `bad${i}` : `s${i}`, name: 'F1', why: 'never searched so far' }])), say('ok'))
+    expect(await run(m, d)).toMatchObject({ sent: 2, refused: 38, stop: 'done' })
+  })
+
+  it('plans in one call, past the free places too, and is not asked whether there is more', async () => {
+    const m = scriptedModel()
+    let full = false
+    const d = desk((a) => {
+      if (a.do === 'plan') return (full = true), { ok: true, said: 'Planned.', then: 'planned', started: 1 }
+      return a.do === 'search_site' && full ? { ok: true, said: 'Planned.', then: 'planned', started: 0 } : { ok: true, said: 'Handed out.' }
+    })
+    d.plans = true
+    m.queue(calls(['open_listing', { listing: 'L1', why }], ['plan', { groups: [{ sites: ['a', 'b'], name: 'F1', city: 'F2', why: 'Nobody asked these sites yet.' }, { sites: ['c'], name: 'F1', why: 'This one takes no city at all.' }] }], ['search_site', { site: 'e', name: 'F1', why: 'never searched so far' }], ['open_listing', { listing: 'L2', why }]), call('look'))
+    expect(await run(m, d, { maxJobs: 2 })).toMatchObject({ sent: 2, refused: 0, stop: 'full' })
+    expect(d.acts[1]).toEqual({ do: 'plan', steps: [{ sites: ['a', 'b'], name: 'F1', city: 'F2', why: 'Nobody asked these sites yet.' }, { sites: ['c'], name: 'F1', city: null, why: 'This one takes no city at all.' }], instead: false, why: 'Nobody asked these sites yet.' })
+    // The search went into the plan. The listing found no place, which is no mistake.
+    expect([d.acts.map((a) => a.do), m.requests.length]).toEqual([['open_listing', 'plan', 'search_site'], 1])
+    m.queue(call('plan', { groups: [] }))
+    expect(await run(m, d)).toMatchObject({ refused: 1 })
+  })
+
+  it('without a plan to keep, no tool offers one', async () => {
+    const m = scriptedModel()
+    await run(m, desk())
+    expect(m.requests[0]!.tools).not.toContain('plan')
+    expect(renderCase(view)).not.toMatch(/Your plan|Places free/)
   })
 
   it('a loop that only looks is stopped by the step limit', async () => {

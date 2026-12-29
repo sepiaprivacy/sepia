@@ -1,0 +1,1 @@
+ALTER TABLE "people_search_results" ADD COLUMN "why" text;

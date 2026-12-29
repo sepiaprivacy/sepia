@@ -3,30 +3,25 @@ import { useMessage } from '../../src/api'
 import { useAuthGate } from '../../src/auth/guard'
 import { MessageBody } from '../../src/components/MessageBody'
 import { Screen } from '../../src/components/Screen'
-import { ArrowLink, ErrorState, Loading } from '../../src/components/ui'
+import { ErrorState, Link } from '../../src/components/ui'
+import { brandName, time } from '../../src/lib/format'
+import { Day } from '../../src/lib/say'
 
-/** One message from the profile's Sepia mailbox, in full. */
+/** One letter or reply, in full. */
 export default function MessageScreen() {
   const gate = useAuthGate()
   const { id } = useLocalSearchParams<{ id: string }>()
   const q = useMessage(gate ? '' : (id ?? ''))
   if (gate) return gate
+  const m = q.data
+  const who = m ? (m.broker ? brandName(m.broker) : m.direction === 'out' ? m.to : m.from) : ''
   return (
     <>
-      <Stack.Screen options={{ title: 'Message' }} />
-      {q.isPending ? (
-        <Loading label="Loading the message" />
-      ) : (
-        <Screen width="reading" topInset={false} title={q.data ? q.data.subject || '(no subject)' : undefined} onRefresh={() => q.refetch()}>
-          {q.error ? <ErrorState error={q.error} since={q.dataUpdatedAt} onRetry={() => void q.refetch()} /> : null}
-          {q.data ? (
-            <>
-              <MessageBody m={q.data} />
-              {q.data.ref ? <ArrowLink label="Open the request this belongs to" onPress={() => router.push(`/request/${q.data!.ref}`)} /> : null}
-            </>
-          ) : null}
-        </Screen>
-      )}
+      <Stack.Screen options={{ title: 'The message' }} />
+      <Screen deep title={m ? (m.direction === 'out' ? `Our letter to ${who}.` : `${who} wrote this.`) : q.error ? undefined : 'One moment.'} lead={m ? `${Day(m.at)}, ${time(m.at)}.` : undefined} ink={m ? <MessageBody m={m} /> : undefined} inkLabel="The message" onRefresh={() => q.refetch()}>
+        {q.error ? <ErrorState error={q.error} since={q.dataUpdatedAt || undefined} onRetry={() => void q.refetch()} /> : null}
+        {m?.ref ? <Link label="The whole request" onPress={() => router.push(`/request/${m.ref}`)} style={{ marginTop: -12 }} /> : null}
+      </Screen>
     </>
   )
 }

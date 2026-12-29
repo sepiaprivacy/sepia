@@ -162,6 +162,11 @@ async def _run_job(job: str, monkeypatch, *, run, signing_error: bool = False):
 	provider = AgentCoreBrowserProvider(base_settings(provider='agentcore'), client=client, credentials=fake_credentials())
 	monkeypatch.setattr(agent, 'make_provider', lambda settings, credentials=None: provider)
 	monkeypatch.setattr(agent, 'Agent', fake_agent(run))
+
+	async def stays(session, domains, asked):
+		return agent.Stay()
+
+	monkeypatch.setattr(agent, 'stay_on_site', stays)
 	if signing_error:
 		monkeypatch.setattr(providers, '_sign_websocket_url', lambda *a, **k: (_ for _ in ()).throw(RuntimeError('signing failed')))
 	settings = base_settings(provider='agentcore')

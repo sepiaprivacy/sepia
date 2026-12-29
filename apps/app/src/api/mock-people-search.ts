@@ -3,7 +3,7 @@
 // asks for a human check, turns the search away and cannot be read, so every state of the report can be seen without a
 // server. What the sites are made to say here is invented.
 
-import type { ListingStatus, PeopleSearchAttempt, PeopleSearchListing, PeopleSearchReport, PeopleSearchSiteRow, SearchHintsInput, SearchOutcome, Task } from '@sepia/contracts'
+import type { ListingStatus, PeopleSearchAttempt, PeopleSearchListing, PeopleSearchReport, PeopleSearchSiteRow, SearchHintsInput, SearchOutcome, Task, WantsFirst } from '@sepia/contracts'
 import { missingBirthDetail, nameParts, type BirthDetail } from '@sepia/core'
 import { FIELDS } from '../privacy/fields'
 import { config } from '../lib/config'
@@ -24,12 +24,13 @@ const SITES: { siteId: string; name: string; domain: string; searchable: boolean
   { siteId: 'advancedbackgroundchecks', name: 'AdvancedBackgroundChecks', domain: 'advancedbackgroundchecks.com', searchable: false, manual: false },
   { siteId: 'peoplesearchnow', name: 'PeopleSearchNow', domain: 'peoplesearchnow.com', searchable: true, manual: false },
   { siteId: 'usphonebook', name: 'US Phone Book', domain: 'usphonebook.com', searchable: true, manual: false },
+  { siteId: 'clustal', name: 'Clustal', domain: 'clustal.org', searchable: true, manual: false },
   { siteId: '411', name: '411.com', domain: '411.com', searchable: true, manual: true },
   { siteId: 'whitepages', name: 'Whitepages', domain: 'whitepages.com', searchable: false, manual: true },
   { siteId: 'beenverified', name: 'BeenVerified', domain: 'beenverified.com', searchable: false, manual: false },
 ]
 
-/** With the investigator on, sites that turn us away were asked too, and two more have a removal under way. */
+/** With the investigator on, sites that do not let us look were asked too, and two more have a removal under way. */
 if (config.mockCase) {
   for (const s of SITES) if (['whitepages', 'beenverified', 'advancedbackgroundchecks'].includes(s.siteId)) s.searchable = true
   SITES.splice(7, 0, { siteId: 'peoplefinders', name: 'PeopleFinders', domain: 'peoplefinders.com', searchable: true, manual: false })
@@ -76,6 +77,7 @@ const OUTCOMES: Record<string, SearchOutcome[]> = {
   checkpeople: ['none'],
   peoplesearchnow: config.mockStart === 'dashboard' ? ['failed', 'none'] : ['failed', 'failed'],
   usphonebook: ['blocked'],
+  clustal: ['none'],
   '411': ['captcha_failed'],
   ...(config.mockCase ? { whitepages: ['captcha_failed'], beenverified: ['blocked'], advancedbackgroundchecks: ['found'], peoplefinders: ['found'] } : null),
   ...(config.mockCase === 'middle' ? { checkpeople: ['blocked'], peoplesearchnow: ['none'] } : null),
@@ -88,7 +90,7 @@ const OUTCOMES: Record<string, SearchOutcome[]> = {
 const NOTES: Partial<Record<SearchOutcome, string>> = {
   none: 'The site showed no match for this search. That does not prove you are not listed.',
   captcha_failed: 'A human check stopped the search. Sepia does not get around those.',
-  blocked: 'The site would not show results: it blocked the search or asked for payment.',
+  blocked: 'The site refused to let us look. That says nothing about whether it lists you.',
   failed: 'The site could not be read this time. That says nothing about whether it lists you.',
 }
 
@@ -97,6 +99,9 @@ const searchedAs = (legalName: string): string => {
   const typed = nameParts(legalName)?.typed
   return typed ? `${typed.first} ${typed.last}` : legalName
 }
+
+/** One site that lets us in and wants something first. */
+const wantsOf = (siteId: string, outcome: SearchOutcome): WantsFirst | null => (siteId === 'advancedbackgroundchecks' && outcome === 'blocked' ? 'wants_agreement' : null)
 
 function attempts(siteId: string, domain: string, name: string, place: string, at: number): PeopleSearchAttempt[] {
   const said: Record<SearchOutcome, [title: string, answer: string | null]> = {
@@ -119,8 +124,8 @@ function attempts(siteId: string, domain: string, name: string, place: string, a
       pageTitle: said[outcome][0],
       searchedName: name,
       nameSent: outcome !== 'captcha_failed',
-      why: outcome === 'failed' ? ('no_answer' as const) : null,
-      httpStatus: outcome === 'blocked' ? 403 : 200,
+      why: outcome === 'failed' ? ('no_answer' as const) : wantsOf(siteId, outcome),
+      httpStatus: outcome === 'blocked' && !wantsOf(siteId, outcome) ? 403 : 200,
       searchedPlace: outcome === 'captcha_failed' ? null : place,
       startedAt,
       finishedAt: startedAt + 14_000,
@@ -193,6 +198,7 @@ export function mockPeopleSearchReport(legalName: string | null, city: string | 
       searchedAt: done && s.searchable ? state.scannedAt : null,
       resultsScreenshotUrl: done && s.searchable ? MOCK_SEARCH_PAGE : null,
       outcome,
+      wants: outcome && wantsOf(s.siteId, outcome),
       attempts: outcome ? attempts(s.siteId, s.domain, searchedAs(name), where, state.scannedAt!) : [],
       manualOptOut: s.manual,
       optOutUrl: `https://www.${s.domain}/opt-out`,
@@ -217,7 +223,8 @@ export function mockPeopleSearchReport(legalName: string | null, city: string | 
       optedOut: listings.filter((l) => l.status === 'opted_out' || l.status === 'removed').length,
       answered: ended('found', 'none'),
       humanCheck: ended('captcha_failed'),
-      turnedAway: ended('blocked'),
+      wantsFirst: sites.filter((s) => s.wants).length,
+      turnedAway: sites.filter((s) => s.outcome === 'blocked' && !s.wants).length,
       couldNotRead: ended('failed'),
     },
     sites,
@@ -312,7 +319,7 @@ export function mockPeopleSearchTasks(since: number | null, who: { legalName: st
 
 export function mockResolvePeopleSearchTask(id: string, answer: string | undefined): Task | null {
   const card = config.mockCase ? mockCaseTasks('', ', ').find((t) => t.id === id) : undefined
-  if (card && mockCloseCaseTask(id, answer)) return { ...card, status: 'done' }
+  if (card && mockCloseCaseTask(id)) return { ...card, status: 'done' }
   if (id !== MYLIFE_TASK) return null
   const task = mockPeopleSearchTasks(null).find((t) => t.id === MYLIFE_TASK)
   if (answer === 'I did it') state.mylifeDone = true

@@ -47,7 +47,7 @@ describe('links that open the installed app', () => {
     const page = (path: string) => ['', '(tabs)/'].some((dir) => existsSync(join(APP, 'app', `${dir}${path.slice(1)}.tsx`)))
     for (const p of APP_LINK_PATHS) {
       if (p === '/request') expect(page('/requests') && page('/request/[ref]')).toBe(true)
-      else expect(page(p) || page(`${p}[id]`), p).toBe(true)
+      else expect(page(p) || page(`${p}[id]`) || page(`${p}[listingId]`), p).toBe(true)
     }
   })
 

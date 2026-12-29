@@ -1,7 +1,7 @@
 Data brokers sell your name, address, phone number and habits. Sepia Privacy shows you where you are listed and asks the companies to delete you.
 
 START WITH THE FREE AUDIT
-Give your name and where you live. Sepia searches people-search sites and shows you what it finds, with screenshots. A site that turns the search away, asks for a human check or cannot be read is shown as such. The search types your name and place into those sites. No letter and no opt-out request is sent.
+Give your name and where you live. Sepia searches people-search sites and shows you what it finds, with screenshots. A site that asks for a human check, wants something first, refuses or cannot be read is shown as such. The search types your name and place into those sites. No letter and no opt-out request is sent.
 
 REMOVAL, WITH A PLAN
 You read and sign an authorization in the app. Then your agent writes to the data brokers on its list that take email, a batch each day, from a private mailbox made for you. It reads what they answer, refuses in writing when they ask for a copy of your ID, and follows up when a deadline passes. You approve the first letters before any goes out.

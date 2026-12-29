@@ -16,7 +16,7 @@ from urllib.parse import urljoin
 from .answer import _norm
 from .places import STATE_NAMES
 from .prefill import evaluate
-from .results import card, printed_name
+from .results import NOT_A_LISTING_JS, card, printed_name
 from .search import CandidateReport
 
 log = logging.getLogger('sepia.browser.printed')
@@ -27,6 +27,7 @@ _PAGES_MAX = 12
 # page). A card ends where its box stands beside another of the same kind with a link to somewhere else: that is the list.
 _LINKS_JS = r"""
 (() => {
+  NOT_A_LISTING
   const clean = (u) => u.split('#')[0].replace(/\/$/, '');
   const real = (a) => /^https?:/.test(a.href);
   const kind = (el) => el.tagName + '|' + (el.getAttribute('class') || '');
@@ -34,6 +35,7 @@ _LINKS_JS = r"""
   const listed = (box, to) => [...box.parentElement.children].some((s) => s !== box && kind(s) === kind(box) && leads(s, to));
   const out = [], seen = new Set();
   for (const a of [...document.querySelectorAll('a[href]')].filter(real).slice(0, 600)) {
+    if (ad(a) || kin(a)) continue;
     const to = clean(a.href);
     if (seen.has(to)) continue;
     seen.add(to);
@@ -48,7 +50,7 @@ _LINKS_JS = r"""
   }
   return {url: location.href, text: ((document.body && document.body.innerText) || '').slice(0, 20000), links: out};
 })()
-"""
+""".replace('NOT_A_LISTING', NOT_A_LISTING_JS)
 
 
 @dataclass(frozen=True)

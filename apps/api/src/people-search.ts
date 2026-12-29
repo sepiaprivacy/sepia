@@ -32,6 +32,8 @@ import {
   type SearchCandidate,
   type SearchRequest,
   type SearchResult,
+  wantsFirst,
+  type WantsFirst,
 } from '@sepia/contracts'
 import { domainMatches, domainOf, isCommonName, matchListing, missingBirthDetail, sameRecord, SEARCH_AGAIN_DAYS, type MatchProfile, type MatchResult } from '@sepia/core'
 import { isHidden, normalizeListingUrl, OUTAGES, ProfileGoneError, type AttemptProof, type AttemptRecord, type ListingRecord, type SiteQuery } from '@sepia/db'
@@ -47,7 +49,7 @@ import { siteAsKnown, siteFormLink } from './playbook.ts'
 import { isReviewProfile } from './review-ids.ts'
 import { applyLookAnswer, wakeCase } from './case-removal.ts'
 import { caseChanged, openRound, roomForRound } from './case-work.ts'
-import { closeWebQuestion, investigatorFor } from './investigator.ts'
+import { investigatorFor, webSwitched } from './investigator.ts'
 import { caseNow } from './case-now.ts'
 import { clearingSearches, FROM_PERSON, knownPerson, type KnownPerson } from './case-file.ts'
 import { getSite, sitesOf } from './sites.ts'
@@ -175,7 +177,22 @@ export const scanInProgress = (scan: { status: string; startedAt: number; round?
  * site's answer to an automated browser. Asking again tomorrow gets the same one, so the site waits for its next turn.
  */
 const TRY_AGAIN: ReadonlySet<string> = new Set(['failed'])
+/**
+ * A human check that comes and goes (catalog `humanCheck`, seen both ways): asked again on another day, and not sooner than this. Within the
+ * days a failed site is retried (`RETRY_WINDOW_MS`) that is once. The check itself is left alone as ever.
+ */
+const CHECK_AGAIN_MS = 3 * DAY
+export const worthAnotherTry = (site: Pick<PeopleSearchSite, 'humanCheck'> | undefined, r: { outcome: string; at: number }, now: number): boolean =>
+  TRY_AGAIN.has(r.outcome) || (r.outcome === 'captcha_failed' && site?.humanCheck === 'sometimes' && now - r.at >= CHECK_AGAIN_MS - HOUR)
 export const ANSWERED: ReadonlySet<string> = new Set(['found', 'none'])
+/** A site that let us in and showed nothing before it gets something, in the person's report. */
+export const WANTS_NOTE: Record<WantsFirst, string> = {
+  wants_agreement: 'The site wants a legal agreement accepted before it shows anything. We accept none for you.',
+  wants_email: 'The site wants an email address before it shows anything. We do not give it yours.',
+  wants_card: 'The site wants a payment card before it shows anything. We give none.',
+  wants_account: 'The site wants an account before it shows anything. We make none for you.',
+  left_site: 'The site sends the search on to another company. We did not go there.',
+}
 /** The site turned the search away: the other names are not tried there either. */
 const TURNED_AWAY: ReadonlySet<string> = new Set(['captcha_failed', 'blocked'])
 /** Found or confirmed, but no opt-out is out for it: what a name change puts back to "is this you?". */
@@ -484,7 +501,7 @@ export async function scheduleScans(deps: Deps, now = Date.now()): Promise<numbe
     const failedOk = now - fullAt <= RETRY_WINDOW_MS
     const waiting = (await deps.store.latestSiteResults(userId)).filter((r) => {
       const site = getSite(r.siteId)
-      return ((failedOk && TRY_AGAIN.has(r.outcome)) || r.outcome === POSTPONED) && !dead.has(r.siteId) && now - r.at >= 20 * HOUR && !!site && searchable(site)
+      return ((failedOk && worthAnotherTry(site, r, now)) || r.outcome === POSTPONED) && !dead.has(r.siteId) && now - r.at >= 20 * HOUR && !!site && searchable(site)
     })
     if (!waiting.length || (await deps.store.retryScansSince(userId, fullAt)) >= MAX_RETRY_SCANS) continue
     // Without a model (over the cap, or no key) only failed sites that plain code reads are worth another try. A site
@@ -614,7 +631,7 @@ export async function runScan(deps: Deps, { userId, scanId, siteIds, audit }: Sc
    */
   const noSearch = (site: PeopleSearchSite, outcome: string) => (!!audit || early(site)) && again(site) && TRY_AGAIN.has(outcome) && !neverFullySearched(turns)
   let searched = 0
-  const counts: ScanCounts = { found: 0, possible: 0, reappeared: 0, stillListed: 0, removed: 0, errors: 0, settled: 0, answered: 0, humanCheck: 0, turnedAway: 0, couldNotRead: 0, notSearched: 0 }
+  const counts: ScanCounts = { found: 0, possible: 0, reappeared: 0, stillListed: 0, removed: 0, errors: 0, settled: 0, answered: 0, humanCheck: 0, wantsFirst: 0, turnedAway: 0, couldNotRead: 0, notSearched: 0 }
   const now = Date.now()
   const gathered: Gathered[] = []
   /** Approved listings whose address now shows another person than the one approved (site and address -> listing id). */
@@ -651,16 +668,22 @@ export async function runScan(deps: Deps, { userId, scanId, siteIds, audit }: Sc
     let last: SearchResult['outcome'] | null = null
     const queries: SiteQuery[] = []
     const found = new Map<string, SearchCandidate>()
+    /** How each search ended, by its label. */
+    const ended = new Map<string, string>()
     // What every search of this site cost together (the extra ones are plain code and cost nothing).
     let spent: number | null = null
     for (const [i, v] of variants.entries()) {
       // A site that turned the first search away would turn the others away too.
       if (i > 0 && (!ANSWERED.has(res.outcome) || (last && TURNED_AWAY.has(last)))) break
+      // The site said that it has nobody of that name at all. A short list says less: how many people we could read is not how many it has.
+      if (v.narrower && ended.get(v.narrower) === 'none') continue
       // After the first search, a site plain code can read is read by plain code only: an old name mostly finds
       // nothing, and "nothing" must not fall through to a paid model run.
       const codeOnly = !!audit || (i > 0 && !!site.plainSearch) || early(site)
       const { res: r, attemptId } = await searchWithRetry(deps, site, { url: v.url, domains: site.domains, inputs: v.inputs, maxCandidates: MAX_LISTINGS, maxScreenshots: 3, timeoutSeconds: codeOnly ? 120 : 240, ...(codeOnly ? { useAi: false } : {}) }, { userId, scanId, again: again(site), label: v.label }, i === 0 ? 2 : 1)
       last = r.outcome
+      ended.set(v.label, r.outcome)
+      // Also the page of one city that could not be read: then the site is only partly searched, whatever it said for the whole country.
       queries.push({ label: v.label, outcome: r.outcome })
       if (r.costUsd != null) spent = (spent ?? 0) + r.costUsd
       for (const c of r.candidates) if (!found.has(normalizeListingUrl(c.listingUrl))) found.set(normalizeListingUrl(c.listingUrl), c)
@@ -670,7 +693,7 @@ export async function runScan(deps: Deps, { userId, scanId, siteIds, audit }: Sc
         decidedBy = attemptId
       }
     }
-    counts[ANSWERED.has(res.outcome) ? 'answered' : res.outcome === 'captcha_failed' ? 'humanCheck' : res.outcome === 'blocked' ? 'turnedAway' : isOurs(res.reason) ? 'notSearched' : 'couldNotRead']++
+    counts[ANSWERED.has(res.outcome) ? 'answered' : res.outcome === 'captcha_failed' ? 'humanCheck' : wantsFirst(res) ? 'wantsFirst' : res.outcome === 'blocked' ? 'turnedAway' : isOurs(res.reason) ? 'notSearched' : 'couldNotRead']++
     for (const c of found.values()) gathered.push({ id: `L${gathered.length + 1}`, site, listing: c, match: matchListing(who!.profile, c, { now }) })
     if (noSearch(site, res.outcome)) {
       searched++
@@ -909,6 +932,7 @@ export interface ScanCounts {
   settled: number
   answered: number
   humanCheck: number
+  wantsFirst: number
   turnedAway: number
   couldNotRead: number
   notSearched: number
@@ -916,7 +940,7 @@ export interface ScanCounts {
 
 /** What the feed says when a scan, or a round of the investigator, is over. */
 export async function tellScanDone(deps: Deps, userId: string, scanId: string, searched: number, counts: ScanCounts, mode: PeopleSearchMode): Promise<void> {
-  const noAnswer = [counts.humanCheck && `${counts.humanCheck} asked for a human check`, counts.turnedAway && `${counts.turnedAway} turned us away`, counts.couldNotRead && `${counts.couldNotRead} could not be read`, counts.notSearched && `${counts.notSearched} not searched because of a problem on our side`].filter(Boolean)
+  const noAnswer = [counts.humanCheck && `${counts.humanCheck} asked for a human check`, counts.wantsFirst && `${counts.wantsFirst} ${counts.wantsFirst === 1 ? 'wants' : 'want'} something first`, counts.turnedAway && `${counts.turnedAway} refused`, counts.couldNotRead && `${counts.couldNotRead} could not be read`, counts.notSearched && `${counts.notSearched} not searched because of a problem on our side`].filter(Boolean)
   const parts = [`${counts.found} likely listing${counts.found === 1 ? '' : 's'}`, `${counts.possible} possible`]
   if (counts.reappeared) parts.push(`${counts.reappeared} back after being removed`)
   if (counts.stillListed) parts.push(`${counts.stillListed} still listed after an opt-out`)
@@ -1347,7 +1371,8 @@ export async function saveHints(deps: Deps, userId: string, input: SearchHintsIn
   const before = await store.getSearchHints(userId)
   const merged: Record<string, unknown> = { ...before }
   for (const [k, v] of Object.entries(input)) {
-    if (v === undefined) continue
+    // A no to search engines is only taken back by a yes.
+    if (v === undefined || (k === 'webSearch' && v === null)) continue
     if (v === null) delete merged[k]
     else merged[k] = v
   }
@@ -1355,7 +1380,7 @@ export async function saveHints(deps: Deps, userId: string, input: SearchHintsIn
   if (next.birthDate) next.birthYear = Number(next.birthDate.slice(0, 4))
   await store.saveSearchHints(userId, next)
   await store.addEvent(userId, { actor: 'user', kind: 'ps_hints_saved', ref: null, summary: 'You updated the details that help recognize and remove your listings.' })
-  if (typeof input.webSearch === 'boolean') await closeWebQuestion(deps, userId, input.webSearch)
+  if (typeof input.webSearch === 'boolean') await webSwitched(deps, userId, input.webSearch, before.webSearch)
   const told = TELLING_DETAILS.some((k) => next[k] != null && JSON.stringify(next[k]) !== JSON.stringify(before[k] ?? null))
 
   const ruledOut = await judgeAgain(deps, userId, before)
@@ -1489,6 +1514,30 @@ const isShownFact = (kind: string): kind is ListingFact['kind'] => (SHOWN_FACTS 
 const place = (l: ListingRecord) => (l.status === 'removed' ? 3 : l.status !== 'found' ? 0 : l.verdict === 'match' ? 1 : 2)
 const strongestFirst = (a: ListingRecord, b: ListingRecord) => place(a) - place(b) || (b.score ?? 0) - (a.score ?? 0) || a.firstSeenAt - b.firstSeenAt || a.listingUrl.localeCompare(b.listingUrl)
 
+/** Notes stay out of it: they are the browser's own words, for the operator and the export. */
+export const attemptView = (deps: Pick<Deps, 'env'>, a: AttemptRecord, site: Pick<PeopleSearchSite, 'domains'>): PeopleSearchAttempt => ({
+  id: a.id,
+  scanId: a.scanId,
+  label: a.label,
+  outcome: SearchOutcome.catch('failed').parse(a.outcome),
+  reached: !!a.finalUrl && site.domains.some((d) => domainMatches(hostOf(a.finalUrl!), d)),
+  ours: isOurs(a.reason),
+  startUrl: a.startUrl,
+  finalUrl: a.finalUrl,
+  pageTitle: a.pageTitle,
+  searchedName: a.searchedName,
+  nameSent: a.nameSent ?? null,
+  searchedPlace: a.searchedPlace,
+  startedAt: a.startedAt,
+  finishedAt: a.finishedAt,
+  answer: a.answer,
+  why: a.why ?? null,
+  httpStatus: a.httpStatus ?? null,
+  browser: a.browser,
+  screenshotUrl: a.screenshotKey ? `${deps.env.publicUrl}/api/people-search/attempts/${a.id}/screenshot` : null,
+  screenshotSha256: a.screenshotSha256,
+})
+
 export async function buildPeopleSearchReport(deps: Deps, userId: string): Promise<PeopleSearchReport> {
   const { store } = deps
   const [mode, scan, results, stored, runs, customer, hints, searches, checks, shown, now] = await Promise.all([store.peopleSearchMode(userId), store.latestScan(userId), store.latestSiteResults(userId), store.listListings(userId), store.listOptOutRuns(userId), store.getCustomer(userId), store.getSearchHints(userId), store.latestAttempts(userId), store.latestPageChecks(userId), store.latestShown(userId), caseNow(deps, userId)])
@@ -1573,29 +1622,13 @@ export async function buildPeopleSearchReport(deps: Deps, userId: string): Promi
     return { engine: a.notes, query: a.label, at: a.finishedAt, title: words[0] ?? '', snippet: words.slice(1).join(' '), screenshotUrl: a.screenshotKey ? `${base}/attempts/${a.id}/screenshot` : null, screenshotSha256: a.screenshotSha256, textSha256: a.pageHash ?? null }
   }
 
-  /** Notes stay out of it: they are the browser's own words, for the operator and the export. */
-  const toProof = (a: AttemptRecord, site: PeopleSearchSite): PeopleSearchAttempt => ({
-    id: a.id,
-    scanId: a.scanId,
-    label: a.label,
-    outcome: SearchOutcome.catch('failed').parse(a.outcome),
-    reached: !!a.finalUrl && site.domains.some((d) => domainMatches(hostOf(a.finalUrl!), d)),
-    ours: isOurs(a.reason),
-    startUrl: a.startUrl,
-    finalUrl: a.finalUrl,
-    pageTitle: a.pageTitle,
-    searchedName: a.searchedName,
-    nameSent: a.nameSent ?? null,
-    searchedPlace: a.searchedPlace,
-    startedAt: a.startedAt,
-    finishedAt: a.finishedAt,
-    answer: a.answer,
-    why: a.why ?? null,
-    httpStatus: a.httpStatus ?? null,
-    browser: a.browser,
-    screenshotUrl: a.screenshotKey ? `${base}/attempts/${a.id}/screenshot` : null,
-    screenshotSha256: a.screenshotSha256,
-  })
+  /** The site that stands for this one was asked and gave no answer. */
+  const coverMissing = (site: PeopleSearchSite) => {
+    const r = site.coveredBy ? resultBySite.get(site.coveredBy) : undefined
+    return !!r && !ANSWERED.has(r.outcome)
+  }
+
+  const toProof = (a: AttemptRecord, site: PeopleSearchSite): PeopleSearchAttempt => attemptView(deps, a, site)
 
   // The last scan was the free audit, and a plan has started since: the full scan comes with the next daily run.
   const fullScanComes = scan?.trigger === 'audit' && (await removalAccess(deps, userId)).removal && (await scanMayUseAi(deps, userId, { quiet: true }))
@@ -1621,9 +1654,9 @@ export async function buildPeopleSearchReport(deps: Deps, userId: string): Promi
       const attempts = searches.filter((a) => a.siteId === site.id)
       // A newer scan looked again and does not count as a search (`noSearch`): said, so that an older answer is not taken for today's.
       const newest = attempts.at(-1)
-      const latest = r && newest && newest.scanId !== r.scanId && newest.at > r.at && !(scan?.id === newest.scanId && scanInProgress(scan, Date.now())) ? { outcome: SearchOutcome.catch('failed').parse(newest.outcome), at: newest.at, ours: isOurs(newest.reason) } : null
-      // Of the investigator's rounds: planned searches this answer does not speak for.
-      const unanswered = now && r && status === 'not_found' ? r.queries.filter((q) => !ANSWERED.has(q.outcome)).map((q) => q.label) : []
+      const latest = r && newest && newest.scanId !== r.scanId && newest.at > r.at && !(scan?.id === newest.scanId && scanInProgress(scan, Date.now())) ? { outcome: SearchOutcome.catch('failed').parse(newest.outcome), at: newest.at, ours: isOurs(newest.reason), wants: wantsFirst(newest) } : null
+      // Searches this answer does not speak for: the page of their city that could not be read, or what an investigator's round planned and did not make.
+      const unanswered = r && status === 'not_found' ? r.queries.filter((q) => !ANSWERED.has(q.outcome)).map((q) => q.label) : []
       const answered = r?.queries.filter((q) => ANSWERED.has(q.outcome)).map((q) => q.label) ?? []
       const note =
         status === 'skipped'
@@ -1631,12 +1664,14 @@ export async function buildPeopleSearchReport(deps: Deps, userId: string): Promi
             ? 'Not scanned. Its search needs a detail your profile does not have, such as your city and state.'
             : searchable(site) && fullScanComes
               ? 'Not scanned yet. It is part of your plan, and this search is in testing.'
-              : `Not scanned. ${searchable(site) ? 'It is not part of the free audit.' : site.noSearch ?? 'It cannot be searched without an account.'}`
+              : `Not scanned. ${searchable(site) ? 'It is not part of the free audit.' : site.noSearch ?? 'It cannot be searched without an account.'}${coverMissing(site) ? ` ${getSite(site.coveredBy!)?.name ?? 'That site'} gave no answer this time.` : ''}`
           : status === 'error'
             ? isOurs(r!.reason)
               ? 'Sepia’s own browser or model was down, so this site was not searched. That says nothing about whether it lists you.'
+              : wantsFirst(r!)
+              ? WANTS_NOTE[wantsFirst(r!)!]
               : r!.outcome === 'blocked'
-              ? 'The site would not show results: it blocked the search or asked for payment.'
+              ? 'The site refused to let us look. That says nothing about whether it lists you.'
               : r!.outcome === 'captcha_failed'
                 ? 'A human check stopped the search. Sepia does not get around those.'
                 : 'The site could not be read this time. That says nothing about whether it lists you.'
@@ -1662,6 +1697,7 @@ export async function buildPeopleSearchReport(deps: Deps, userId: string): Promi
         resultsScreenshotUrl: r?.screenshotKey ? `${base}/sites/${site.id}/screenshot` : null,
         // Null for a site that waits or cannot be searched: that is not an outcome of a search.
         outcome: SearchOutcome.safeParse(r?.outcome).data ?? null,
+        wants: r ? wantsFirst(r) : null,
         attempts: attempts.map((a) => toProof(a, site)),
         ours: isOurs(r?.reason),
         latest,
@@ -1670,7 +1706,7 @@ export async function buildPeopleSearchReport(deps: Deps, userId: string): Promi
         listings: mine.map(toListing),
       }
     })
-  const lastSearch = sites.flatMap((s) => (s.latest ? [s.latest] : s.outcome ? [{ outcome: s.outcome, ours: !!s.ours }] : []))
+  const lastSearch = sites.flatMap((s): NonNullable<PeopleSearchSiteRow['latest']>[] => (s.latest ? [s.latest] : s.outcome ? [{ outcome: s.outcome, at: s.searchedAt ?? 0, ours: !!s.ours, wants: s.wants ?? null }] : []))
   const ended = (...outcomes: SearchOutcome[]) => lastSearch.filter((x) => !x.ours && outcomes.includes(x.outcome)).length
   const order: Record<PeopleSearchSiteRow['status'], number> = { found: 0, possible: 1, error: 2, pending: 3, not_found: 4, skipped: 5 }
   // Within "found" and "possible", the site with the strongest listing comes first.
@@ -1698,7 +1734,8 @@ export async function buildPeopleSearchReport(deps: Deps, userId: string): Promi
       optedOut: listings.filter((l) => l.status === 'removed' && l.removedAt !== null).length,
       answered: ended('found', 'none'),
       humanCheck: ended('captcha_failed'),
-      turnedAway: ended('blocked'),
+      wantsFirst: lastSearch.filter((x) => !x.ours && x.wants).length,
+      turnedAway: lastSearch.filter((x) => !x.ours && x.outcome === 'blocked' && !x.wants).length,
       couldNotRead: ended('failed'),
       notSearched: lastSearch.filter((x) => x.ours).length,
     },

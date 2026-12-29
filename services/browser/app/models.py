@@ -256,6 +256,15 @@ class SearchCandidate(BaseModel):
 	screenshot: str | None
 
 
+class Teaser(BaseModel):
+	"""Somebody of the searched name whom the site shows without a page of their own that may be opened."""
+
+	name: str
+	age: int | None
+	locations: list[str]
+	relatives: list[str]
+
+
 class ListingPage(BaseModel):
 	url: str
 	finalUrl: str | None = None
@@ -268,8 +277,11 @@ class ListingPage(BaseModel):
 # not_opened: no page was reached. timed_out / cut_off: it took too long. broke: our browser stopped with an error.
 # no_model: only a model could have read the page, and there was none. no_answer: the page was read and says nothing we
 # know as an answer. captcha_box: a CAPTCHA box is on it. no_link: people were listed, without a page of their own to
-# open. check_form / page_title / http_status: that, and no sentence, showed what the page is.
-Why = Literal['not_opened', 'timed_out', 'cut_off', 'broke', 'no_model', 'no_answer', 'captcha_box', 'no_link', 'check_form', 'page_title', 'http_status']
+# open. check_form / page_title / http_status: that, and no sentence, showed what the page is. wants_*: the site shows nothing
+# before somebody accepts a legal agreement, gives an email address, a payment card or makes an account. left_site: it sent
+# the search on to another company, and that page was not opened.
+Why = Literal['not_opened', 'timed_out', 'cut_off', 'broke', 'no_model', 'no_answer', 'captcha_box', 'no_link', 'check_form', 'page_title', 'http_status',
+	'wants_agreement', 'wants_email', 'wants_card', 'wants_account', 'left_site']
 
 
 class SearchProof(PageProof):
@@ -303,10 +315,13 @@ class SearchResult(BaseModel):
 	"""The search was answered, and a listing's own page then asked for a human check or refused: none of them is to be
 	opened again now."""
 	proof: SearchProof | None = None
+	teasers: list[Teaser] | None = None
+	"""People shown on the way to a sign-up, an agreement or a payment. The outcome is not `found`: there is no listing to open. It does say
+	that the site has somebody of that name."""
 
 	@model_serializer(mode='wrap')
 	def _without_empty_proof(self, handler: Any) -> dict[str, Any]:
-		return _without_none(handler(self), 'proof', 'why', 'listingsClosed')
+		return _without_none(handler(self), 'proof', 'why', 'listingsClosed', 'teasers')
 
 
 # ───────────── POST /page ─────────────

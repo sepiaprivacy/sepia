@@ -121,8 +121,8 @@ export function WaitlistLetter({ plan, onSignIn }: { plan?: WaitlistPlan | null;
               <View style={{ marginLeft: -7, alignSelf: 'flex-start' }}>
                 <LogoMark size={34} />
               </View>
-              <Text variant="display" style={[big, { marginTop: wide ? 52 : 36 }]}>
-                <Text variant="display" tone="faint" role={undefined} style={big}>
+              <Text variant="title" style={[big, { marginTop: wide ? 52 : 36 }]}>
+                <Text variant="title" tone="faint" role={undefined} style={big}>
                   To every company selling me:{'\n'}
                 </Text>
                 take me off the market.
@@ -150,7 +150,7 @@ export function WaitlistLetter({ plan, onSignIn }: { plan?: WaitlistPlan | null;
                 />
               </View>
               {error ? (
-                <Text variant="callout" tone="danger" role="alert" accessibilityLiveRegion="polite" style={{ marginTop: space.md }}>
+                <Text variant="small" tone="danger" role="alert" accessibilityLiveRegion="polite" style={{ marginTop: space.md }}>
                   {error}
                 </Text>
               ) : null}
@@ -167,7 +167,7 @@ export function WaitlistLetter({ plan, onSignIn }: { plan?: WaitlistPlan | null;
         </View>
         {onSignIn ? (
           <View style={{ flexDirection: 'row', justifyContent: 'center', alignItems: 'center', gap: 4, flexWrap: 'wrap' }}>
-            <Text tone="muted" variant="callout">
+            <Text tone="muted" variant="small">
               Already have an account?
             </Text>
             <Button label="Sign in" variant="ghost" onPress={onSignIn} />
@@ -182,7 +182,7 @@ function Foot({ wide, pad, busy, onPress }: { wide: boolean; pad: number; busy: 
   const { c } = useTheme()
   return (
     <View style={{ backgroundColor: c.bg, borderTopWidth: 1, borderTopColor: c.line, paddingHorizontal: pad, paddingVertical: space.xl, flexDirection: wide ? 'row' : 'column', alignItems: wide ? 'center' : 'stretch', gap: wide ? space.xxl : space.lg }}>
-      <Text variant="callout" tone="muted" style={wide ? { flex: 1 } : undefined}>
+      <Text variant="small" tone="muted" style={wide ? { flex: 1 } : undefined}>
         Sepia Privacy is not open yet. We plan to open in early 2027 and to email you once when sign-ups open. Your address goes to us, never to a broker.
       </Text>
       <Button label="Join the waitlist" loading={busy} onPress={onPress} />
@@ -198,10 +198,10 @@ function Done({ pad, big, still }: { pad: number; big: TextStyle; still: boolean
         <LogoMark size={34} />
       </View>
       <View style={{ gap: space.md }}>
-        <Text variant="display" style={big}>
+        <Text variant="title" style={big}>
           You’re on the list.
         </Text>
-        <Text variant="callout" tone="muted">
+        <Text variant="small" tone="muted">
           We plan to send one email, when sign-ups open. Until then, nothing.
         </Text>
       </View>

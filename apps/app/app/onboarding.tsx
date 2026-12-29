@@ -23,7 +23,8 @@ export default function OnboardingRoute() {
   const session = useSession()
   const { activeId, viewing, meMember, household } = useProfile()
   // They come from the plan page: what is on, and until when, was just read there.
-  const planSeen = useLocalSearchParams<{ plan?: string }>().plan === 'seen'
+  const asked = useLocalSearchParams<{ plan?: string; step?: string }>()
+  const planSeen = asked.plan === 'seen'
   const canAsk = session.status === 'signedIn' || session.status === 'none'
   const me = useMe(canAsk)
   const [initial, setInitial] = useState<{ for: string | null; data: Partial<OnboardingData>; done: boolean } | null>(null)
@@ -60,6 +61,8 @@ export default function OnboardingRoute() {
       else if (!start.legalName) start.legalName = (dependent ? viewing?.name : null) ?? ''
       if (customer?.jurisdiction) Object.assign(start, { jurisdiction: customer.jurisdiction, region: customer.region })
       if (!start.plan && intent) start.plan = intent === 'audit' ? 'free' : 'sepia'
+      // Home names the one step that is left, and leads straight to it, as far as the server is there.
+      if (asked.step === 'authorize' && server === 'authorize' && !auditOnly) start = { ...start, step: 'authorize', auditOnly: false, completed: false }
       if (!start.people) start.people = people ?? (intent === 'people' ? 2 : null)
       setInitial({ for: activeId, data: start, done })
     })

@@ -20,7 +20,7 @@ from .evidence import page_text
 from .prompt import FormReport, allowed_texts, normalize, value_keys
 from .seen import SNAPSHOT_JS, ClickedBlock, PageSeen, WantedRecord, another_record, clicked_block, page_seen, surname_of
 from .waits import current_person_wait
-from .walls import FOCUSED_FORM_JS, Field, Wall, address_wall, button_wall, form_of, form_wall, label_of, wall_refusal
+from .walls import AGREEMENT_REFUSAL, FOCUSED_BOX_JS, FOCUSED_FORM_JS, Field, Wall, address_wall, agreement, agreement_at, button_wall, form_of, form_wall, label_of, sending_agrees, wall_refusal
 
 log = logging.getLogger('sepia.browser.guard')
 
@@ -208,7 +208,8 @@ class GuardedTools(Tools):
 	to be sent, unless it goes away by itself. Nothing on it is clicked or typed into, whatever the model asks for.
 
 	`url_guard` (search jobs) returns a reason when a URL may not be visited: a `navigate` there is refused, and a click
-	that lands there is undone by going back to the last allowed page.
+	that lands there is undone by going back to the last allowed page. A search also accepts no terms and no legal statement
+	(walls.py `agreement`).
 
 	`own_mode` (BROWSER_PROVIDER=own) adds the `wait_for_person` tool and refuses clicks while a human check is on the
 	page: the person at the computer passes the check, never the agent.
@@ -294,6 +295,10 @@ class GuardedTools(Tools):
 				if refusal:
 					self.blocked_inputs += int(self._own_mode)
 					return ActionResult(error=refusal)
+			if self._url_guard is not None and await self._agrees(name, params, browser_session):
+				self.blocked_inputs += 1
+				log.warning('refused to accept a legal statement')
+				return ActionResult(error=AGREEMENT_REFUSAL)
 			if name in _ACTING and self._form_start is not None:
 				wall = await self._wall_at(name, params, browser_session)
 				if wall:
@@ -396,6 +401,20 @@ class GuardedTools(Tools):
 			return self._stop_at_check()
 		# A widget that asks for nothing right now is still not the agent's to click.
 		return _LEFT_TO_A_PERSON if on_widget else None
+
+	async def _agrees(self, name: str, params: dict[str, Any], browser_session: Any) -> bool:
+		"""A search: would this accept a legal statement in the person's name?"""
+		if name == 'click':
+			node = await self._clicked_node(params, browser_session)
+			return node is not None and agreement_at(node)
+		if name == 'send_keys' and _presses(params):
+			box = await _read(browser_session, FOCUSED_BOX_JS)
+			if not isinstance(box, dict):
+				return False
+			# Enter in a field presses the button of its form. Space there is only a space.
+			enter = str(params.get('keys', '')).split('+')[-1].strip().lower() == 'enter'
+			return agreement(str(box.get('label') or ''), str(box.get('around') or ''), sends=bool(box.get('sends'))) or (enter and any(sending_agrees(f) for f in box.get('forms') or []))
+		return False
 
 	async def _wall_at(self, name: str, params: dict[str, Any], browser_session: Any) -> Wall | None:
 		"""Would this action make an account, sign in or pay, or is it on a page for that? Going back is always free."""

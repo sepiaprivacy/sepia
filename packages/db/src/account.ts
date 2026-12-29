@@ -10,7 +10,7 @@ import type { Db } from './client.ts'
 import type { Cipher } from './crypto.ts'
 import { toAttempt, type AttemptRecord } from './people-search.ts'
 import { account, session, user } from './auth-schema.ts'
-import { authorizationRecords, caseFactLinks, caseFacts, caseIntents, caseSubmissions, customers, customerUpdateKeys, customerUpdates, events, formRuns, householdMembers, messages, peopleSearchAttempts, peopleSearchListings, peopleSearchOptOuts, peopleSearchProfiles, peopleSearchResults, peopleSearchScans, profileViewLinks, pushTokens, requests, tasks } from './schema.ts'
+import { askDismissals, authorizationRecords, caseFactLinks, caseFacts, caseIntents, caseSubmissions, customers, customerUpdateKeys, customerUpdates, events, formRuns, householdMembers, messages, newsReads, peopleSearchAttempts, peopleSearchListings, peopleSearchOptOuts, peopleSearchProfiles, peopleSearchResults, peopleSearchScans, peopleSearchSightings, profileViewLinks, pushTokens, requests, tasks } from './schema.ts'
 
 export interface AuthorizationRecord {
   id: string
@@ -48,7 +48,7 @@ export interface NoticeState {
   pushResults?: boolean
   /** Alerts on the phone when something needs the person. Absent: on. */
   pushNeedsYou?: boolean
-  /** On a profile's own row: when its progress page was last marked as read. */
+  /** On a profile's own row: when its progress page was last marked as read. Written by older releases; `news_reads` holds it per login now. */
   progressSeenAt?: number
   /** Our email does not reach the sign-in address any more, and why. Cleared when the person changes a choice here. null: it does. */
   trouble?: { at: number; why: 'bounced' | 'complaint' } | null
@@ -94,7 +94,7 @@ export interface AccountStore {
   /** Every scan and every site result of a profile, oldest first (export). */
   listScanHistory(userId: string): Promise<{
     scans: { id: string; trigger: string; mode: string; status: string; sitesTotal: number; sitesSearched: number; startedAt: number; finishedAt: number | null }[]
-    results: { id: string; scanId: string; siteId: string; outcome: string; candidates: number; notes: string; finalUrl: string | null; screenshotKey: string | null; at: number }[]
+    results: { id: string; scanId: string; siteId: string; outcome: string; why: string | null; candidates: number; notes: string; finalUrl: string | null; screenshotKey: string | null; at: number }[]
     /** Every search ever run on a site, oldest first. */
     attempts: AttemptRecord[]
   }>
@@ -122,7 +122,7 @@ export interface AccountStore {
 }
 
 /** Every table keyed by a profile id whose rows mean nothing without the profile. */
-const ORPHAN_TABLES = [requests, messages, formRuns, tasks, events, pushTokens, peopleSearchProfiles, peopleSearchScans, peopleSearchAttempts, peopleSearchResults, peopleSearchListings, peopleSearchOptOuts, authorizationRecords, profileViewLinks, customerUpdates, customerUpdateKeys, caseSubmissions, caseIntents, caseFactLinks, caseFacts] as const
+const ORPHAN_TABLES = [requests, messages, formRuns, tasks, events, pushTokens, peopleSearchProfiles, peopleSearchScans, peopleSearchAttempts, peopleSearchResults, peopleSearchListings, peopleSearchOptOuts, authorizationRecords, profileViewLinks, customerUpdates, customerUpdateKeys, caseSubmissions, caseIntents, caseFactLinks, caseFacts, peopleSearchSightings, newsReads, askDismissals] as const
 
 const newId = (prefix: string) => `${prefix}_${randomUUID().replace(/-/g, '')}`
 
@@ -249,7 +249,7 @@ export function createAccountStore(db: Db, cipher: Cipher, now: () => number): A
       ])
       return {
         scans: scans.map((r) => ({ id: r.id, trigger: r.trigger, mode: r.mode, status: r.status, sitesTotal: r.sitesTotal, sitesSearched: r.sitesSearched, startedAt: r.startedAt, finishedAt: r.finishedAt })),
-        results: results.map((r) => ({ id: r.id, scanId: r.scanId, siteId: r.siteId, outcome: r.outcome, candidates: r.candidates, notes: cipher.decrypt(r.notes), finalUrl: dec(r.finalUrl), screenshotKey: r.screenshotKey, at: r.at })),
+        results: results.map((r) => ({ id: r.id, scanId: r.scanId, siteId: r.siteId, outcome: r.outcome, why: r.why, candidates: r.candidates, notes: cipher.decrypt(r.notes), finalUrl: dec(r.finalUrl), screenshotKey: r.screenshotKey, at: r.at })),
         attempts: attempts.map((r) => toAttempt(r, cipher)),
       }
     },

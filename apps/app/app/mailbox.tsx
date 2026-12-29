@@ -1,135 +1,74 @@
-import { memo, useState } from 'react'
-import { FlatList, Pressable, RefreshControl, View } from 'react-native'
-import { useSafeAreaInsets } from 'react-native-safe-area-context'
-import { router, Stack } from 'expo-router'
-import { useMe, useMessages, type MessageRow } from '../src/api'
+import { useState } from 'react'
+import { View } from 'react-native'
+import { useLocalSearchParams } from 'expo-router'
+import type { MessageRow } from '@sepia/contracts'
+import { useMe, useMessage, useMessages } from '../src/api'
 import { useAuthGate } from '../src/auth/guard'
-import { Empty } from '../src/components/Empty'
-import { PAST_TITLE } from '../src/components/KeyboardSafe'
-import { Screen, usePastTitle } from '../src/components/Screen'
+import { MessageBody } from '../src/components/MessageBody'
+import { Screen } from '../src/components/Screen'
 import { Text } from '../src/components/Text'
-import { Chip, ErrorState, Loading } from '../src/components/ui'
-import { shortDate, time } from '../src/lib/format'
-import { NATIVE } from '../src/lib/platform'
-import { useLayout, useTheme } from '../src/theme/ThemeProvider'
-import { space } from '../src/theme/tokens'
+import { ErrorState, Link, Segmented } from '../src/components/ui'
+import { Cap } from '../src/frame/sheets'
+import { Statement, Statements } from '../src/frame/Statement'
+import { brandName, nf, time } from '../src/lib/format'
+import { Day } from '../src/lib/say'
+import { People } from '../src/profile/People'
+
+const MORE = 40
 
 /**
- * The profile's Sepia mailbox: every letter sent in the person's name and everything that came back, newest first.
- * Also mail that matched no request (a people-search site's confirmation, or mail that failed the sender check), which
- * no request page shows. Read-only: answers to brokers are written by the agent from fixed templates.
+ * Every letter we sent and everything that came back, by date. Also mail that belongs to no request (a site's confirmation, or mail that
+ * failed the sender check), which no report shows. Read-only: answers to companies are written from fixed texts.
  */
 export default function Mailbox() {
-  const { c } = useTheme()
   const gate = useAuthGate()
+  const asked = useLocalSearchParams<{ show?: string }>().show
   const me = useMe(!gate)
   const q = useMessages()
+  const [show, setShow] = useState<'all' | 'unplaced'>(asked === 'unplaced' ? 'unplaced' : 'all')
+  const [n, setN] = useState(MORE)
   if (gate) return gate
   const address = me.data?.customer?.mailbox
-  const subtitle = address ? `Everything sent from and received at ${address}.` : 'Letters sent in your name and the replies to them.'
+  const all = q.data ?? []
+  const loose = all.filter((m) => !m.ref)
+  const rows = show === 'unplaced' ? loose : all
+  const shown = rows.slice(0, n)
   return (
-    <>
-      <Stack.Screen options={{ title: 'Mailbox' }} />
-      {q.isPending ? (
-        <Loading label="Loading the mailbox" />
-      ) : NATIVE && q.data?.length ? (
-        <Letters rows={q.data} subtitle={subtitle} error={q.error} since={q.dataUpdatedAt} refetch={q.refetch} />
-      ) : (
-        <Screen width="column" topInset={false} onRefresh={() => q.refetch()} title="Mailbox" subtitle={subtitle}>
-          {q.error ? <ErrorState error={q.error} since={q.dataUpdatedAt} onRetry={() => void q.refetch()} /> : null}
-          {q.data && q.data.length === 0 ? (
-            <Empty pose="envelope">{address ? 'Nothing yet. Letters appear here as they go out, and replies as they arrive.' : 'There is no mailbox yet. It is created when you set up removal.'}</Empty>
-          ) : null}
-          {q.data?.length ? (
-            <View style={{ borderTopWidth: 1, borderTopColor: c.line }}>
-              {q.data.map((m) => (
-                <Line key={m.id} m={m} />
-              ))}
-            </View>
-          ) : null}
-        </Screen>
-      )}
-    </>
+    <Screen
+      deep
+      top={<People />}
+      title={q.isPending ? 'One moment.' : show === 'unplaced' ? 'Mail we could not place.' : 'Every letter and every reply.'}
+      lead={q.data && !all.length ? (address ? 'Nothing yet. Letters stand here as they go out, and replies as they come.' : 'The mailbox we keep for you is made when you finish setup.') : address ? `Sent from and received at ${address}, so that companies have no reason to write to your own inbox.` : undefined}
+      first={shown[0]?.id ?? null}
+      proof={rows.length ? (id) => <Mail row={rows.find((m) => m.id === id)} /> : undefined}
+      inkLabel="The message"
+      onRefresh={() => q.refetch()}
+    >
+      {q.error ? <ErrorState error={q.error} since={q.dataUpdatedAt || undefined} onRetry={() => void q.refetch()} /> : null}
+      {loose.length ? <Segmented label="Which mail" value={show} onChange={(s) => (setShow(s), setN(MORE))} options={[{ id: 'all', label: 'All' }, { id: 'unplaced', label: 'Could not place' }]} /> : null}
+      <View style={{ gap: 12 }}>
+        <Statements>
+          {shown.map((m) => (
+            <Statement key={m.id} id={m.id} title={who(m)} detail={`${m.direction === 'out' ? 'Sent' : 'Came'} ${Day(m.at).replace(/^(Today|Yesterday)$/, (x) => x.toLowerCase())}, ${time(m.at)}.${m.ref ? '' : ` ${m.subject || '(no subject)'}.`}${m.verified === false ? ' The sender could not be checked.' : ''}`} />
+          ))}
+        </Statements>
+        {rows.length > n ? <Link role="button" label={`Show ${nf(Math.min(MORE, rows.length - n))} more`} onPress={() => setN(n + MORE)} /> : null}
+        {q.data && all.length && !rows.length ? <Text tone="muted">Every message belongs to a request.</Text> : null}
+      </View>
+    </Screen>
   )
 }
 
-const rowKey = (m: MessageRow) => m.id
-const renderRow = ({ item }: { item: MessageRow }) => <Line m={item} />
+const who = (m: MessageRow): string => (m.broker ? brandName(m.broker) : m.direction === 'out' ? m.to : m.from)
 
-/** The same page on a phone, drawing only the lines near the screen: a mailbox holds hundreds after a few weeks. */
-function Letters({ rows, subtitle, error, since, refetch }: { rows: MessageRow[]; subtitle: string; error: unknown; since: number; refetch: () => Promise<unknown> }) {
-  const { c } = useTheme()
-  const { wide } = useLayout()
-  const insets = useSafeAreaInsets()
-  const { past, onPast } = usePastTitle(false)
-  const [refreshing, setRefreshing] = useState(false)
+/** The message itself, loaded when it is opened. */
+function Mail({ row }: { row: MessageRow | undefined }) {
+  const q = useMessage(row?.id ?? '')
+  if (!row) return null
   return (
-    <FlatList
-      style={{ flex: 1, backgroundColor: c.bg }}
-      contentContainerStyle={{ paddingTop: space.sm, paddingHorizontal: wide ? space.xxxl : space.lg, paddingBottom: insets.bottom + space.xxxl }}
-      data={rows}
-      keyExtractor={rowKey}
-      renderItem={renderRow}
-      initialNumToRender={10}
-      windowSize={11}
-      scrollEventThrottle={16}
-      onScroll={(e) => {
-        const now = e.nativeEvent.contentOffset.y > PAST_TITLE
-        if (now !== past) onPast?.(now)
-      }}
-      refreshControl={
-        <RefreshControl
-          refreshing={refreshing}
-          tintColor={c.brand}
-          colors={[c.brand]}
-          onRefresh={async () => {
-            setRefreshing(true)
-            await refetch()
-            setRefreshing(false)
-          }}
-        />
-      }
-      ListHeaderComponent={
-        <View style={{ gap: space.xxl, borderBottomWidth: 1, borderBottomColor: c.line, paddingBottom: space.xxl }}>
-          <View style={{ gap: space.sm }}>
-            <Text variant="title">Mailbox</Text>
-            <Text tone="muted">{subtitle}</Text>
-          </View>
-          {error ? <ErrorState error={error} since={since} onRetry={() => void refetch()} /> : null}
-        </View>
-      }
-    />
+    <View>
+      <Cap title={who(row)}>{`${Day(row.at)}, ${time(row.at)}`}</Cap>
+      {q.data ? <MessageBody m={q.data} /> : <Text tone="muted">{q.error ? 'The message could not be loaded. Try again later.' : 'One moment.'}</Text>}
+    </View>
   )
 }
-
-/** One message: which way it went and when, who with, and how it starts. */
-const Line = memo(function Line({ m }: { m: MessageRow }) {
-  const { c } = useTheme()
-  const { wide } = useLayout()
-  const out = m.direction === 'out'
-  const when = `${shortDate(m.at)} ${time(m.at)}`
-  const who = m.broker ?? (out ? m.to : m.from)
-  return (
-    <Pressable role="link" accessibilityLabel={NATIVE ? `${who}. ${out ? 'Sent' : 'Received'} ${shortDate(m.at)}. ${m.subject}${m.verified === false ? '. Sender not verified' : ''}` : `${out ? 'Sent' : 'Received'} ${shortDate(m.at)}. ${m.subject}`} onPress={() => router.push(`/message/${m.id}`)}>
-      {({ pressed, hovered }: { pressed: boolean; hovered?: boolean }) => (
-        <View style={{ flexDirection: wide ? 'row' : 'column', columnGap: space.xl, rowGap: 2, paddingVertical: space.md, borderBottomWidth: 1, borderBottomColor: c.line }}>
-          <Text variant="micro" tone="muted" style={wide ? { width: 208, lineHeight: 24 } : undefined}>
-            {out ? 'Sent' : 'Received'} · {when}
-          </Text>
-          <View style={{ flex: wide ? 1 : undefined, gap: 2 }}>
-            <Text variant="bodyStrong" numberOfLines={1} style={{ textDecorationLine: pressed || hovered ? 'underline' : 'none' }}>
-              {who}
-            </Text>
-            <Text variant="caption" numberOfLines={1}>
-              {m.subject || '(no subject)'}
-            </Text>
-            <Text variant="caption" tone="muted" numberOfLines={1}>
-              {m.preview}
-            </Text>
-            {m.verified === false ? <Chip label="Sender not verified" tone="warn" /> : null}
-          </View>
-        </View>
-      )}
-    </Pressable>
-  )
-})

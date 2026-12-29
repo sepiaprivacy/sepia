@@ -6,7 +6,6 @@ import { dataAddress } from '../lib/files'
 import { fetchWithin, WRITE_MS } from '../lib/timeout'
 import { useTheme } from '../theme/ThemeProvider'
 import { Text } from './Text'
-import { PulseDot } from './ui'
 
 /**
  * An image served by the API behind the session (and X-Sepia-Profile for a dependent), e.g. a form-run screenshot.
@@ -56,7 +55,7 @@ export function ApiImage({ path, fallback, style, accessibilityLabel, onLoaded }
   if (failed) {
     return (
       <View style={[{ alignItems: 'center', justifyContent: 'center', backgroundColor: c.sunken }, style as object]}>
-        <Text variant="caption" tone="muted">
+        <Text variant="small" tone="muted">
           Screenshot unavailable
         </Text>
       </View>
@@ -65,7 +64,6 @@ export function ApiImage({ path, fallback, style, accessibilityLabel, onLoaded }
   if (!source) {
     return (
       <View style={[{ alignItems: 'center', justifyContent: 'center', backgroundColor: c.sunken }, style as object]}>
-        <PulseDot />
       </View>
     )
   }
